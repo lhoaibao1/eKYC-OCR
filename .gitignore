@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+.bootstrap
+data/
+secrets/
+*.key
+node_modules/
+.nuxt/
+.output/
+dist/
+tmp/
+coverage.out

@@ -1,0 +1,17 @@
+@import "tailwindcss";
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+
+@theme {
+  --font-sans: "IBM Plex Sans", ui-sans-serif, sans-serif;
+  --color-ink: #1c1915;
+  --color-paper: #f3efe4;
+  --color-panel: #fffdf8;
+  --color-line: #ddd4c4;
+  --color-accent: #0f6e56;
+  --color-accent-ink: #e7f6f1;
+  --color-warn: #8a4b08;
+}
+
+html, body, #__nuxt { min-height: 100%; }
+body { margin: 0; background: var(--color-paper); color: var(--color-ink); font-family: var(--font-sans); }
