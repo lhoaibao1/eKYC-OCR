@@ -20,10 +20,18 @@ func (s *Server) requireTenant(next http.Handler) http.Handler {
 			return
 		}
 		active := make([]dbgen.ListMembershipsByUserRow, 0, len(rows))
+		suspended := false
 		for _, row := range rows {
+			if row.Status == "active" && row.TenantStatus == "suspended" {
+				suspended = true
+			}
 			if row.Status == "active" && row.TenantStatus == "active" {
 				active = append(active, row)
 			}
+		}
+		if len(active) == 0 && suspended {
+			platformhttp.WriteError(w, r, http.StatusForbidden, "tenant_suspended", "tenant is suspended")
+			return
 		}
 		raw := strings.TrimSpace(r.Header.Get("X-Tenant-ID"))
 		var chosen *dbgen.ListMembershipsByUserRow
@@ -91,6 +99,7 @@ func (s *Server) tenantContext(w http.ResponseWriter, r *http.Request) {
 		}
 		payload["modules"] = res.Modules
 	}
+	payload["branding"] = s.brandingOrEmpty(r, tenantID)
 	platformhttp.WriteData(w, http.StatusOK, payload)
 }
 

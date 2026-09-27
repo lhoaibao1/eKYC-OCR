@@ -9,6 +9,17 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type Advertiser struct {
+	ID                uuid.UUID
+	TenantID          uuid.UUID
+	Name              string
+	Status            string
+	IntegrationStatus string
+	Connection        string
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+}
+
 type ApiLicense struct {
 	ID                 uuid.UUID
 	TenantID           uuid.UUID
@@ -46,6 +57,81 @@ type AuditLog struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
+type Campaign struct {
+	ID                uuid.UUID
+	TenantID          uuid.UUID
+	ProjectID         uuid.UUID
+	Name              string
+	Slug              string
+	Status            string
+	DestinationUrl    string
+	Attribution       string
+	PostbackTokenHash []byte
+	Eligibility       string
+	Commission        string
+	StartsAt          pgtype.Timestamptz
+	EndsAt            pgtype.Timestamptz
+	ConversionCap     int64
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+}
+
+type CampaignMembership struct {
+	ID          uuid.UUID
+	TenantID    uuid.UUID
+	CampaignID  uuid.UUID
+	PublisherID uuid.UUID
+	Status      string
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
+type Click struct {
+	ID             uuid.UUID
+	PublicID       string
+	TenantID       uuid.UUID
+	TrackingLinkID uuid.UUID
+	PublisherID    uuid.UUID
+	CampaignID     uuid.UUID
+	ProjectID      uuid.UUID
+	OccurredAt     pgtype.Timestamptz
+	Ip             string
+	UserAgent      string
+	Referer        string
+	Destination    string
+	Sub1           string
+	Sub2           string
+	Sub3           string
+	Sub4           string
+	Sub5           string
+	UtmSource      string
+	UtmMedium      string
+	UtmCampaign    string
+	UtmContent     string
+	UtmTerm        string
+}
+
+type Conversion struct {
+	ID                  uuid.UUID
+	TenantID            uuid.UUID
+	CampaignID          uuid.UUID
+	ProjectID           uuid.UUID
+	PublisherID         pgtype.UUID
+	ClickID             pgtype.UUID
+	ExternalOrderID     string
+	Status              string
+	SaleAmount          int64
+	AdvertiserPayout    int64
+	PublisherCommission int64
+	NetworkRevenue      int64
+	CommissionSnapshot  string
+	CustomerGroup       string
+	Metadata            string
+	ApprovedAt          pgtype.Timestamptz
+	CreatedAt           pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
+}
+
 type Domain struct {
 	ID        uuid.UUID
 	TenantID  uuid.UUID
@@ -53,6 +139,38 @@ type Domain struct {
 	Kind      string
 	Status    string
 	CreatedAt pgtype.Timestamptz
+}
+
+type Earning struct {
+	ID           uuid.UUID
+	TenantID     uuid.UUID
+	ConversionID uuid.UUID
+	PublisherID  uuid.UUID
+	Amount       int64
+	Status       string
+	CreatedAt    pgtype.Timestamptz
+}
+
+type IntegrationProfile struct {
+	ProjectID uuid.UUID
+	TenantID  uuid.UUID
+	Adapter   string
+	FieldMap  string
+	StatusMap string
+}
+
+type LedgerEntry struct {
+	ID               uuid.UUID
+	TenantID         uuid.UUID
+	PublisherID      pgtype.UUID
+	ConversionID     pgtype.UUID
+	PayoutID         pgtype.UUID
+	Kind             string
+	AdvertiserAmount int64
+	PublisherAmount  int64
+	NetworkAmount    int64
+	IdempotencyKey   string
+	CreatedAt        pgtype.Timestamptz
 }
 
 type License struct {
@@ -80,6 +198,46 @@ type Module struct {
 type ModuleDependency struct {
 	ModuleKey string
 	DependsOn string
+}
+
+type Notification struct {
+	ID        uuid.UUID
+	TenantID  uuid.UUID
+	UserID    pgtype.UUID
+	Title     string
+	Body      string
+	CreatedAt pgtype.Timestamptz
+	ReadAt    pgtype.Timestamptz
+}
+
+type Outbox struct {
+	ID             uuid.UUID
+	TenantID       uuid.UUID
+	Kind           string
+	Payload        string
+	IdempotencyKey string
+	Status         string
+	Attempts       int32
+	NextAttemptAt  pgtype.Timestamptz
+	LastError      string
+}
+
+type Payout struct {
+	ID             uuid.UUID
+	TenantID       uuid.UUID
+	PublisherID    uuid.UUID
+	Status         string
+	Amount         int64
+	IdempotencyKey string
+	CreatedAt      pgtype.Timestamptz
+}
+
+type PayoutLine struct {
+	ID        uuid.UUID
+	TenantID  uuid.UUID
+	PayoutID  uuid.UUID
+	EarningID uuid.UUID
+	Amount    int64
 }
 
 type Permission struct {
@@ -120,6 +278,39 @@ type PlatformUser struct {
 	UserID    uuid.UUID
 	Role      string
 	CreatedAt pgtype.Timestamptz
+}
+
+type PostbackEvent struct {
+	ID         uuid.UUID
+	TenantID   uuid.UUID
+	CampaignID uuid.UUID
+	RawBody    string
+	Normalized string
+	Result     string
+	Error      string
+	CreatedAt  pgtype.Timestamptz
+}
+
+type Project struct {
+	ID           uuid.UUID
+	TenantID     uuid.UUID
+	AdvertiserID uuid.UUID
+	Name         string
+	Status       string
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
+type Publisher struct {
+	ID          uuid.UUID
+	TenantID    uuid.UUID
+	Name        string
+	Email       string
+	Status      string
+	GroupCode   string
+	PostbackUrl string
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
 }
 
 type Role struct {
@@ -167,12 +358,13 @@ type Tenant struct {
 }
 
 type TenantBranding struct {
-	TenantID     uuid.UUID
-	BrandName    string
-	LogoUrl      string
-	FaviconUrl   string
-	PrimaryColor string
-	EmailFrom    string
+	TenantID       uuid.UUID
+	BrandName      string
+	LogoUrl        string
+	FaviconUrl     string
+	PrimaryColor   string
+	EmailFrom      string
+	SecondaryColor string
 }
 
 type TenantUser struct {
@@ -181,6 +373,28 @@ type TenantUser struct {
 	UserID    uuid.UUID
 	Status    string
 	CreatedAt pgtype.Timestamptz
+}
+
+type TrackingLink struct {
+	ID             uuid.UUID
+	TenantID       uuid.UUID
+	ProjectID      uuid.UUID
+	CampaignID     uuid.UUID
+	PublisherID    uuid.UUID
+	Code           string
+	DestinationUrl string
+	Sub1           string
+	Sub2           string
+	Sub3           string
+	Sub4           string
+	Sub5           string
+	UtmSource      string
+	UtmMedium      string
+	UtmCampaign    string
+	UtmContent     string
+	UtmTerm        string
+	Status         string
+	CreatedAt      pgtype.Timestamptz
 }
 
 type UsageCounter struct {

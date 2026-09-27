@@ -1,17 +1,64 @@
 @import "tailwindcss";
 @import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/500.css";
 @import "@fontsource/ibm-plex-sans/600.css";
 
 @theme {
-  --font-sans: "IBM Plex Sans", ui-sans-serif, sans-serif;
-  --color-ink: #1c1915;
-  --color-paper: #f3efe4;
-  --color-panel: #fffdf8;
-  --color-line: #ddd4c4;
-  --color-accent: #0f6e56;
-  --color-accent-ink: #e7f6f1;
-  --color-warn: #8a4b08;
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --color-background: #eef2f0;
+  --color-surface: #ffffff;
+  --color-foreground: #12211c;
+  --color-muted: #5c6d67;
+  --color-border: #d5e0db;
+  --color-accent: #0c6b5c;
+  --color-accent-foreground: #f3fbf8;
+  --color-accent-soft: #e5f4ef;
+  --color-danger: #b42318;
+  --color-danger-soft: #fdecea;
+  --color-warning: #b54708;
+  --color-warning-soft: #fef4e6;
+  --color-info: #175cd3;
+  --color-info-soft: #e8f1fd;
+  --color-success: #067647;
+  --color-success-soft: #e7f6ef;
+  --radius-sm: 0.25rem;
+  --radius-md: 0.375rem;
+  --radius-lg: 0.5rem;
+  --shadow-xs: 0 1px 1px rgb(16 34 30 / 0.05);
+  --shadow-md: 0 12px 32px rgb(16 34 30 / 0.16);
 }
 
-html, body, #__nuxt { min-height: 100%; }
-body { margin: 0; background: var(--color-paper); color: var(--color-ink); font-family: var(--font-sans); }
+html,
+body,
+#__nuxt {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-background);
+  color: var(--color-foreground);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 1.45;
+  text-rendering: optimizeLegibility;
+  font-variant-numeric: tabular-nums;
+}
+
+.plane-control {
+  --color-accent: #1d4e89;
+  --color-accent-soft: #e7eef6;
+  --color-accent-foreground: #f4f7fb;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--color-accent) 70%, white);
+  outline-offset: 2px;
+}

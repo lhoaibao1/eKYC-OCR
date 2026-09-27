@@ -555,6 +555,37 @@ func (q *Queries) GetActiveSession(ctx context.Context, tokenHash []byte) (Sessi
 	return i, err
 }
 
+const getBranding = `-- name: GetBranding :one
+SELECT tenant_id, brand_name, logo_url, favicon_url, primary_color, secondary_color, email_from
+FROM tenant_branding
+WHERE tenant_id = $1
+`
+
+type GetBrandingRow struct {
+	TenantID       uuid.UUID
+	BrandName      string
+	LogoUrl        string
+	FaviconUrl     string
+	PrimaryColor   string
+	SecondaryColor string
+	EmailFrom      string
+}
+
+func (q *Queries) GetBranding(ctx context.Context, tenantID uuid.UUID) (GetBrandingRow, error) {
+	row := q.db.QueryRow(ctx, getBranding, tenantID)
+	var i GetBrandingRow
+	err := row.Scan(
+		&i.TenantID,
+		&i.BrandName,
+		&i.LogoUrl,
+		&i.FaviconUrl,
+		&i.PrimaryColor,
+		&i.SecondaryColor,
+		&i.EmailFrom,
+	)
+	return i, err
+}
+
 const getCurrentLicense = `-- name: GetCurrentLicense :one
 SELECT l.id, l.tenant_id, l.plan_id, l.status, l.starts_at, l.expires_at, l.created_at,
        p.code AS plan_code, p.name AS plan_name
@@ -590,6 +621,60 @@ func (q *Queries) GetCurrentLicense(ctx context.Context, tenantID uuid.UUID) (Ge
 		&i.CreatedAt,
 		&i.PlanCode,
 		&i.PlanName,
+	)
+	return i, err
+}
+
+const getDomain = `-- name: GetDomain :one
+SELECT id, tenant_id, hostname, kind, status, created_at
+FROM domains
+WHERE id = $1
+`
+
+func (q *Queries) GetDomain(ctx context.Context, id uuid.UUID) (Domain, error) {
+	row := q.db.QueryRow(ctx, getDomain, id)
+	var i Domain
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Hostname,
+		&i.Kind,
+		&i.Status,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getDomainByHost = `-- name: GetDomainByHost :one
+SELECT d.hostname, d.status, d.tenant_id, b.brand_name, b.logo_url, b.favicon_url, b.primary_color, b.secondary_color
+FROM domains d
+LEFT JOIN tenant_branding b ON b.tenant_id = d.tenant_id
+WHERE d.hostname = $1
+`
+
+type GetDomainByHostRow struct {
+	Hostname       string
+	Status         string
+	TenantID       uuid.UUID
+	BrandName      pgtype.Text
+	LogoUrl        pgtype.Text
+	FaviconUrl     pgtype.Text
+	PrimaryColor   pgtype.Text
+	SecondaryColor pgtype.Text
+}
+
+func (q *Queries) GetDomainByHost(ctx context.Context, hostname string) (GetDomainByHostRow, error) {
+	row := q.db.QueryRow(ctx, getDomainByHost, hostname)
+	var i GetDomainByHostRow
+	err := row.Scan(
+		&i.Hostname,
+		&i.Status,
+		&i.TenantID,
+		&i.BrandName,
+		&i.LogoUrl,
+		&i.FaviconUrl,
+		&i.PrimaryColor,
+		&i.SecondaryColor,
 	)
 	return i, err
 }
@@ -820,6 +905,54 @@ func (q *Queries) InsertAPILicenseAudit(ctx context.Context, arg InsertAPILicens
 	return err
 }
 
+const insertDomain = `-- name: InsertDomain :one
+INSERT INTO domains (tenant_id, hostname, kind, status)
+VALUES ($1, $2, $3, 'pending')
+RETURNING id, tenant_id, hostname, kind, status, created_at
+`
+
+type InsertDomainParams struct {
+	TenantID uuid.UUID
+	Hostname string
+	Kind     string
+}
+
+func (q *Queries) InsertDomain(ctx context.Context, arg InsertDomainParams) (Domain, error) {
+	row := q.db.QueryRow(ctx, insertDomain, arg.TenantID, arg.Hostname, arg.Kind)
+	var i Domain
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Hostname,
+		&i.Kind,
+		&i.Status,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const insertNotification = `-- name: InsertNotification :exec
+INSERT INTO notifications (tenant_id, user_id, title, body)
+VALUES ($1, $2, $3, $4)
+`
+
+type InsertNotificationParams struct {
+	TenantID uuid.UUID
+	UserID   pgtype.UUID
+	Title    string
+	Body     string
+}
+
+func (q *Queries) InsertNotification(ctx context.Context, arg InsertNotificationParams) error {
+	_, err := q.db.Exec(ctx, insertNotification,
+		arg.TenantID,
+		arg.UserID,
+		arg.Title,
+		arg.Body,
+	)
+	return err
+}
+
 const insertPlatformAudit = `-- name: InsertPlatformAudit :exec
 INSERT INTO platform_audit_logs (actor_user_id, action, target, metadata, request_id)
 VALUES ($1, $2, $3, $4, $5)
@@ -915,6 +1048,108 @@ func (q *Queries) ListAPILicenses(ctx context.Context, tenantID uuid.UUID) ([]Li
 			&i.ExpiresAt,
 			&i.IpAllowlist,
 			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAllAPILicenses = `-- name: ListAllAPILicenses :many
+SELECT id, tenant_id, client_id, name, status, scopes, modules,
+       rate_limit_per_minute, quota_per_day, expires_at, ip_allowlist, created_at
+FROM api_licenses
+ORDER BY created_at DESC
+LIMIT 200
+`
+
+type ListAllAPILicensesRow struct {
+	ID                 uuid.UUID
+	TenantID           uuid.UUID
+	ClientID           string
+	Name               string
+	Status             string
+	Scopes             []string
+	Modules            []string
+	RateLimitPerMinute int32
+	QuotaPerDay        int32
+	ExpiresAt          pgtype.Timestamptz
+	IpAllowlist        []string
+	CreatedAt          pgtype.Timestamptz
+}
+
+func (q *Queries) ListAllAPILicenses(ctx context.Context) ([]ListAllAPILicensesRow, error) {
+	rows, err := q.db.Query(ctx, listAllAPILicenses)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAllAPILicensesRow{}
+	for rows.Next() {
+		var i ListAllAPILicensesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ClientID,
+			&i.Name,
+			&i.Status,
+			&i.Scopes,
+			&i.Modules,
+			&i.RateLimitPerMinute,
+			&i.QuotaPerDay,
+			&i.ExpiresAt,
+			&i.IpAllowlist,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDomains = `-- name: ListDomains :many
+SELECT d.id, d.tenant_id, d.hostname, d.kind, d.status, d.created_at, t.slug AS tenant_slug
+FROM domains d
+JOIN tenants t ON t.id = d.tenant_id
+ORDER BY d.created_at DESC
+LIMIT 200
+`
+
+type ListDomainsRow struct {
+	ID         uuid.UUID
+	TenantID   uuid.UUID
+	Hostname   string
+	Kind       string
+	Status     string
+	CreatedAt  pgtype.Timestamptz
+	TenantSlug string
+}
+
+func (q *Queries) ListDomains(ctx context.Context) ([]ListDomainsRow, error) {
+	rows, err := q.db.Query(ctx, listDomains)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDomainsRow{}
+	for rows.Next() {
+		var i ListDomainsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Hostname,
+			&i.Kind,
+			&i.Status,
+			&i.CreatedAt,
+			&i.TenantSlug,
 		); err != nil {
 			return nil, err
 		}
@@ -1094,6 +1329,54 @@ func (q *Queries) ListModules(ctx context.Context) ([]Module, error) {
 	for rows.Next() {
 		var i Module
 		if err := rows.Scan(&i.Key, &i.Name, &i.Description); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listNotifications = `-- name: ListNotifications :many
+SELECT id, title, body, created_at, read_at
+FROM notifications
+WHERE tenant_id = $1
+  AND (user_id IS NULL OR user_id = $2)
+ORDER BY created_at DESC
+LIMIT 50
+`
+
+type ListNotificationsParams struct {
+	TenantID uuid.UUID
+	UserID   pgtype.UUID
+}
+
+type ListNotificationsRow struct {
+	ID        uuid.UUID
+	Title     string
+	Body      string
+	CreatedAt pgtype.Timestamptz
+	ReadAt    pgtype.Timestamptz
+}
+
+func (q *Queries) ListNotifications(ctx context.Context, arg ListNotificationsParams) ([]ListNotificationsRow, error) {
+	rows, err := q.db.Query(ctx, listNotifications, arg.TenantID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListNotificationsRow{}
+	for rows.Next() {
+		var i ListNotificationsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.Body,
+			&i.CreatedAt,
+			&i.ReadAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1320,6 +1603,86 @@ func (q *Queries) ListRoles(ctx context.Context, tenantID uuid.UUID) ([]Role, er
 	return items, nil
 }
 
+const listTenantAudit = `-- name: ListTenantAudit :many
+SELECT id, actor_user_id, action, target, metadata, request_id, created_at
+FROM audit_logs
+WHERE tenant_id = $1
+ORDER BY id DESC
+LIMIT 100
+`
+
+type ListTenantAuditRow struct {
+	ID          int64
+	ActorUserID pgtype.UUID
+	Action      string
+	Target      string
+	Metadata    string
+	RequestID   string
+	CreatedAt   pgtype.Timestamptz
+}
+
+func (q *Queries) ListTenantAudit(ctx context.Context, tenantID uuid.UUID) ([]ListTenantAuditRow, error) {
+	rows, err := q.db.Query(ctx, listTenantAudit, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTenantAuditRow{}
+	for rows.Next() {
+		var i ListTenantAuditRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ActorUserID,
+			&i.Action,
+			&i.Target,
+			&i.Metadata,
+			&i.RequestID,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTenantDomains = `-- name: ListTenantDomains :many
+SELECT id, tenant_id, hostname, kind, status, created_at
+FROM domains
+WHERE tenant_id = $1
+ORDER BY created_at DESC
+`
+
+func (q *Queries) ListTenantDomains(ctx context.Context, tenantID uuid.UUID) ([]Domain, error) {
+	rows, err := q.db.Query(ctx, listTenantDomains, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Domain{}
+	for rows.Next() {
+		var i Domain
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Hostname,
+			&i.Kind,
+			&i.Status,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTenants = `-- name: ListTenants :many
 SELECT id, slug, name, status, created_at, updated_at
 FROM tenants
@@ -1454,6 +1817,29 @@ func (q *Queries) ListUserScopes(ctx context.Context, tenantUserID uuid.UUID) ([
 	return items, nil
 }
 
+const markNotificationRead = `-- name: MarkNotificationRead :execrows
+UPDATE notifications
+SET read_at = now()
+WHERE id = $1
+  AND tenant_id = $2
+  AND (user_id IS NULL OR user_id = $3)
+  AND read_at IS NULL
+`
+
+type MarkNotificationReadParams struct {
+	ID       uuid.UUID
+	TenantID uuid.UUID
+	UserID   pgtype.UUID
+}
+
+func (q *Queries) MarkNotificationRead(ctx context.Context, arg MarkNotificationReadParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markNotificationRead, arg.ID, arg.TenantID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const memberHasProtectedRole = `-- name: MemberHasProtectedRole :one
 SELECT count(*)::bigint AS count
 FROM user_roles ur
@@ -1500,6 +1886,251 @@ WHERE token_hash = $1
 func (q *Queries) RevokeSession(ctx context.Context, tokenHash []byte) error {
 	_, err := q.db.Exec(ctx, revokeSession, tokenHash)
 	return err
+}
+
+const rotateAPILicenseSecret = `-- name: RotateAPILicenseSecret :one
+UPDATE api_licenses
+SET secret_hash = $3
+WHERE id = $1
+  AND tenant_id = $2
+  AND status = 'active'
+RETURNING id, client_id
+`
+
+type RotateAPILicenseSecretParams struct {
+	ID         uuid.UUID
+	TenantID   uuid.UUID
+	SecretHash []byte
+}
+
+type RotateAPILicenseSecretRow struct {
+	ID       uuid.UUID
+	ClientID string
+}
+
+func (q *Queries) RotateAPILicenseSecret(ctx context.Context, arg RotateAPILicenseSecretParams) (RotateAPILicenseSecretRow, error) {
+	row := q.db.QueryRow(ctx, rotateAPILicenseSecret, arg.ID, arg.TenantID, arg.SecretHash)
+	var i RotateAPILicenseSecretRow
+	err := row.Scan(&i.ID, &i.ClientID)
+	return i, err
+}
+
+const saveBranding = `-- name: SaveBranding :exec
+INSERT INTO tenant_branding (tenant_id, brand_name, logo_url, favicon_url, primary_color, secondary_color, email_from)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (tenant_id) DO UPDATE
+SET brand_name = EXCLUDED.brand_name,
+    logo_url = EXCLUDED.logo_url,
+    favicon_url = EXCLUDED.favicon_url,
+    primary_color = EXCLUDED.primary_color,
+    secondary_color = EXCLUDED.secondary_color,
+    email_from = EXCLUDED.email_from
+`
+
+type SaveBrandingParams struct {
+	TenantID       uuid.UUID
+	BrandName      string
+	LogoUrl        string
+	FaviconUrl     string
+	PrimaryColor   string
+	SecondaryColor string
+	EmailFrom      string
+}
+
+func (q *Queries) SaveBranding(ctx context.Context, arg SaveBrandingParams) error {
+	_, err := q.db.Exec(ctx, saveBranding,
+		arg.TenantID,
+		arg.BrandName,
+		arg.LogoUrl,
+		arg.FaviconUrl,
+		arg.PrimaryColor,
+		arg.SecondaryColor,
+		arg.EmailFrom,
+	)
+	return err
+}
+
+const setDomainStatus = `-- name: SetDomainStatus :one
+UPDATE domains
+SET status = $2
+WHERE id = $1
+RETURNING id, tenant_id, hostname, kind, status, created_at
+`
+
+type SetDomainStatusParams struct {
+	ID     uuid.UUID
+	Status string
+}
+
+func (q *Queries) SetDomainStatus(ctx context.Context, arg SetDomainStatusParams) (Domain, error) {
+	row := q.db.QueryRow(ctx, setDomainStatus, arg.ID, arg.Status)
+	var i Domain
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Hostname,
+		&i.Kind,
+		&i.Status,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const setTenantStatus = `-- name: SetTenantStatus :one
+UPDATE tenants
+SET status = $2, updated_at = now()
+WHERE id = $1
+RETURNING id, slug, name, status
+`
+
+type SetTenantStatusParams struct {
+	ID     uuid.UUID
+	Status string
+}
+
+type SetTenantStatusRow struct {
+	ID     uuid.UUID
+	Slug   string
+	Name   string
+	Status string
+}
+
+func (q *Queries) SetTenantStatus(ctx context.Context, arg SetTenantStatusParams) (SetTenantStatusRow, error) {
+	row := q.db.QueryRow(ctx, setTenantStatus, arg.ID, arg.Status)
+	var i SetTenantStatusRow
+	err := row.Scan(
+		&i.ID,
+		&i.Slug,
+		&i.Name,
+		&i.Status,
+	)
+	return i, err
+}
+
+const tenantUsage = `-- name: TenantUsage :one
+SELECT
+    (SELECT count(*) FROM clicks c WHERE c.tenant_id = $1) AS clicks,
+    (SELECT count(*) FROM conversions v WHERE v.tenant_id = $1) AS conversions,
+    (SELECT count(*) FROM conversions v WHERE v.tenant_id = $1 AND v.status = 'approved') AS approved,
+    (SELECT count(*) FROM conversions v WHERE v.tenant_id = $1 AND v.status = 'pending') AS pending,
+    (SELECT count(*) FROM conversions v WHERE v.tenant_id = $1 AND v.status = 'paid') AS paid,
+    (SELECT count(*) FROM publishers p WHERE p.tenant_id = $1) AS publishers,
+    (SELECT count(*) FROM campaigns c WHERE c.tenant_id = $1) AS campaigns,
+    (SELECT count(*) FROM tenant_users m WHERE m.tenant_id = $1) AS users,
+    (SELECT COALESCE(sum(e.amount), 0)::bigint FROM earnings e WHERE e.tenant_id = $1 AND e.status = 'payable') AS payable_minor,
+    (SELECT COALESCE(sum(p.amount), 0)::bigint FROM payouts p WHERE p.tenant_id = $1 AND p.status = 'paid') AS paid_minor
+`
+
+type TenantUsageRow struct {
+	Clicks       int64
+	Conversions  int64
+	Approved     int64
+	Pending      int64
+	Paid         int64
+	Publishers   int64
+	Campaigns    int64
+	Users        int64
+	PayableMinor int64
+	PaidMinor    int64
+}
+
+func (q *Queries) TenantUsage(ctx context.Context, tenantID uuid.UUID) (TenantUsageRow, error) {
+	row := q.db.QueryRow(ctx, tenantUsage, tenantID)
+	var i TenantUsageRow
+	err := row.Scan(
+		&i.Clicks,
+		&i.Conversions,
+		&i.Approved,
+		&i.Pending,
+		&i.Paid,
+		&i.Publishers,
+		&i.Campaigns,
+		&i.Users,
+		&i.PayableMinor,
+		&i.PaidMinor,
+	)
+	return i, err
+}
+
+const topCampaigns = `-- name: TopCampaigns :many
+SELECT c.name, count(*)::bigint AS conversions
+FROM conversions v
+JOIN campaigns c ON c.id = v.campaign_id
+WHERE v.tenant_id = $1
+GROUP BY c.id, c.name
+ORDER BY conversions DESC, c.name
+LIMIT 5
+`
+
+type TopCampaignsRow struct {
+	Name        string
+	Conversions int64
+}
+
+func (q *Queries) TopCampaigns(ctx context.Context, tenantID uuid.UUID) ([]TopCampaignsRow, error) {
+	rows, err := q.db.Query(ctx, topCampaigns, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TopCampaignsRow{}
+	for rows.Next() {
+		var i TopCampaignsRow
+		if err := rows.Scan(&i.Name, &i.Conversions); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const updateAPILicense = `-- name: UpdateAPILicense :execrows
+UPDATE api_licenses
+SET name = $3,
+    scopes = $4,
+    modules = $5,
+    rate_limit_per_minute = $6,
+    quota_per_day = $7,
+    expires_at = $8,
+    ip_allowlist = $9,
+    status = $10
+WHERE id = $1
+  AND tenant_id = $2
+`
+
+type UpdateAPILicenseParams struct {
+	ID                 uuid.UUID
+	TenantID           uuid.UUID
+	Name               string
+	Scopes             []string
+	Modules            []string
+	RateLimitPerMinute int32
+	QuotaPerDay        int32
+	ExpiresAt          pgtype.Timestamptz
+	IpAllowlist        []string
+	Status             string
+}
+
+func (q *Queries) UpdateAPILicense(ctx context.Context, arg UpdateAPILicenseParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateAPILicense,
+		arg.ID,
+		arg.TenantID,
+		arg.Name,
+		arg.Scopes,
+		arg.Modules,
+		arg.RateLimitPerMinute,
+		arg.QuotaPerDay,
+		arg.ExpiresAt,
+		arg.IpAllowlist,
+		arg.Status,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const upsertBranding = `-- name: UpsertBranding :exec

@@ -1,4 +1,5 @@
 import type { ApiErrorBody } from "~/types/api"
+import { queryClient } from "~/lib/query/client"
 
 export class ApiError extends Error {
   status: number
@@ -10,15 +11,29 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+let redirecting = false
+
+export async function api<T>(path: string, init: { method?: string; body?: unknown; headers?: Record<string, string> } = {}): Promise<T> {
+  const headers: Record<string, string> = { ...(init.headers ?? {}) }
+  if (init.body !== undefined) headers["content-type"] = "application/json"
   const res = await fetch(path, {
     method: init.method ?? "GET",
     credentials: "include",
-    headers: init.body === undefined ? undefined : { "content-type": "application/json" },
+    headers,
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   })
   const payload = (await res.json().catch(() => ({}))) as T & ApiErrorBody
   if (!res.ok) {
+    if (res.status === 401 && !path.startsWith("/api/v1/auth/") && import.meta.client && !redirecting) {
+      redirecting = true
+      const session = useSessionStore()
+      session.reset()
+      useTenantStore().reset()
+      queryClient.clear()
+      if (window.location.pathname !== "/login") {
+        window.location.assign("/login")
+      }
+    }
     throw new ApiError(res.status, payload.error?.code ?? "error", payload.error?.message ?? res.statusText)
   }
   return payload

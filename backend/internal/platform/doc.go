@@ -1,6 +1,5 @@
-// Package platform documents a Go visibility constraint.
-//
-// The shared platform packages live in the module-root internal/platform tree.
-// Go forbids worker/ from importing backend/internal. Both processes use one
-// platform implementation. See docs/DECISIONS.md.
+// Package platform is intentionally empty.
+// Shared config, database, logging, and HTTP helpers live in
+// github.com/3rdvn/affiliate-saas/internal/platform so the worker can import them.
+// Go forbids worker/ from importing backend/internal.
 package platform

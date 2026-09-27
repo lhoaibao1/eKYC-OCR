@@ -1,8 +1,6 @@
-import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query"
+import { VueQueryPlugin } from "@tanstack/vue-query"
+import { queryClient } from "~/lib/query/client"
 
 export default defineNuxtPlugin((nuxt) => {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
-  })
   nuxt.vueApp.use(VueQueryPlugin, { queryClient })
 })

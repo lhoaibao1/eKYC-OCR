@@ -7,6 +7,7 @@ type Context = {
   scope: string
   modules: Record<string, boolean>
   license: { effective_status?: string; plan_code?: string; expires_at?: string | null } | null
+  branding?: { brand_name?: string; primary_color?: string; secondary_color?: string; logo_url?: string } | null
 }
 
 export const useTenantStore = defineStore("tenant", {
@@ -27,7 +28,7 @@ export const useTenantStore = defineStore("tenant", {
         this.error = ""
       } catch (err) {
         this.context = null
-        this.error = err instanceof Error ? err.message : "tenant context failed"
+        this.error = err instanceof Error ? err.message : "Không tải được ngữ cảnh doanh nghiệp"
       } finally {
         this.loaded = true
       }

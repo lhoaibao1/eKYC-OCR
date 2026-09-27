@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"strings"
 )
@@ -60,6 +61,22 @@ func Load() (Config, error) {
 		return Config{}, errors.New("SESSION_SECRET and API_LICENSE_SECRET must differ")
 	}
 	return cfg, nil
+}
+
+// RequireLoopback rejects any listen address that is not localhost or a loopback IP.
+func RequireLoopback(addr string) error {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return err
+	}
+	if host == "localhost" {
+		return nil
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsLoopback() {
+		return fmt.Errorf("listen address must be loopback, got %s", addr)
+	}
+	return nil
 }
 
 func getenv(key, fallback string) string {

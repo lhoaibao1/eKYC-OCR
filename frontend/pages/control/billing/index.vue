@@ -3,7 +3,7 @@ definePageMeta({ layout: "control", middleware: ["platform"] })
 </script>
 <template>
   <div class="grid gap-4">
-    <h1 class="text-2xl font-semibold">Billing</h1>
-    <EmptyState title="Billing" body="Subscriptions are recorded with licenses. No payment provider is connected, and no invoices are fabricated." />
+    <PageHeader eyebrow="Điều hành" title="Hóa đơn" />
+    <EmptyState title="Hóa đơn" body="Gói thuê được ghi cùng giấy phép. Chưa nối nhà cung cấp thanh toán và không bịa hóa đơn." />
   </div>
 </template>

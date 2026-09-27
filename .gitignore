@@ -11,3 +11,14 @@ node_modules/
 dist/
 tmp/
 coverage.out
+
+# runtime and local build output — not source
+bin/
+*.log
+*.pid
+rollback/
+artifacts/
+backups/
+backup/
+*.tar.gz
+*.tgz

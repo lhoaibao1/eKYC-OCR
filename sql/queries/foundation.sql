@@ -326,8 +326,145 @@ LIMIT sqlc.arg(row_limit);
 INSERT INTO audit_logs (tenant_id, actor_user_id, action, target, metadata, request_id)
 VALUES ($1, $2, $3, $4, $5, $6);
 
+-- name: ListAllAPILicenses :many
+SELECT id, tenant_id, client_id, name, status, scopes, modules,
+       rate_limit_per_minute, quota_per_day, expires_at, ip_allowlist, created_at
+FROM api_licenses
+ORDER BY created_at DESC
+LIMIT 200;
+
+
 -- name: UpsertBranding :exec
 INSERT INTO tenant_branding (tenant_id, brand_name)
 VALUES ($1, $2)
 ON CONFLICT (tenant_id) DO UPDATE
 SET brand_name = EXCLUDED.brand_name;
+
+-- name: GetBranding :one
+SELECT tenant_id, brand_name, logo_url, favicon_url, primary_color, secondary_color, email_from
+FROM tenant_branding
+WHERE tenant_id = $1;
+
+-- name: SaveBranding :exec
+INSERT INTO tenant_branding (tenant_id, brand_name, logo_url, favicon_url, primary_color, secondary_color, email_from)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (tenant_id) DO UPDATE
+SET brand_name = EXCLUDED.brand_name,
+    logo_url = EXCLUDED.logo_url,
+    favicon_url = EXCLUDED.favicon_url,
+    primary_color = EXCLUDED.primary_color,
+    secondary_color = EXCLUDED.secondary_color,
+    email_from = EXCLUDED.email_from;
+
+-- name: SetTenantStatus :one
+UPDATE tenants
+SET status = $2, updated_at = now()
+WHERE id = $1
+RETURNING id, slug, name, status;
+
+-- name: InsertDomain :one
+INSERT INTO domains (tenant_id, hostname, kind, status)
+VALUES ($1, $2, $3, 'pending')
+RETURNING id, tenant_id, hostname, kind, status, created_at;
+
+-- name: ListDomains :many
+SELECT d.id, d.tenant_id, d.hostname, d.kind, d.status, d.created_at, t.slug AS tenant_slug
+FROM domains d
+JOIN tenants t ON t.id = d.tenant_id
+ORDER BY d.created_at DESC
+LIMIT 200;
+
+-- name: ListTenantDomains :many
+SELECT id, tenant_id, hostname, kind, status, created_at
+FROM domains
+WHERE tenant_id = $1
+ORDER BY created_at DESC;
+
+-- name: GetDomain :one
+SELECT id, tenant_id, hostname, kind, status, created_at
+FROM domains
+WHERE id = $1;
+
+-- name: SetDomainStatus :one
+UPDATE domains
+SET status = $2
+WHERE id = $1
+RETURNING id, tenant_id, hostname, kind, status, created_at;
+
+-- name: GetDomainByHost :one
+SELECT d.hostname, d.status, d.tenant_id, b.brand_name, b.logo_url, b.favicon_url, b.primary_color, b.secondary_color
+FROM domains d
+LEFT JOIN tenant_branding b ON b.tenant_id = d.tenant_id
+WHERE d.hostname = $1;
+
+-- name: UpdateAPILicense :execrows
+UPDATE api_licenses
+SET name = $3,
+    scopes = $4,
+    modules = $5,
+    rate_limit_per_minute = $6,
+    quota_per_day = $7,
+    expires_at = $8,
+    ip_allowlist = $9,
+    status = $10
+WHERE id = $1
+  AND tenant_id = $2;
+
+-- name: RotateAPILicenseSecret :one
+UPDATE api_licenses
+SET secret_hash = $3
+WHERE id = $1
+  AND tenant_id = $2
+  AND status = 'active'
+RETURNING id, client_id;
+
+-- name: ListTenantAudit :many
+SELECT id, actor_user_id, action, target, metadata, request_id, created_at
+FROM audit_logs
+WHERE tenant_id = $1
+ORDER BY id DESC
+LIMIT 100;
+
+-- name: InsertNotification :exec
+INSERT INTO notifications (tenant_id, user_id, title, body)
+VALUES ($1, $2, $3, $4);
+
+-- name: ListNotifications :many
+SELECT id, title, body, created_at, read_at
+FROM notifications
+WHERE tenant_id = $1
+  AND (user_id IS NULL OR user_id = $2)
+ORDER BY created_at DESC
+LIMIT 50;
+
+-- name: MarkNotificationRead :execrows
+UPDATE notifications
+SET read_at = now()
+WHERE id = $1
+  AND tenant_id = $2
+  AND (user_id IS NULL OR user_id = $3)
+  AND read_at IS NULL;
+
+-- name: TenantUsage :one
+SELECT
+    (SELECT count(*) FROM clicks c WHERE c.tenant_id = $1) AS clicks,
+    (SELECT count(*) FROM conversions v WHERE v.tenant_id = $1) AS conversions,
+    (SELECT count(*) FROM conversions v WHERE v.tenant_id = $1 AND v.status = 'approved') AS approved,
+    (SELECT count(*) FROM conversions v WHERE v.tenant_id = $1 AND v.status = 'pending') AS pending,
+    (SELECT count(*) FROM conversions v WHERE v.tenant_id = $1 AND v.status = 'paid') AS paid,
+    (SELECT count(*) FROM publishers p WHERE p.tenant_id = $1) AS publishers,
+    (SELECT count(*) FROM campaigns c WHERE c.tenant_id = $1) AS campaigns,
+    (SELECT count(*) FROM tenant_users m WHERE m.tenant_id = $1) AS users,
+    (SELECT COALESCE(sum(e.amount), 0)::bigint FROM earnings e WHERE e.tenant_id = $1 AND e.status = 'payable') AS payable_minor,
+    (SELECT COALESCE(sum(p.amount), 0)::bigint FROM payouts p WHERE p.tenant_id = $1 AND p.status = 'paid') AS paid_minor;
+
+-- name: TopCampaigns :many
+SELECT c.name, count(*)::bigint AS conversions
+FROM conversions v
+JOIN campaigns c ON c.id = v.campaign_id
+WHERE v.tenant_id = $1
+GROUP BY c.id, c.name
+ORDER BY conversions DESC, c.name
+LIMIT 5;
+
+

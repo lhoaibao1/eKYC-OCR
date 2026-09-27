@@ -410,6 +410,27 @@ func (s *Server) issueLicense(r *http.Request, q *dbgen.Queries, tenantID uuid.U
 	return lic.ID, nil
 }
 
+func (s *Server) listControlAPILicenses(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAction(w, r, "licenses.read") {
+		return
+	}
+	rows, err := s.q.ListAllAPILicenses(r.Context())
+	if err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	out := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, map[string]any{
+			"id": row.ID, "tenant_id": row.TenantID, "client_id": row.ClientID, "name": row.Name,
+			"status": row.Status, "scopes": row.Scopes, "modules": row.Modules,
+			"rate_limit_per_minute": row.RateLimitPerMinute, "quota_per_day": row.QuotaPerDay,
+			"ip_allowlist": row.IpAllowlist, "expires_at": timePtr(row.ExpiresAt),
+		})
+	}
+	platformhttp.WriteData(w, http.StatusOK, out)
+}
+
 func (s *Server) listUsage(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAction(w, r, "usage.read") {
 		return
@@ -450,8 +471,8 @@ func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) {
 	out := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, map[string]any{
-			"id": row.ID, "action": row.Action, "target": row.Target, "request_id": row.RequestID,
-			"created_at": row.CreatedAt.Time.UTC(),
+			"id": row.ID, "actor_user_id": uuidText(row.ActorUserID), "action": row.Action, "target": row.Target,
+			"metadata": row.Metadata, "request_id": row.RequestID, "created_at": row.CreatedAt.Time.UTC(),
 		})
 	}
 	platformhttp.WriteData(w, http.StatusOK, out)

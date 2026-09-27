@@ -8,7 +8,7 @@ sql:
         package: dbgen
         out: sql/generated
         sql_package: pgx/v5
-        emit_pointers_for_null_types: true
+        emit_pointers_for_null_types: false
         emit_empty_slices: true
         overrides:
           - db_type: uuid
@@ -19,3 +19,11 @@ sql:
             go_type:
               import: github.com/google/uuid
               type: UUID
+          - db_type: timestamptz
+            go_type:
+              import: github.com/jackc/pgx/v5/pgtype
+              type: Timestamptz
+          - db_type: pg_catalog.timestamptz
+            go_type:
+              import: github.com/jackc/pgx/v5/pgtype
+              type: Timestamptz

@@ -32,3 +32,10 @@ func pgUUID(id uuid.UUID) pgtype.UUID {
 	}
 	return pgtype.UUID{Bytes: [16]byte(id), Valid: true}
 }
+
+func uuidText(id pgtype.UUID) string {
+	if !id.Valid {
+		return ""
+	}
+	return uuid.UUID(id.Bytes).String()
+}

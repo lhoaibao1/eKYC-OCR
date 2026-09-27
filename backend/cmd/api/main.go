@@ -21,6 +21,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if err := config.RequireLoopback(cfg.HTTPAddr); err != nil {
+		log.Fatal(err)
+	}
 	logg := logger.New(cfg.AppEnv)
 	ctx := context.Background()
 	shutdown, err := observability.Init(ctx, logg, cfg.OTELServiceName, cfg.OTELEndpoint)

@@ -17,13 +17,15 @@ import (
 )
 
 type apiLicenseBody struct {
-	Name               string   `json:"name"`
-	Scopes             []string `json:"scopes"`
-	Modules            []string `json:"modules"`
-	RateLimitPerMinute int32    `json:"rate_limit_per_minute"`
-	QuotaPerDay        int32    `json:"quota_per_day"`
-	ExpiresAt          *string  `json:"expires_at"`
-	IPAllowlist        []string `json:"ip_allowlist"`
+	TenantID           uuid.UUID `json:"tenant_id"`
+	Name               string    `json:"name"`
+	Scopes             []string  `json:"scopes"`
+	Modules            []string  `json:"modules"`
+	RateLimitPerMinute int32     `json:"rate_limit_per_minute"`
+	QuotaPerDay        int32     `json:"quota_per_day"`
+	ExpiresAt          *string   `json:"expires_at"`
+	IPAllowlist        []string  `json:"ip_allowlist"`
+	Status             string    `json:"status"`
 }
 
 func (s *Server) createAPILicense(w http.ResponseWriter, r *http.Request) {
@@ -142,48 +144,56 @@ func (s *Server) moduleAllowed(w http.ResponseWriter, r *http.Request, module st
 }
 
 func (s *Server) openPing(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := s.consumeAPI(w, r, "api.ping", "api")
+	if !ok {
+		return
+	}
+	platformhttp.WriteData(w, http.StatusOK, map[string]any{"ok": true, "tenant_id": tenantID})
+}
+
+func (s *Server) consumeAPI(w http.ResponseWriter, r *http.Request, scope, module string) (uuid.UUID, bool) {
 	raw := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	clientID, secret, err := api_license.SplitBearer(strings.TrimSpace(raw))
 	if err != nil {
 		platformhttp.WriteError(w, r, http.StatusUnauthorized, "unauthorized", "invalid api credentials")
-		return
+		return uuid.Nil, false
 	}
 	lic, err := s.q.GetAPILicenseByClientID(r.Context(), clientID)
 	if err != nil || !api_license.SecretEqual(s.cfg.APILicenseSecret, secret, lic.SecretHash) {
 		platformhttp.WriteError(w, r, http.StatusUnauthorized, "unauthorized", "invalid api credentials")
-		return
+		return uuid.Nil, false
 	}
 	if lic.Status != "active" || (lic.ExpiresAt.Valid && !lic.ExpiresAt.Time.After(time.Now())) {
 		platformhttp.WriteError(w, r, http.StatusUnauthorized, "unauthorized", "api license is not active")
-		return
+		return uuid.Nil, false
 	}
 	if !api_license.IPAllowed(lic.IpAllowlist, platformhttp.ClientIP(r)) {
 		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "ip is not allowed")
-		return
+		return uuid.Nil, false
 	}
-	if !contains(lic.Scopes, "api.ping") || !contains(lic.Modules, "api") {
+	if !contains(lic.Scopes, scope) || !contains(lic.Modules, module) {
 		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "missing api scope or module")
-		return
+		return uuid.Nil, false
 	}
 	tenantLic, err := s.q.GetCurrentLicense(r.Context(), lic.TenantID)
 	if err != nil {
 		platformhttp.WriteError(w, r, http.StatusForbidden, "license_blocked", "tenant license missing")
-		return
+		return uuid.Nil, false
 	}
 	res, err := s.evaluateLicense(r, tenantLic)
 	if err != nil {
 		writeInternal(w, r, err)
-		return
+		return uuid.Nil, false
 	}
-	if !res.Allows("api") {
-		platformhttp.WriteError(w, r, http.StatusForbidden, "license_blocked", "api module is not licensed")
-		return
+	if !res.Allows(module) {
+		platformhttp.WriteError(w, r, http.StatusForbidden, "license_blocked", "module is not licensed")
+		return uuid.Nil, false
 	}
 	now := time.Now()
 	tx, err := s.pool.Begin(r.Context())
 	if err != nil {
 		writeInternal(w, r, err)
-		return
+		return uuid.Nil, false
 	}
 	defer tx.Rollback(r.Context())
 	q := s.q.WithTx(tx)
@@ -193,10 +203,10 @@ func (s *Server) openPing(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			platformhttp.WriteError(w, r, http.StatusTooManyRequests, "rate_limited", "rate limit exceeded")
-			return
+			return uuid.Nil, false
 		}
 		writeInternal(w, r, err)
-		return
+		return uuid.Nil, false
 	}
 	planLimit, err := q.GetPlanQuotaForLicense(r.Context(), dbgen.GetPlanQuotaForLicenseParams{ID: tenantLic.ID, Metric: "api_requests"})
 	if err == nil {
@@ -206,21 +216,21 @@ func (s *Server) openPing(w http.ResponseWriter, r *http.Request) {
 		}); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				platformhttp.WriteError(w, r, http.StatusTooManyRequests, "quota_exceeded", "plan quota exceeded")
-				return
+				return uuid.Nil, false
 			}
 			writeInternal(w, r, err)
-			return
+			return uuid.Nil, false
 		}
 	} else if errors.Is(err, pgx.ErrNoRows) {
 		if _, err := q.AddUsage(r.Context(), dbgen.AddUsageParams{
 			TenantID: lic.TenantID, Metric: "api_requests", WindowStart: pgTime(usage.Day(now)), Amount: 1,
 		}); err != nil {
 			writeInternal(w, r, err)
-			return
+			return uuid.Nil, false
 		}
 	} else {
 		writeInternal(w, r, err)
-		return
+		return uuid.Nil, false
 	}
 	if _, err := q.AddUsageCapped(r.Context(), dbgen.AddUsageCappedParams{
 		TenantID: lic.TenantID, Metric: "api_quota:" + lic.ClientID, WindowStart: pgTime(usage.Day(now)),
@@ -228,23 +238,23 @@ func (s *Server) openPing(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			platformhttp.WriteError(w, r, http.StatusTooManyRequests, "quota_exceeded", "api license quota exceeded")
-			return
+			return uuid.Nil, false
 		}
 		writeInternal(w, r, err)
-		return
+		return uuid.Nil, false
 	}
 	if err := q.InsertAPILicenseAudit(r.Context(), dbgen.InsertAPILicenseAuditParams{
-		ApiLicenseID: lic.ID, TenantID: lic.TenantID, Action: "open.ping",
+		ApiLicenseID: lic.ID, TenantID: lic.TenantID, Action: "open." + scope,
 		RequestID: platformhttp.RequestID(r.Context()), Ip: platformhttp.ClientIP(r),
 	}); err != nil {
 		writeInternal(w, r, err)
-		return
+		return uuid.Nil, false
 	}
 	if err := tx.Commit(r.Context()); err != nil {
 		writeInternal(w, r, err)
-		return
+		return uuid.Nil, false
 	}
-	platformhttp.WriteData(w, http.StatusOK, map[string]any{"ok": true, "tenant_id": lic.TenantID})
+	return lic.TenantID, true
 }
 
 func contains(list []string, want string) bool {
