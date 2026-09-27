@@ -41,3 +41,5 @@ backups/
 3rdvn-uat/
 release-validation/
 .DS_Store
+
+rollback/
