@@ -1,0 +1,19 @@
+# NOT INSTALLED. Production Nuxt, not the dev server on 3412.
+[Unit]
+Description=3rdvn Affiliate SaaS web (staging)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/3rdvn-affiliate-saas/frontend
+Environment=HOST=127.0.0.1
+Environment=PORT=3420
+Environment=NITRO_HOST=127.0.0.1
+Environment=NITRO_PORT=3420
+ExecStart=/usr/bin/node /opt/3rdvn-affiliate-saas/frontend/.output/server/index.mjs
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

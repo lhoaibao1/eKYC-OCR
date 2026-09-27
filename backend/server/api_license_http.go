@@ -152,23 +152,8 @@ func (s *Server) openPing(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) consumeAPI(w http.ResponseWriter, r *http.Request, scope, module string) (uuid.UUID, bool) {
-	raw := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	clientID, secret, err := api_license.SplitBearer(strings.TrimSpace(raw))
-	if err != nil {
-		platformhttp.WriteError(w, r, http.StatusUnauthorized, "unauthorized", "invalid api credentials")
-		return uuid.Nil, false
-	}
-	lic, err := s.q.GetAPILicenseByClientID(r.Context(), clientID)
-	if err != nil || !api_license.SecretEqual(s.cfg.APILicenseSecret, secret, lic.SecretHash) {
-		platformhttp.WriteError(w, r, http.StatusUnauthorized, "unauthorized", "invalid api credentials")
-		return uuid.Nil, false
-	}
-	if lic.Status != "active" || (lic.ExpiresAt.Valid && !lic.ExpiresAt.Time.After(time.Now())) {
-		platformhttp.WriteError(w, r, http.StatusUnauthorized, "unauthorized", "api license is not active")
-		return uuid.Nil, false
-	}
-	if !api_license.IPAllowed(lic.IpAllowlist, platformhttp.ClientIP(r)) {
-		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "ip is not allowed")
+	lic, ok := s.authenticateInstallation(w, r)
+	if !ok {
 		return uuid.Nil, false
 	}
 	if !contains(lic.Scopes, scope) || !contains(lic.Modules, module) {
@@ -255,6 +240,29 @@ func (s *Server) consumeAPI(w http.ResponseWriter, r *http.Request, scope, modul
 		return uuid.Nil, false
 	}
 	return lic.TenantID, true
+}
+
+func (s *Server) authenticateInstallation(w http.ResponseWriter, r *http.Request) (dbgen.ApiLicense, bool) {
+	raw := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	clientID, secret, err := api_license.SplitBearer(strings.TrimSpace(raw))
+	if err != nil {
+		platformhttp.WriteError(w, r, http.StatusUnauthorized, "unauthorized", "invalid api credentials")
+		return dbgen.ApiLicense{}, false
+	}
+	lic, err := s.q.GetAPILicenseByClientID(r.Context(), clientID)
+	if err != nil || !api_license.SecretEqual(s.cfg.APILicenseSecret, secret, lic.SecretHash) {
+		platformhttp.WriteError(w, r, http.StatusUnauthorized, "unauthorized", "invalid api credentials")
+		return dbgen.ApiLicense{}, false
+	}
+	if lic.Status != "active" || (lic.ExpiresAt.Valid && !lic.ExpiresAt.Time.After(time.Now())) {
+		platformhttp.WriteError(w, r, http.StatusUnauthorized, "unauthorized", "api license is not active")
+		return dbgen.ApiLicense{}, false
+	}
+	if !api_license.IPAllowed(lic.IpAllowlist, platformhttp.ClientIP(r)) {
+		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "ip is not allowed")
+		return dbgen.ApiLicense{}, false
+	}
+	return lic, true
 }
 
 func contains(list []string, want string) bool {

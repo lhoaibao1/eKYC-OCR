@@ -1,24 +1,43 @@
+# Local secrets and credentials. Never commit these.
 .env
 .env.*
 !.env.example
-.bootstrap
-data/
 secrets/
 *.key
+*.pem
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+ed25519.key
+
+# Customer data, local databases, and runtime state.
+data/
+pgdata/
+*.sqlite
+*.sqlite3
+*.db
+.bootstrap
+.updating
+*.pid
+
+# Dependencies, build output, and generated local artifacts.
 node_modules/
 .nuxt/
 .output/
 dist/
-tmp/
-coverage.out
-
-# runtime and local build output — not source
 bin/
-*.log
-*.pid
-rollback/
+tmp/
+coverage/
+coverage.out
 artifacts/
-backups/
 backup/
+backups/
+*.log
 *.tar.gz
 *.tgz
+
+# UAT / validation trees must not be copied into this source repository.
+3rdvn-uat/
+release-validation/
+.DS_Store

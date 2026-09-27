@@ -468,3 +468,13 @@ ORDER BY conversions DESC, c.name
 LIMIT 5;
 
 
+
+-- name: GetLicense :one
+SELECT id, tenant_id, plan_id, status, starts_at, expires_at, created_at
+FROM licenses
+WHERE id = $1;
+
+-- name: GetAPILicense :one
+SELECT id, tenant_id, client_id, name, status, created_at
+FROM api_licenses
+WHERE id = $1;

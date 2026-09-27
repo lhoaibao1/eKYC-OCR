@@ -1,8 +1,11 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/3rdvn/affiliate-saas/backend/internal/licensing"
 	"github.com/3rdvn/affiliate-saas/backend/internal/rbac"
@@ -11,15 +14,19 @@ import (
 )
 
 func (s *Server) evaluateLicense(r *http.Request, lic dbgen.GetCurrentLicenseRow) (licensing.Result, error) {
-	mods, err := s.q.ListPlanModules(r.Context(), lic.PlanID)
+	return s.entitlement(r.Context(), lic.ID, lic.PlanID, lic.Status, lic.StartsAt.Time, timePtr(lic.ExpiresAt))
+}
+
+func (s *Server) entitlement(ctx context.Context, licenseID, planID uuid.UUID, status string, starts time.Time, expires *time.Time) (licensing.Result, error) {
+	mods, err := s.q.ListPlanModules(ctx, planID)
 	if err != nil {
 		return licensing.Result{}, err
 	}
-	overrides, err := s.q.ListLicenseOverrides(r.Context(), lic.ID)
+	overrides, err := s.q.ListLicenseOverrides(ctx, licenseID)
 	if err != nil {
 		return licensing.Result{}, err
 	}
-	deps, err := s.q.ListModuleDeps(r.Context())
+	deps, err := s.q.ListModuleDeps(ctx)
 	if err != nil {
 		return licensing.Result{}, err
 	}
@@ -32,12 +39,8 @@ func (s *Server) evaluateLicense(r *http.Request, lic dbgen.GetCurrentLicenseRow
 		dep[d.ModuleKey] = append(dep[d.ModuleKey], d.DependsOn)
 	}
 	return licensing.Evaluate(licensing.Input{
-		Status:       lic.Status,
-		StartsAt:     lic.StartsAt.Time,
-		ExpiresAt:    timePtr(lic.ExpiresAt),
-		PlanModules:  mods,
-		Overrides:    ov,
-		Dependencies: dep,
+		Status: status, StartsAt: starts, ExpiresAt: expires,
+		PlanModules: mods, Overrides: ov, Dependencies: dep,
 	}, time.Now()), nil
 }
 

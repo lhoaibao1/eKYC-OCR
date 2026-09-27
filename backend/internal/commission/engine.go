@@ -34,9 +34,9 @@ type Spec struct {
 }
 
 type Result struct {
-	AdvertiserPayout     int64
-	PublisherCommission  int64
-	NetworkRevenue       int64
+	AdvertiserPayout    int64
+	PublisherCommission int64
+	NetworkRevenue      int64
 }
 
 var (

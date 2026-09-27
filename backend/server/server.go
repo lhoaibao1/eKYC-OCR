@@ -17,7 +17,9 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/3rdvn/affiliate-saas/backend/internal/artifact"
 	"github.com/3rdvn/affiliate-saas/backend/internal/auth"
+	"github.com/3rdvn/affiliate-saas/backend/internal/signing"
 	"github.com/3rdvn/affiliate-saas/internal/platform/config"
 	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
 	dbgen "github.com/3rdvn/affiliate-saas/sql/generated"
@@ -31,6 +33,8 @@ type Server struct {
 	q         *dbgen.Queries
 	cfg       config.Config
 	dummyHash string
+	blobs     *artifact.Local
+	signer    *signing.Signer
 }
 
 func New(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (*Server, error) {
@@ -41,7 +45,18 @@ func New(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (*Server, erro
 	if err != nil {
 		return nil, err
 	}
-	return &Server{log: log, pool: pool, q: dbgen.New(pool), cfg: cfg, dummyHash: dummy}, nil
+	var blobs *artifact.Local
+	if strings.TrimSpace(cfg.ArtifactDir) != "" {
+		blobs, err = artifact.Open(cfg.ArtifactDir)
+		if err != nil {
+			return nil, err
+		}
+	}
+	signer, err := signing.Load(cfg.SigningKeySource, cfg.SigningKeyID, cfg.SigningPrivateKey, cfg.SigningPrivateKeyFile)
+	if err != nil {
+		return nil, err
+	}
+	return &Server{log: log, pool: pool, q: dbgen.New(pool), cfg: cfg, dummyHash: dummy, blobs: blobs, signer: signer}, nil
 }
 
 func (s *Server) Handler() http.Handler {
@@ -59,6 +74,12 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/postbacks/{token}", s.receivePostback)
 		r.Post("/postbacks/{token}", s.receivePostback)
 		r.Get("/open/ping", s.openPing)
+		r.Post("/open/instance/register", s.registerInstallation)
+		r.Post("/open/instance/heartbeat", s.heartbeatInstallation)
+		r.Put("/open/instance/version", s.reportInstallationVersion)
+		r.Get("/open/instance/update-policy", s.installationUpdatePolicy)
+		r.Get("/open/instance/update-download", s.downloadInstallation)
+		r.Get("/open/release-key", s.releaseKey)
 		r.Get("/open/conversions", s.openConversions)
 		r.Get("/meta", s.publicMeta)
 		r.Group(func(r chi.Router) {
@@ -86,6 +107,26 @@ func (s *Server) Handler() http.Handler {
 				r.Post("/notifications", s.controlNotify)
 				r.Get("/usage", s.listUsage)
 				r.Get("/audit", s.listAudit)
+				r.Get("/releases", s.listReleases)
+				r.Post("/releases", s.createRelease)
+				r.Get("/releases/{id}", s.getRelease)
+				r.Put("/releases/{id}", s.updateRelease)
+				r.Post("/releases/{id}/candidate", s.candidateRelease)
+				r.Post("/releases/{id}/approve", s.approveRelease)
+				r.Post("/releases/{id}/publish", s.publishRelease)
+				r.Post("/releases/{id}/retire", s.retireRelease)
+				r.Post("/releases/{id}/artifact", s.attachArtifact)
+				r.Get("/releases/{id}/artifact", s.getArtifact)
+				r.Get("/instances", s.listInstances)
+				r.Post("/instances", s.registerInstance)
+				r.Get("/instances/{id}", s.getInstance)
+				r.Get("/instances/{id}/update-policy", s.instanceUpdatePolicy)
+				r.Get("/instances/{id}/updates", s.listInstanceUpdates)
+				r.Put("/instances/{id}", s.placeInstance)
+				r.Put("/instances/{id}/version", s.setInstanceVersion)
+				r.Post("/instances/{id}/heartbeat", s.heartbeatInstance)
+				r.Post("/instances/{id}/suspend", s.suspendInstance)
+				r.Post("/instances/{id}/revoke", s.revokeInstance)
 			})
 			r.Route("/tenant", func(r chi.Router) {
 				r.Use(s.requireTenant)
@@ -109,6 +150,8 @@ func (s *Server) Handler() http.Handler {
 				r.Get("/api-licenses", s.listAPILicenses)
 				r.Post("/api-licenses", s.createAPILicense)
 				r.Post("/api-licenses/{id}/revoke", s.revokeAPILicense)
+				r.Get("/update", s.tenantUpdateStatus)
+				r.Post("/update", s.tenantUpdateRun)
 			})
 			r.Group(func(r chi.Router) {
 				r.Use(s.requireTenant)
@@ -207,7 +250,7 @@ func platformAllows(role, action string) bool {
 		return true
 	case "operator":
 		switch action {
-		case "tenants.read", "tenants.write", "licenses.write", "licenses.read", "modules.read", "usage.read", "audit.read", "plans.read", "domains.read", "domains.write", "api_licenses.write":
+		case "tenants.read", "tenants.write", "licenses.write", "licenses.read", "modules.read", "usage.read", "audit.read", "plans.read", "domains.read", "domains.write", "api_licenses.write", "releases.read", "releases.write", "instances.read", "instances.write":
 			return true
 		}
 	case "billing":
@@ -264,6 +307,11 @@ func clearSessionCookie(w http.ResponseWriter) {
 func conflict(err error) bool {
 	var pg *pgconn.PgError
 	return errors.As(err, &pg) && pg.Code == "23505"
+}
+
+func checkViolation(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == "23514"
 }
 
 func badRequest(w http.ResponseWriter, r *http.Request, msg string) {

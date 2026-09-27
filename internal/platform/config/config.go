@@ -10,43 +10,57 @@ import (
 )
 
 type Config struct {
-	AppEnv            string
-	HTTPAddr          string
-	WorkerAddr        string
-	DatabaseURL       string
-	RedisURL          string
-	SessionSecret     string
-	APILicenseSecret  string
-	BaseURL           string
-	PublicAppURL      string
-	ControlURL        string
-	Storage           string
-	MigrationsDir     string
-	BootstrapEmail    string
-	BootstrapPassword string
-	OTELEndpoint      string
-	OTELServiceName   string
+	AppEnv                string
+	HTTPAddr              string
+	WorkerAddr            string
+	DatabaseURL           string
+	RedisURL              string
+	SessionSecret         string
+	APILicenseSecret      string
+	BaseURL               string
+	PublicAppURL          string
+	ControlURL            string
+	Storage               string
+	MigrationsDir         string
+	BootstrapEmail        string
+	BootstrapPassword     string
+	OTELEndpoint          string
+	OTELServiceName       string
+	ArtifactDir           string
+	SigningKeySource      string
+	SigningKeyID          string
+	SigningPrivateKey     string
+	SigningPrivateKeyFile string
+	HubInstallRoot        string
+	HubHealthCommand      string
 }
 
 func Load() (Config, error) {
 	_ = loadEnvFile(".env")
 	cfg := Config{
-		AppEnv:            getenv("APP_ENV", "development"),
-		HTTPAddr:          getenv("HTTP_ADDR", "127.0.0.1:3410"),
-		WorkerAddr:        getenv("WORKER_ADDR", "127.0.0.1:3411"),
-		DatabaseURL:       os.Getenv("DATABASE_URL"),
-		RedisURL:          os.Getenv("REDIS_URL"),
-		SessionSecret:     os.Getenv("SESSION_SECRET"),
-		APILicenseSecret:  os.Getenv("API_LICENSE_SECRET"),
-		BaseURL:           getenv("BASE_URL", "http://127.0.0.1:3410"),
-		PublicAppURL:      getenv("PUBLIC_APP_URL", "http://127.0.0.1:3412"),
-		ControlURL:        getenv("CONTROL_URL", "http://127.0.0.1:3412/control"),
-		Storage:           getenv("STORAGE", "local"),
-		MigrationsDir:     getenv("MIGRATIONS_DIR", "migrations"),
-		BootstrapEmail:    strings.ToLower(strings.TrimSpace(os.Getenv("BOOTSTRAP_PLATFORM_EMAIL"))),
-		BootstrapPassword: os.Getenv("BOOTSTRAP_PLATFORM_PASSWORD"),
-		OTELEndpoint:      os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"),
-		OTELServiceName:   getenv("OTEL_SERVICE_NAME", "affiliate-saas"),
+		AppEnv:                getenv("APP_ENV", "development"),
+		HTTPAddr:              getenv("HTTP_ADDR", "127.0.0.1:3410"),
+		WorkerAddr:            getenv("WORKER_ADDR", "127.0.0.1:3411"),
+		DatabaseURL:           os.Getenv("DATABASE_URL"),
+		RedisURL:              os.Getenv("REDIS_URL"),
+		SessionSecret:         os.Getenv("SESSION_SECRET"),
+		APILicenseSecret:      os.Getenv("API_LICENSE_SECRET"),
+		BaseURL:               getenv("BASE_URL", "http://127.0.0.1:3410"),
+		PublicAppURL:          getenv("PUBLIC_APP_URL", "http://127.0.0.1:3412"),
+		ControlURL:            getenv("CONTROL_URL", "http://127.0.0.1:3412/control"),
+		Storage:               getenv("STORAGE", "local"),
+		MigrationsDir:         getenv("MIGRATIONS_DIR", "migrations"),
+		BootstrapEmail:        strings.ToLower(strings.TrimSpace(os.Getenv("BOOTSTRAP_PLATFORM_EMAIL"))),
+		BootstrapPassword:     os.Getenv("BOOTSTRAP_PLATFORM_PASSWORD"),
+		OTELEndpoint:          os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"),
+		OTELServiceName:       getenv("OTEL_SERVICE_NAME", "affiliate-saas"),
+		ArtifactDir:           os.Getenv("ARTIFACT_DIR"),
+		SigningKeySource:      getenv("SIGNING_KEY_SOURCE", "none"),
+		SigningKeyID:          os.Getenv("SIGNING_KEY_ID"),
+		SigningPrivateKey:     os.Getenv("SIGNING_PRIVATE_KEY"),
+		SigningPrivateKeyFile: os.Getenv("SIGNING_PRIVATE_KEY_FILE"),
+		HubInstallRoot:        os.Getenv("HUB_INSTALL_ROOT"),
+		HubHealthCommand:      os.Getenv("HUB_HEALTH_CMD"),
 	}
 	if cfg.DatabaseURL == "" {
 		return Config{}, errors.New("DATABASE_URL is required")

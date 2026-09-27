@@ -3,6 +3,10 @@ package harness
 import (
 	"bufio"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -13,9 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3rdvn/affiliate-saas/backend/server"
 	"github.com/3rdvn/affiliate-saas/internal/platform/config"
 	"github.com/3rdvn/affiliate-saas/internal/platform/db"
-	"github.com/3rdvn/affiliate-saas/backend/server"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -23,11 +27,16 @@ var once sync.Once
 var migrateErr error
 
 type Env struct {
-	T      *testing.T
-	Base   string
-	Client *http.Client
-	Pool   *pgxpool.Pool
-	Root   string
+	T           *testing.T
+	Base        string
+	Client      *http.Client
+	Pool        *pgxpool.Pool
+	Root        string
+	ArtifactDir string
+	InstallRoot string
+	KeyID       string
+	PublicKey   string
+	PrivateKey  string
 }
 
 func Boot(t *testing.T) *Env {
@@ -51,12 +60,26 @@ func Boot(t *testing.T) *Env {
 	if migrateErr != nil {
 		t.Fatal(migrateErr)
 	}
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyID := "test-" + hex.EncodeToString(pub[:4])
+	privB64 := base64.StdEncoding.EncodeToString(priv)
+	pubB64 := base64.StdEncoding.EncodeToString(pub)
+	artifactDir := t.TempDir()
+	installRoot := t.TempDir()
 	cfg := config.Config{
-		AppEnv:           "test",
-		DatabaseURL:      url,
-		SessionSecret:    os.Getenv("SESSION_SECRET"),
-		APILicenseSecret: os.Getenv("API_LICENSE_SECRET"),
-		MigrationsDir:    filepath.Join(root, "migrations"),
+		AppEnv:            "test",
+		DatabaseURL:       url,
+		SessionSecret:     os.Getenv("SESSION_SECRET"),
+		APILicenseSecret:  os.Getenv("API_LICENSE_SECRET"),
+		MigrationsDir:     filepath.Join(root, "migrations"),
+		ArtifactDir:       artifactDir,
+		SigningKeySource:  "env",
+		SigningKeyID:      keyID,
+		SigningPrivateKey: privB64,
+		HubInstallRoot:    installRoot,
 	}
 	if len(cfg.SessionSecret) < 32 || len(cfg.APILicenseSecret) < 32 {
 		t.Fatal("secrets missing from .env")
@@ -71,7 +94,10 @@ func Boot(t *testing.T) *Env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Env{T: t, Base: ts.URL, Client: &http.Client{Jar: jar, Timeout: 20 * time.Second}, Pool: pool, Root: root}
+	return &Env{
+		T: t, Base: ts.URL, Client: &http.Client{Jar: jar, Timeout: 20 * time.Second}, Pool: pool, Root: root,
+		ArtifactDir: artifactDir, InstallRoot: installRoot, KeyID: keyID, PublicKey: pubB64, PrivateKey: privB64,
+	}
 }
 
 func findRoot(t *testing.T) string {

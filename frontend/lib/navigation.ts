@@ -11,8 +11,12 @@ import {
   LayoutDashboard,
   Link,
   Megaphone,
+  Monitor,
   MousePointerClick,
+  Package,
+  Radio,
   Receipt,
+  RefreshCw,
   ScrollText,
   Settings,
   Tags,
@@ -83,6 +87,7 @@ export const tenantNav: NavGroup[] = [
       { label: "Thông báo", to: "/app/notifications", icon: Bell, module: "notifications", permission: "notifications.read" },
       { label: "Cài đặt", to: "/app/settings", icon: Settings, module: "white_label" },
       { label: "API", to: "/app/api", icon: KeyRound },
+      { label: "Cập nhật", to: "/app/update", icon: RefreshCw },
     ],
   },
 ]
@@ -109,6 +114,16 @@ export const controlNav: NavGroup[] = [
       { label: "Tên miền", to: "/control/domains", icon: Link },
       { label: "Hóa đơn", to: "/control/billing", icon: Receipt },
       { label: "Nhật ký", to: "/control/audit", icon: ScrollText },
+    ],
+  },
+  {
+    label: "Phát hành",
+    items: [
+      { label: "Sản phẩm", to: "/control/products", icon: Package },
+      { label: "Phiên bản", to: "/control/versions", icon: Tags },
+      { label: "Bản phát hành", to: "/control/releases", icon: ScrollText },
+      { label: "Kênh", to: "/control/channels", icon: Radio },
+      { label: "Máy cài", to: "/control/instances", icon: Monitor },
     ],
   },
 ]

@@ -151,6 +151,66 @@ type Earning struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
+type HubArtifact struct {
+	ID                 uuid.UUID
+	ReleaseID          uuid.UUID
+	Filename           string
+	SizeBytes          int64
+	ChecksumAlgorithm  string
+	Checksum           string
+	StorageKey         string
+	SignatureAlgorithm string
+	SignatureKeyID     string
+	Signature          string
+	CreatedAt          pgtype.Timestamptz
+}
+
+type HubInstance struct {
+	ID             uuid.UUID
+	TenantID       uuid.UUID
+	LicenseID      uuid.UUID
+	ApiLicenseID   uuid.UUID
+	Domain         string
+	CurrentVersion string
+	Channel        string
+	Status         string
+	LastSeenAt     pgtype.Timestamptz
+	RegisteredAt   pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
+type HubRelease struct {
+	ID              uuid.UUID
+	Product         string
+	Version         string
+	Channel         string
+	Status          string
+	ReleaseNotes    string
+	Compatibility   string
+	CreatedBy       pgtype.UUID
+	ApprovedBy      pgtype.UUID
+	PublishedBy     pgtype.UUID
+	CreatedAt       pgtype.Timestamptz
+	ApprovedAt      pgtype.Timestamptz
+	PublishedAt     pgtype.Timestamptz
+	RetiredAt       pgtype.Timestamptz
+	RequiredModules []string
+}
+
+type HubUpdateHistory struct {
+	ID              uuid.UUID
+	InstanceID      uuid.UUID
+	PreviousVersion string
+	TargetVersion   string
+	ReleaseID       pgtype.UUID
+	ArtifactID      pgtype.UUID
+	StartedAt       pgtype.Timestamptz
+	CompletedAt     pgtype.Timestamptz
+	Result          string
+	FailureReason   string
+	RollbackResult  string
+}
+
 type IntegrationProfile struct {
 	ProjectID uuid.UUID
 	TenantID  uuid.UUID

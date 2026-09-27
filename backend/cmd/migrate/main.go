@@ -5,9 +5,9 @@ import (
 	"log"
 	"path/filepath"
 
+	"github.com/3rdvn/affiliate-saas/backend/server"
 	"github.com/3rdvn/affiliate-saas/internal/platform/config"
 	"github.com/3rdvn/affiliate-saas/internal/platform/db"
-	"github.com/3rdvn/affiliate-saas/backend/server"
 )
 
 func main() {

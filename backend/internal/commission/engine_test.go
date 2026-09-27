@@ -45,8 +45,8 @@ func TestTierAndGroup(t *testing.T) {
 	spec := Spec{
 		Advertiser: Side{Model: ModelPercent, RateBps: 2000},
 		Publisher: Side{
-			Model: ModelTier,
-			Tiers: []Tier{{MinSale: 0, RateBps: 500}, {MinSale: 1000, RateBps: 800}},
+			Model:  ModelTier,
+			Tiers:  []Tier{{MinSale: 0, RateBps: 500}, {MinSale: 1000, RateBps: 800}},
 			Groups: map[string]int32{"vip": 900},
 		},
 	}

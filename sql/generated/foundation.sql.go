@@ -503,6 +503,35 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 	return i, err
 }
 
+const getAPILicense = `-- name: GetAPILicense :one
+SELECT id, tenant_id, client_id, name, status, created_at
+FROM api_licenses
+WHERE id = $1
+`
+
+type GetAPILicenseRow struct {
+	ID        uuid.UUID
+	TenantID  uuid.UUID
+	ClientID  string
+	Name      string
+	Status    string
+	CreatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) GetAPILicense(ctx context.Context, id uuid.UUID) (GetAPILicenseRow, error) {
+	row := q.db.QueryRow(ctx, getAPILicense, id)
+	var i GetAPILicenseRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ClientID,
+		&i.Name,
+		&i.Status,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getAPILicenseByClientID = `-- name: GetAPILicenseByClientID :one
 SELECT id, tenant_id, client_id, secret_hash, name, scopes, modules,
        rate_limit_per_minute, quota_per_day, status, expires_at, ip_allowlist, created_at
@@ -675,6 +704,27 @@ func (q *Queries) GetDomainByHost(ctx context.Context, hostname string) (GetDoma
 		&i.FaviconUrl,
 		&i.PrimaryColor,
 		&i.SecondaryColor,
+	)
+	return i, err
+}
+
+const getLicense = `-- name: GetLicense :one
+SELECT id, tenant_id, plan_id, status, starts_at, expires_at, created_at
+FROM licenses
+WHERE id = $1
+`
+
+func (q *Queries) GetLicense(ctx context.Context, id uuid.UUID) (License, error) {
+	row := q.db.QueryRow(ctx, getLicense, id)
+	var i License
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.PlanID,
+		&i.Status,
+		&i.StartsAt,
+		&i.ExpiresAt,
+		&i.CreatedAt,
 	)
 	return i, err
 }
