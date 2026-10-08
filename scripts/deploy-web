@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Build and deploy the web app (Nuxt) without breaking tabs that are already open (owner, 2026-10-08: an eKYC page
+# opened before a deploy could not load its face step and said "link đã sử dụng").
+# nginx serves /_nuxt/ from ASSETS, which keeps every build's files; this copies the new build in before the restart
+# and drops files no build has used for 30 days.
+set -euo pipefail
+cd "$(dirname "$0")/../frontend"
+ASSETS=/var/www/hub-nuxt-assets/_nuxt
+../scripts/heavy npm run build
+mkdir -p "$ASSETS"
+cp -r .output/public/_nuxt/. "$ASSETS/"
+chmod -R a+rX "$(dirname "$ASSETS")"
+systemctl restart 3rdvn-hub-nuxt.service
+for _ in $(seq 1 30); do
+  code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3420/ || true)
+  [ "$code" = 200 ] && break
+  sleep 1
+done
+echo "nuxt=$code"
+[ "$code" = 200 ] || exit 1
+find "$ASSETS" -type f -mtime +30 -not -path '*/builds/*' -delete

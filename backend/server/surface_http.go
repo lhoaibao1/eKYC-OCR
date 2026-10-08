@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -453,7 +454,7 @@ func (s *Server) listTenantAudit(w http.ResponseWriter, r *http.Request) {
 		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "missing permission")
 		return
 	}
-	if !s.moduleAllowed(w, r, "audit") {
+	if !s.moduleAllowed(w, r, "audit") || !s.tenantWide(w, r) {
 		return
 	}
 	tenantID, _ := platformhttp.TenantID(r.Context())
@@ -494,7 +495,75 @@ func (s *Server) controlTenantUsage(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) tenantUsage(w http.ResponseWriter, r *http.Request) {
 	tenantID, _ := platformhttp.TenantID(r.Context())
+	if scope := s.dataScope(r); !scope.All {
+		s.writeScopedUsage(w, r, tenantID, scope)
+		return
+	}
 	s.writeUsage(w, r, tenantID)
+}
+
+// writeScopedUsage gives the dashboard figures for the members in reach only (a Publisher sees their own
+// clicks, orders and commission; a TeamLead their team's). Unit-wide quotas and user counts are left out.
+func (s *Server) writeScopedUsage(w http.ResponseWriter, r *http.Request, tenantID uuid.UUID, scope dataScope) {
+	ctx := r.Context()
+	var clicks, conversions, approved, pending, paid, payable, paidMinor int64
+	if rows, err := s.q.ListClicks(ctx, tenantID); err == nil {
+		for _, c := range rows {
+			if scope.Click(c.PublisherID, c.CampaignID) {
+				clicks++
+			}
+		}
+	}
+	perCampaign := map[uuid.UUID]int64{}
+	if rows, err := s.q.ListConversions(ctx, tenantID); err == nil {
+		for _, c := range rows {
+			if !scope.Order(c.PublisherID, c.ProjectID) {
+				continue
+			}
+			conversions++
+			perCampaign[c.CampaignID]++
+			switch c.Status {
+			case "approved":
+				approved++
+			case "pending":
+				pending++
+			case "paid":
+				paid++
+			}
+		}
+	}
+	if rows, err := s.q.ListEarnings(ctx, tenantID); err == nil {
+		for _, e := range rows {
+			if !scope.Publisher(e.PublisherID) {
+				continue
+			}
+			switch e.Status {
+			case "payable":
+				payable += e.Amount
+			case "settled":
+				paidMinor += e.Amount
+			}
+		}
+	}
+	top := make([]map[string]any, 0)
+	if len(perCampaign) > 0 {
+		if camps, err := s.q.ListCampaigns(ctx, tenantID); err == nil {
+			for _, c := range camps {
+				if n := perCampaign[c.ID]; n > 0 {
+					top = append(top, map[string]any{"name": c.Name, "conversions": n})
+				}
+			}
+			sort.Slice(top, func(i, j int) bool { return top[i]["conversions"].(int64) > top[j]["conversions"].(int64) })
+			if len(top) > 5 {
+				top = top[:5]
+			}
+		}
+	}
+	platformhttp.WriteData(w, http.StatusOK, map[string]any{
+		"clicks": clicks, "conversions": conversions, "approved": approved, "pending": pending, "paid": paid,
+		"publishers": len(scope.Publishers), "payable_minor": payable, "paid_minor": paidMinor,
+		"limits": map[string]int64{}, "top_campaigns": top, "windows": map[string]any{}, "scoped": true,
+	})
 }
 
 func (s *Server) writeUsage(w http.ResponseWriter, r *http.Request, tenantID uuid.UUID) {

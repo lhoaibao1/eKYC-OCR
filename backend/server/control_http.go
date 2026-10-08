@@ -248,6 +248,18 @@ func (s *Server) createTenant(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, r, err)
 		return
 	}
+	if err := s.lite.CreateRole(r.Context(), role.ID, tenant.ID, role.Name, role.Scope, role.Protected, keys); err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	if err := s.lite.AssignRole(r.Context(), member.ID, role.ID); err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	if err := s.lite.ensureFixedRoles(r.Context(), tenant.ID); err != nil {
+		writeInternal(w, r, err)
+		return
+	}
 	var licenseID uuid.UUID
 	if body.PlanCode != "" {
 		licenseID, err = s.issueLicense(r, q, tenant.ID, body.PlanCode, body.LicenseStatus, time.Now().UTC(), exp, nil, nil)

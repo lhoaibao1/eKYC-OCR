@@ -1,11 +1,14 @@
 <script setup lang="ts">
+import { fieldKey } from "~/lib/field"
+
 defineProps<{ label: string; error?: string }>()
+const id = useId()
+provide(fieldKey, reactive({ id: `f-${id}`, claimed: false }))
 </script>
 <template>
-  <div class="grid gap-1.5 text-sm">
-    <span class="font-medium text-foreground">{{ label }}</span>
+  <div class="nova-field">
+    <label class="nova-field__label" :for="`f-${id}`">{{ label }}</label>
     <slot />
-    <span v-if="error" class="text-xs text-danger">{{ error }}</span>
+    <span v-if="error" class="nova-pagehead__desc" style="color: var(--color-fg-danger-strong)">{{ error }}</span>
   </div>
 </template>
-

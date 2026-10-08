@@ -7,6 +7,8 @@ export const useSessionStore = defineStore("session", {
     user: null as User | null,
     platformRole: "",
     memberships: [] as Membership[],
+    idleMinutes: 0,
+    uiPref: { ui_system: "", color_mode: "" } as { ui_system: string; color_mode: string },
     loaded: false,
   }),
   actions: {
@@ -17,6 +19,8 @@ export const useSessionStore = defineStore("session", {
         this.user = res.data.user
         this.platformRole = res.data.platform_role || ""
         this.memberships = res.data.memberships || []
+        this.idleMinutes = res.data.session?.idle_minutes || 0
+        this.uiPref = res.data.ui_pref ?? { ui_system: "", color_mode: "" }
       } catch {
         this.user = null
         this.platformRole = ""
@@ -26,6 +30,7 @@ export const useSessionStore = defineStore("session", {
       }
     },
     reset() {
+      this.uiPref = { ui_system: "", color_mode: "" }
       this.user = null
       this.platformRole = ""
       this.memberships = []

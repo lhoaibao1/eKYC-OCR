@@ -1,36 +1,42 @@
 export const tenantModules: Record<string, string> = {
-  "/app/dashboard": "dashboard",
-  "/app/campaigns": "campaigns",
-  "/app/publishers": "publishers",
-  "/app/advertisers": "advertisers",
-  "/app/projects": "projects",
-  "/app/tracking": "tracking",
-  "/app/clicks": "clicks",
-  "/app/leads": "leads",
-  "/app/conversions": "conversions",
-  "/app/reports": "reports",
-  "/app/reports/campaigns": "reports",
-  "/app/reports/publishers": "reports",
-  "/app/reports/conversions": "reports",
-  "/app/reports/revenue": "reports",
-  "/app/finance": "finance",
-  "/app/commission": "finance",
-  "/app/ledger": "finance",
-  "/app/payments": "payments",
-  "/app/postback": "postback",
-  "/app/utm": "utm",
-  "/app/deeplink": "deeplink",
-  "/app/notifications": "notifications",
-  "/app/tools": "audit",
-  "/app/tools/postback-tester": "postback",
-  "/app/tools/link-checker": "tracking",
-  "/app/settings": "white_label",
+  "/dashboard": "dashboard",
+  "/campaigns": "campaigns",
+  "/user_manager/members": "publishers",
+  "/user_manager/groups": "publishers",
+  "/setting/kyc": "publishers",
+  "/partner/advertisers": "advertisers",
+  "/partner/projects": "projects",
+  "/tracking": "tracking",
+  "/report/clicks": "clicks",
+  "/report/leads": "leads",
+  "/report/deeplink": "leads",
+  "/report/orders": "conversions",
+  "/report/summary": "reports",
+  "/report/summary/campaigns": "reports",
+  "/report/summary/publishers": "reports",
+  "/report/summary/conversions": "reports",
+  "/report/summary/revenue": "reports",
+  "/payment/finance": "finance",
+  "/payment/commission": "finance",
+  "/payment/ledger": "finance",
+  "/payment/payouts": "payments",
+  "/postback": "postback",
+  "/utm": "utm",
+  "/deeplink": "deeplink",
+  "/notifications": "notifications",
+  "/tools": "audit",
+  "/tools/postback-tester": "postback",
+  "/tools/link-checker": "tracking",
+  "/setting": "white_label",
+  // Under /setting but not part of white-label: always open (permissions still apply).
+  "/setting/security": "",
+  "/setting/access": "",
 }
 
 export function moduleForPath(path: string): string | undefined {
-  if (tenantModules[path]) return tenantModules[path]
+  if (path in tenantModules) return tenantModules[path] || undefined
   const match = Object.keys(tenantModules)
     .sort((a, b) => b.length - a.length)
     .find((prefix) => path.startsWith(`${prefix}/`))
-  return match ? tenantModules[match] : undefined
+  return match ? tenantModules[match] || undefined : undefined
 }

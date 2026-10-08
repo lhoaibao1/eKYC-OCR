@@ -1,0 +1,117 @@
+{
+  "code": "SHINHAN-IOS",
+  "name": "Shinhan Finance - iOS",
+  "partner": "accesstrade",
+  "document": "ACCESSTRADE — API giao dịch (transactions) và macro postback (docs/ACCESSTRADE_POSTBACK_MACROS.md)",
+  "report": "orders",
+  "postback": {
+    "fields": {
+      "click_id": "aff_sub"
+    },
+    "parameters": [
+      {
+        "name": "transaction_id",
+        "macro": "{transaction_id}"
+      },
+      {
+        "name": "order_id",
+        "macro": "{order_id}"
+      },
+      {
+        "name": "campaign_id",
+        "macro": "{campaign_id}"
+      },
+      {
+        "name": "product_id",
+        "macro": "{product_id}"
+      },
+      {
+        "name": "quantity",
+        "macro": "{quantity}"
+      },
+      {
+        "name": "product_category",
+        "macro": "{product_category}"
+      },
+      {
+        "name": "product_price",
+        "macro": "{product_price}"
+      },
+      {
+        "name": "reward",
+        "macro": "{reward}"
+      },
+      {
+        "name": "sales_time",
+        "macro": "{sales_time}"
+      },
+      {
+        "name": "browser",
+        "macro": "{browser}"
+      },
+      {
+        "name": "conversion_platform",
+        "macro": "{conversion_platform}"
+      },
+      {
+        "name": "status",
+        "macro": "{status}"
+      },
+      {
+        "name": "ip",
+        "macro": "{ip}"
+      },
+      {
+        "name": "referrer",
+        "macro": "{referrer}"
+      },
+      {
+        "name": "click_time",
+        "macro": "{click_time}"
+      },
+      {
+        "name": "is_confirmed",
+        "macro": "{is_confirmed}"
+      },
+      {
+        "name": "utm_source",
+        "macro": "{utm_source}"
+      },
+      {
+        "name": "utm_campaign",
+        "macro": "{utm_campaign}"
+      },
+      {
+        "name": "utm_content",
+        "macro": "{utm_content}"
+      },
+      {
+        "name": "utm_medium",
+        "macro": "{utm_medium}"
+      },
+      {
+        "name": "customer_type",
+        "macro": "{customer_type}"
+      },
+      {
+        "name": "confirmed_date",
+        "macro": "{confirmed_date}"
+      }
+    ]
+  },
+  "sync": {
+    "enabled": true,
+    "source": "accesstrade",
+    "merchant": "ishinhan_ios",
+    "since": "2026-08-01",
+    "member_sub": "sub1",
+    "click_sub": "aff_sub",
+    "member_defaults": {
+      "NNF": "RD260076"
+    }
+  },
+  "approved_time": {
+    "field": "confirmed_time,update_time",
+    "format": "local_vn"
+  }
+}

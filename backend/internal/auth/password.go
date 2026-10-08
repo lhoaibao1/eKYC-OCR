@@ -22,8 +22,8 @@ const (
 var ErrPassword = errors.New("invalid password")
 
 func HashPassword(password string) (string, error) {
-	if len(password) < 12 {
-		return "", errors.New("password must be at least 12 characters")
+	if len(password) < 8 {
+		return "", errors.New("password must be at least 8 characters")
 	}
 	salt := make([]byte, saltLen)
 	if _, err := rand.Read(salt); err != nil {

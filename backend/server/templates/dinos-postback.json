@@ -1,0 +1,231 @@
+{
+  "source": "dinos",
+  "name": "Dinos — macro postback",
+  "recorded_on": "2026-10-01",
+  "note": "Link tracking gửi mã click của mình vào aff_click_id; Dinos trả lại qua {aff_click_id}. Trạng thái approved/pending/rejected nhận sẵn, trash tính là từ chối.",
+  "suggest": {
+    "fields": {
+      "click_id": "{aff_click_id}",
+      "external_order_id": "{transaction_id}",
+      "status": "{conv_status}",
+      "sale_amount": "{amount}",
+      "advertiser_payout": "{payout}"
+    },
+    "status": {
+      "trash": "rejected"
+    },
+    "link_param": "aff_click_id"
+  },
+  "macros": [
+    {
+      "name": "aff_click_id",
+      "macro": "{aff_click_id}",
+      "description": "Affiliate Click ID — ID duy nhất cho mỗi click affiliate gửi sang"
+    },
+    {
+      "name": "offer_id",
+      "macro": "{offer_id}",
+      "description": "ID offer trên nền tảng"
+    },
+    {
+      "name": "affiliate_id",
+      "macro": "{affiliate_id}",
+      "description": "ID affiliate quảng bá offer"
+    },
+    {
+      "name": "sub_id1",
+      "macro": "{sub_id1}",
+      "description": "Sub ID 1 trong link tracking"
+    },
+    {
+      "name": "sub_id2",
+      "macro": "{sub_id2}",
+      "description": "Sub ID 2 trong link tracking"
+    },
+    {
+      "name": "sub_id3",
+      "macro": "{sub_id3}",
+      "description": "Sub ID 3 trong link tracking"
+    },
+    {
+      "name": "sub_id4",
+      "macro": "{sub_id4}",
+      "description": "Sub ID 4 trong link tracking"
+    },
+    {
+      "name": "sub_id5",
+      "macro": "{sub_id5}",
+      "description": "Sub ID 5 trong link tracking"
+    },
+    {
+      "name": "aff_param1",
+      "macro": "{aff_param1}",
+      "description": "Tham số affiliate bổ sung 1"
+    },
+    {
+      "name": "aff_param2",
+      "macro": "{aff_param2}",
+      "description": "Tham số affiliate bổ sung 2"
+    },
+    {
+      "name": "aff_param3",
+      "macro": "{aff_param3}",
+      "description": "Tham số affiliate bổ sung 3"
+    },
+    {
+      "name": "aff_param4",
+      "macro": "{aff_param4}",
+      "description": "Tham số affiliate bổ sung 4"
+    },
+    {
+      "name": "aff_param5",
+      "macro": "{aff_param5}",
+      "description": "Tham số affiliate bổ sung 5"
+    },
+    {
+      "name": "link_id",
+      "macro": "{link_id}",
+      "description": "Link bổ sung của offer trong link tracking"
+    },
+    {
+      "name": "deep_link",
+      "macro": "{deep_link}",
+      "description": "Affiliate Source ID trong link tracking"
+    },
+    {
+      "name": "creative_id",
+      "macro": "{creative_id}",
+      "description": "ID creative của offer"
+    },
+    {
+      "name": "goal_id",
+      "macro": "{goal_id}",
+      "description": "ID goal của offer"
+    },
+    {
+      "name": "offer_name",
+      "macro": "{offer_name}",
+      "description": "Tên offer"
+    },
+    {
+      "name": "offer_currency",
+      "macro": "{offer_currency}",
+      "description": "Tiền tệ của offer"
+    },
+    {
+      "name": "adv_order_id",
+      "macro": "{adv_order_id}",
+      "description": "Mã đơn phía advertiser khi ghi nhận chuyển đổi"
+    },
+    {
+      "name": "adv_user_id",
+      "macro": "{adv_user_id}",
+      "description": "Mã user phía advertiser"
+    },
+    {
+      "name": "adv_param1",
+      "macro": "{adv_param1}",
+      "description": "Tham số advertiser 1"
+    },
+    {
+      "name": "adv_param2",
+      "macro": "{adv_param2}",
+      "description": "Tham số advertiser 2"
+    },
+    {
+      "name": "adv_param3",
+      "macro": "{adv_param3}",
+      "description": "Tham số advertiser 3"
+    },
+    {
+      "name": "adv_param4",
+      "macro": "{adv_param4}",
+      "description": "Tham số advertiser 4"
+    },
+    {
+      "name": "adv_param5",
+      "macro": "{adv_param5}",
+      "description": "Tham số advertiser 5"
+    },
+    {
+      "name": "amount",
+      "macro": "{amount}",
+      "description": "Giá trị đơn phía advertiser"
+    },
+    {
+      "name": "payout",
+      "macro": "{payout}",
+      "description": "Hoa hồng affiliate"
+    },
+    {
+      "name": "conv_status",
+      "macro": "{conv_status}",
+      "description": "Trạng thái chuyển đổi (approved / pending / rejected / trash)"
+    },
+    {
+      "name": "transaction_id",
+      "macro": "{transaction_id}",
+      "description": "Transaction ID — ID duy nhất cho mỗi giao dịch"
+    },
+    {
+      "name": "ip",
+      "macro": "{ip}",
+      "description": "IP bắt đầu phiên click"
+    },
+    {
+      "name": "user_agent",
+      "macro": "{user_agent}",
+      "description": "User agent lúc click"
+    },
+    {
+      "name": "device_type",
+      "macro": "{device_type}",
+      "description": "Loại thiết bị lúc click"
+    },
+    {
+      "name": "device_os",
+      "macro": "{device_os}",
+      "description": "Hệ điều hành lúc click"
+    },
+    {
+      "name": "connection_type",
+      "macro": "{connection_type}",
+      "description": "Loại kết nối"
+    },
+    {
+      "name": "mobile_operator",
+      "macro": "{mobile_operator}",
+      "description": "Nhà mạng"
+    },
+    {
+      "name": "geo_country_code",
+      "macro": "{geo_country_code}",
+      "description": "Mã quốc gia"
+    },
+    {
+      "name": "geo_country",
+      "macro": "{geo_country}",
+      "description": "Quốc gia"
+    },
+    {
+      "name": "geo_region",
+      "macro": "{geo_region}",
+      "description": "Vùng"
+    },
+    {
+      "name": "geo_city",
+      "macro": "{geo_city}",
+      "description": "Thành phố"
+    },
+    {
+      "name": "idfa",
+      "macro": "{idfa}",
+      "description": "Apple IDFA"
+    },
+    {
+      "name": "gaid",
+      "macro": "{gaid}",
+      "description": "Google GAID"
+    }
+  ]
+}

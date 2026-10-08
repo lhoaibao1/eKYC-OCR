@@ -1,0 +1,179 @@
+{
+  "source": "permate",
+  "name": "Permate — macro postback",
+  "recorded_on": "2026-10-01",
+  "note": "Permate không có macro mã đơn và trạng thái. Gợi ý: mã đơn ghép {click_uuid}_{event_id}; trạng thái cố định pending để quản trị duyệt. Mã click của mình truyền vào unique_id trên link — cần Permate xác nhận tên tham số trên link.",
+  "suggest": {
+    "fields": {
+      "click_id": "{unique_id}",
+      "external_order_id": "{click_uuid}_{event_id}",
+      "status": "pending",
+      "sale_amount": "{sale_value}",
+      "advertiser_payout": "{payout}"
+    },
+    "status": {},
+    "link_param": "unique_id"
+  },
+  "macros": [
+    {
+      "name": "advertiser_id",
+      "macro": "{advertiser_id}",
+      "description": "ID advertiser"
+    },
+    {
+      "name": "browser",
+      "macro": "{browser}",
+      "description": "Trình duyệt người dùng"
+    },
+    {
+      "name": "campaign_id",
+      "macro": "{campaign_id}",
+      "description": "ID chiến dịch tại Permate"
+    },
+    {
+      "name": "campaign_uuid",
+      "macro": "{campaign_uuid}",
+      "description": "UUID chiến dịch tại Permate"
+    },
+    {
+      "name": "city",
+      "macro": "{city}",
+      "description": "Thành phố"
+    },
+    {
+      "name": "click_uuid",
+      "macro": "{click_uuid}",
+      "description": "ID click / người dùng"
+    },
+    {
+      "name": "cost",
+      "macro": "{cost}",
+      "description": "Chi phí mỗi lượt (số thực)"
+    },
+    {
+      "name": "cost_model",
+      "macro": "{cost_model}",
+      "description": "Mô hình chi phí của publisher"
+    },
+    {
+      "name": "country",
+      "macro": "{country}",
+      "description": "Quốc gia"
+    },
+    {
+      "name": "currency",
+      "macro": "{currency}",
+      "description": "Tiền tệ"
+    },
+    {
+      "name": "device_type",
+      "macro": "{device_type}",
+      "description": "Loại thiết bị"
+    },
+    {
+      "name": "event_id",
+      "macro": "{event_id}",
+      "description": "ID sự kiện trong offer"
+    },
+    {
+      "name": "lander_id",
+      "macro": "{lander_id}",
+      "description": "ID landing page"
+    },
+    {
+      "name": "language",
+      "macro": "{language}",
+      "description": "Ngôn ngữ trình duyệt"
+    },
+    {
+      "name": "offer_id",
+      "macro": "{offer_id}",
+      "description": "ID offer"
+    },
+    {
+      "name": "partner_id",
+      "macro": "{partner_id}",
+      "description": "ID publisher"
+    },
+    {
+      "name": "payout",
+      "macro": "{payout}",
+      "description": "Hoa hồng mỗi chuyển đổi của sự kiện (số thực)"
+    },
+    {
+      "name": "postback_time",
+      "macro": "{postback_time}",
+      "description": "Thời điểm gửi postback"
+    },
+    {
+      "name": "region",
+      "macro": "{region}",
+      "description": "Vùng"
+    },
+    {
+      "name": "sale_value",
+      "macro": "{sale_value}",
+      "description": "Giá trị đơn mỗi chuyển đổi (số thực)"
+    },
+    {
+      "name": "traffic_source_id",
+      "macro": "{traffic_source_id}",
+      "description": "ID nguồn traffic tại Permate"
+    },
+    {
+      "name": "unique_id",
+      "macro": "{unique_id}",
+      "description": "Giá trị duy nhất nguồn traffic truyền sang Permate"
+    },
+    {
+      "name": "var1",
+      "macro": "{var1}",
+      "description": "Tham số 1 nguồn traffic truyền sang Permate"
+    },
+    {
+      "name": "var2",
+      "macro": "{var2}",
+      "description": "Tham số 2 nguồn traffic truyền sang Permate"
+    },
+    {
+      "name": "var3",
+      "macro": "{var3}",
+      "description": "Tham số 3 nguồn traffic truyền sang Permate"
+    },
+    {
+      "name": "var4",
+      "macro": "{var4}",
+      "description": "Tham số 4 nguồn traffic truyền sang Permate"
+    },
+    {
+      "name": "var5",
+      "macro": "{var5}",
+      "description": "Tham số 5 nguồn traffic truyền sang Permate"
+    },
+    {
+      "name": "var6",
+      "macro": "{var6}",
+      "description": "Tham số 6 nguồn traffic truyền sang Permate"
+    },
+    {
+      "name": "var7",
+      "macro": "{var7}",
+      "description": "Tham số 7 nguồn traffic truyền sang Permate"
+    },
+    {
+      "name": "var8",
+      "macro": "{var8}",
+      "description": "Tham số 8 nguồn traffic truyền sang Permate"
+    },
+    {
+      "name": "var9",
+      "macro": "{var9}",
+      "description": "Tham số 9 nguồn traffic truyền sang Permate"
+    },
+    {
+      "name": "var10",
+      "macro": "{var10}",
+      "description": "Tham số 10 nguồn traffic truyền sang Permate"
+    }
+  ]
+}

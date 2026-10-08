@@ -1,0 +1,95 @@
+{
+  "code": "LOTTE-DS",
+  "name": "Lotte Finance - Direct Sale",
+  "partner": "htfn",
+  "document": "Cấu hình postback cũ của hệ thống trước (/opt/3rdvn-hub-demo/campaigns/upl-lotte.js): đối tác bắn postback, không kéo API",
+  "note": "Trạng thái đối tác gửi về sẽ tự hiện ở tab Trạng thái để chọn trạng thái bên mình.",
+  "report": "orders",
+  "postback": {
+    "fields": {
+      "external_order_id": "order_id",
+      "status": "status",
+      "sale_amount": "product_price",
+      "advertiser_payout": "reward"
+    },
+    "parameters": [
+      {
+        "name": "transaction_id",
+        "macro": "{transaction_id}"
+      },
+      {
+        "name": "order_id",
+        "macro": "{order_id}"
+      },
+      {
+        "name": "campaign_id",
+        "macro": "{campaign_id}"
+      },
+      {
+        "name": "product_id",
+        "macro": "{product_id}"
+      },
+      {
+        "name": "product_category",
+        "macro": "{product_category}"
+      },
+      {
+        "name": "product_price",
+        "macro": "{product_price}"
+      },
+      {
+        "name": "reward",
+        "macro": "{reward}"
+      },
+      {
+        "name": "sales_time",
+        "macro": "{sales_time}"
+      },
+      {
+        "name": "status",
+        "macro": "{status}"
+      },
+      {
+        "name": "utm_source",
+        "macro": "{utm_source}"
+      },
+      {
+        "name": "utm_medium",
+        "macro": "{utm_medium}"
+      },
+      {
+        "name": "utm_campaign",
+        "macro": "{utm_campaign}"
+      },
+      {
+        "name": "utm_content",
+        "macro": "{utm_content}"
+      },
+      {
+        "name": "click_time",
+        "macro": "{click_time}"
+      },
+      {
+        "name": "customer_type",
+        "macro": "{customer_type}"
+      },
+      {
+        "name": "is_confirmed",
+        "macro": "{is_confirmed}"
+      },
+      {
+        "name": "conversion_platform",
+        "macro": "{conversion_platform}"
+      },
+      {
+        "name": "quantity",
+        "macro": "{quantity}"
+      }
+    ]
+  },
+  "lead_fields": {
+    "product": "product_category",
+    "lead_time": "sales_time",
+    "partner_status": "status"
+  }
+}

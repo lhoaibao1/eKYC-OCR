@@ -1,0 +1,21 @@
+# 3RDVN HUB API (Go). Persistent since 2026-09-30: the old transient unit vanished when the VPS was reset.
+[Unit]
+Description=3RDVN HUB API
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/3rdvn-affiliate-saas
+EnvironmentFile=/opt/3rdvn-affiliate-saas/.env
+ExecStart=/opt/3rdvn-affiliate-saas/bin/api
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=65536
+OOMScoreAdjust=-500
+# The VPS is shared and has 7.8 GB: keep this service from taking the whole machine down with it.
+MemoryHigh=900M
+MemoryMax=1500M
+
+[Install]
+WantedBy=multi-user.target

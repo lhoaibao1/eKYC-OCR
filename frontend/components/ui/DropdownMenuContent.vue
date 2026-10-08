@@ -3,7 +3,7 @@ import { DropdownMenuContent as RekaDropdownMenuContent, DropdownMenuPortal } fr
 </script>
 <template>
   <DropdownMenuPortal>
-    <RekaDropdownMenuContent class="z-50 min-w-48 rounded-md border border-border bg-surface p-1 shadow-md" align="end" :side-offset="6">
+    <RekaDropdownMenuContent class="hub-pop z-50 min-w-48 rounded-md border border-border bg-surface p-1 shadow-md" align="end" :side-offset="6">
       <slot />
     </RekaDropdownMenuContent>
   </DropdownMenuPortal>

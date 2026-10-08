@@ -20,7 +20,8 @@ export function matchRow(row: Record<string, unknown>, filters: ListFilters, dat
       .toLowerCase()
     if (!hay.includes(needle)) return false
   }
-  if (filters.status && String(row.status ?? "") !== filters.status) return false
+  // Orders carry the unit's own status in status_key (Cài đặt → Trạng thái đơn); other lists use status.
+  if (filters.status && String(row.status_key ?? row.status ?? "") !== filters.status && String(row.status ?? "") !== filters.status) return false
   if (filters.campaign && String(row.campaign_id ?? "") !== filters.campaign) return false
   if (filters.project && String(row.project_id ?? "") !== filters.project) return false
   if (filters.publisher && String(row.publisher_id ?? "") !== filters.publisher) return false

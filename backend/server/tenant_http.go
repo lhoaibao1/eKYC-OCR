@@ -84,8 +84,27 @@ func (s *Server) tenantContext(w http.ResponseWriter, r *http.Request) {
 		"tenant":      map[string]any{"id": tenant.ID, "slug": tenant.Slug, "name": tenant.Name, "status": tenant.Status},
 		"permissions": perms,
 		"scope":       scope,
+		"can_refer":   false,
 		"license":     nil,
 		"modules":     map[string]bool{},
+	}
+	if member, ok := platformhttp.TenantUserID(r.Context()); ok {
+		payload["can_refer"] = s.lite.canRefer(r.Context(), member)
+		var roleName string // shown under the person's name in the top bar
+		_ = s.lite.db.QueryRowContext(r.Context(), `SELECT r.name FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.tenant_user_id = ? LIMIT 1`, member.String()).Scan(&roleName)
+		if platformhttp.PlatformRole(r.Context()) == "owner" && roleName == "" {
+			roleName = "Chủ hệ thống"
+		}
+		payload["role_name"] = roleName
+		payload["role_code"] = s.lite.memberRoleCode(r.Context(), member)
+		payload["kyc_required"] = s.kycRequired(r)
+		payload["ekyc_enabled"] = s.ekycEnabled(r.Context(), tenantID)
+		payload["twofa_mode"] = s.twofaMode(r.Context())
+		if uid, ok := platformhttp.UserID(r.Context()); ok {
+			payload["twofa_required"] = s.twofaRequiredFor(r, member, uid)
+		}
+		payload["identity_required"] = s.identityRequired(r)
+		payload["payment_required"] = !payload["kyc_required"].(bool) && !payload["identity_required"].(bool) && s.paymentRequired(r)
 	}
 	if lic, err := s.q.GetCurrentLicense(r.Context(), tenantID); err == nil {
 		res, err := s.evaluateLicense(r, lic)
@@ -147,10 +166,44 @@ func (s *Server) listMembers(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, r, err)
 		return
 	}
+	managers, err := s.lite.Managers(r.Context(), tenantID)
+	if err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	codes, err := s.lite.CodesByMember(r.Context(), tenantID)
+	numbers, _ := s.lite.MemberNumbers(r.Context(), tenantID)
+	if err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	names := map[uuid.UUID]string{}
+	for _, row := range rows {
+		names[row.ID] = row.DisplayName
+		if names[row.ID] == "" {
+			names[row.ID] = row.Email
+		}
+	}
+	scope := s.dataScope(r)
 	out := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
+		if !scope.Member(row.ID) {
+			continue
+		}
+		var manager any
+		if mgr, ok := managers[row.ID]; ok {
+			manager = map[string]any{"id": mgr, "name": names[mgr]}
+		}
+		roles, roleErr := s.lite.MemberRoleIDs(r.Context(), row.ID)
+		if roleErr != nil {
+			roles = []string{}
+		}
+		overrides, ovErr := s.lite.OverrideMap(r.Context(), row.ID)
+		if ovErr != nil {
+			overrides = map[string]string{}
+		}
 		out = append(out, map[string]any{
-			"id": row.ID, "email": row.Email, "display_name": row.DisplayName, "status": row.Status,
+			"id": row.ID, "email": row.Email, "display_name": row.DisplayName, "status": row.Status, "roles": roles, "overrides": overrides, "manager": manager, "code": codes[row.ID], "uid": numbers[row.ID].UID, "avatar_url": s.avatarURL(row.UserID),
 		})
 	}
 	platformhttp.WriteData(w, http.StatusOK, out)
@@ -208,11 +261,11 @@ func (s *Server) createMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.RoleID != nil {
-		if _, err := q.GetRole(r.Context(), dbgen.GetRoleParams{ID: *body.RoleID, TenantID: tenantID}); err != nil {
+		if _, err := s.lite.GetRole(r.Context(), *body.RoleID, tenantID); err != nil {
 			badRequest(w, r, "unknown role")
 			return
 		}
-		if err := q.AssignUserRole(r.Context(), dbgen.AssignUserRoleParams{TenantUserID: member.ID, RoleID: *body.RoleID}); err != nil {
+		if err := s.lite.AssignRole(r.Context(), member.ID, *body.RoleID); err != nil {
 			writeInternal(w, r, err)
 			return
 		}
@@ -232,189 +285,13 @@ func (s *Server) createMember(w http.ResponseWriter, r *http.Request) {
 	platformhttp.WriteData(w, http.StatusCreated, map[string]any{"id": member.ID, "email": user.Email})
 }
 
-type roleBody struct {
-	Name        string   `json:"name"`
-	Scope       string   `json:"scope"`
-	Permissions []string `json:"permissions"`
-}
-
-func (s *Server) createRole(w http.ResponseWriter, r *http.Request) {
-	if !s.can(r, "rbac.manage") {
-		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "missing permission")
-		return
-	}
-	var body roleBody
-	if err := platformhttp.Decode(r, &body); err != nil {
-		badRequest(w, r, "invalid json")
-		return
-	}
-	body.Name = strings.TrimSpace(body.Name)
-	if body.Name == "" || !validScope(body.Scope) {
-		badRequest(w, r, "name and scope are required")
-		return
-	}
-	tenantID, _ := platformhttp.TenantID(r.Context())
-	tx, err := s.pool.Begin(r.Context())
-	if err != nil {
-		writeInternal(w, r, err)
-		return
-	}
-	defer tx.Rollback(r.Context())
-	q := s.q.WithTx(tx)
-	role, err := q.CreateRole(r.Context(), dbgen.CreateRoleParams{TenantID: tenantID, Name: body.Name, Scope: body.Scope, Protected: false})
-	if err != nil {
-		if conflict(err) {
-			platformhttp.WriteError(w, r, http.StatusConflict, "conflict", "role name exists")
-			return
-		}
-		writeInternal(w, r, err)
-		return
-	}
-	for _, key := range body.Permissions {
-		if err := q.AddRolePermission(r.Context(), dbgen.AddRolePermissionParams{RoleID: role.ID, PermissionKey: key}); err != nil {
-			badRequest(w, r, "unknown permission "+key)
-			return
-		}
-	}
-	if err := tx.Commit(r.Context()); err != nil {
-		writeInternal(w, r, err)
-		return
-	}
-	platformhttp.WriteData(w, http.StatusCreated, map[string]any{"id": role.ID, "name": role.Name, "scope": role.Scope})
-}
-
-func (s *Server) listRoles(w http.ResponseWriter, r *http.Request) {
-	if !s.can(r, "rbac.manage") && !s.can(r, "members.read") {
-		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "missing permission")
-		return
-	}
-	tenantID, _ := platformhttp.TenantID(r.Context())
-	roles, err := s.q.ListRoles(r.Context(), tenantID)
-	if err != nil {
-		writeInternal(w, r, err)
-		return
-	}
-	out := make([]map[string]any, 0, len(roles))
-	for _, role := range roles {
-		out = append(out, map[string]any{"id": role.ID, "name": role.Name, "scope": role.Scope, "protected": role.Protected})
-	}
-	platformhttp.WriteData(w, http.StatusOK, out)
-}
-
 type setRolesBody struct {
 	RoleIDs []uuid.UUID `json:"role_ids"`
 }
 
-func (s *Server) setMemberRoles(w http.ResponseWriter, r *http.Request) {
-	if !s.can(r, "rbac.manage") {
-		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "missing permission")
-		return
-	}
-	memberID, err := uuid.Parse(chi.URLParam(r, "memberID"))
-	if err != nil {
-		badRequest(w, r, "invalid member id")
-		return
-	}
-	var body setRolesBody
-	if err := platformhttp.Decode(r, &body); err != nil {
-		badRequest(w, r, "invalid json")
-		return
-	}
-	tenantID, _ := platformhttp.TenantID(r.Context())
-	tx, err := s.pool.Begin(r.Context())
-	if err != nil {
-		writeInternal(w, r, err)
-		return
-	}
-	defer tx.Rollback(r.Context())
-	q := s.q.WithTx(tx)
-	if _, err := q.GetMember(r.Context(), dbgen.GetMemberParams{ID: memberID, TenantID: tenantID}); err != nil {
-		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", "member not found")
-		return
-	}
-	keepsProtected := false
-	for _, id := range body.RoleIDs {
-		role, err := q.GetRole(r.Context(), dbgen.GetRoleParams{ID: id, TenantID: tenantID})
-		if err != nil {
-			badRequest(w, r, "unknown role")
-			return
-		}
-		if role.Protected {
-			keepsProtected = true
-		}
-	}
-	hasProtected, err := q.MemberHasProtectedRole(r.Context(), memberID)
-	if err != nil {
-		writeInternal(w, r, err)
-		return
-	}
-	protectedCount, err := q.CountProtectedAssignments(r.Context(), tenantID)
-	if err != nil {
-		writeInternal(w, r, err)
-		return
-	}
-	if hasProtected > 0 && !keepsProtected && protectedCount <= 1 {
-		platformhttp.WriteError(w, r, http.StatusUnprocessableEntity, "last_admin", "cannot remove the last protected admin")
-		return
-	}
-	if err := q.ClearUserRoles(r.Context(), memberID); err != nil {
-		writeInternal(w, r, err)
-		return
-	}
-	for _, id := range body.RoleIDs {
-		if err := q.AssignUserRole(r.Context(), dbgen.AssignUserRoleParams{TenantUserID: memberID, RoleID: id}); err != nil {
-			writeInternal(w, r, err)
-			return
-		}
-	}
-	if err := tx.Commit(r.Context()); err != nil {
-		writeInternal(w, r, err)
-		return
-	}
-	platformhttp.WriteData(w, http.StatusOK, map[string]any{"id": memberID})
-}
-
-type overrideBody struct {
-	Permission string `json:"permission"`
-	Effect     string `json:"effect"`
-}
-
-func (s *Server) setOverride(w http.ResponseWriter, r *http.Request) {
-	if !s.can(r, "rbac.manage") {
-		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "missing permission")
-		return
-	}
-	memberID, err := uuid.Parse(chi.URLParam(r, "memberID"))
-	if err != nil {
-		badRequest(w, r, "invalid member id")
-		return
-	}
-	var body overrideBody
-	if err := platformhttp.Decode(r, &body); err != nil {
-		badRequest(w, r, "invalid json")
-		return
-	}
-	if body.Effect != "allow" && body.Effect != "deny" {
-		badRequest(w, r, "effect must be allow or deny")
-		return
-	}
-	tenantID, _ := platformhttp.TenantID(r.Context())
-	if _, err := s.q.GetMember(r.Context(), dbgen.GetMemberParams{ID: memberID, TenantID: tenantID}); err != nil {
-		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", "member not found")
-		return
-	}
-	if err := s.q.UpsertOverride(r.Context(), dbgen.UpsertOverrideParams{
-		TenantUserID: memberID, PermissionKey: body.Permission, Effect: body.Effect,
-	}); err != nil {
-		badRequest(w, r, "unknown permission")
-		return
-	}
-	platformhttp.WriteData(w, http.StatusOK, map[string]any{"id": memberID, "permission": body.Permission, "effect": body.Effect})
-}
-
 func validScope(s string) bool {
 	switch s {
-	case "SELF", "TEAM", "LINE", "DEPARTMENT", "TENANT", "ALL":
+	case "SELF", "TEAM", "LINE", "DEPARTMENT", "TENANT", "ALL", "ADVERTISER":
 		return true
 	default:
 		return false

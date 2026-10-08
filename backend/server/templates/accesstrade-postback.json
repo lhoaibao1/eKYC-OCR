@@ -1,0 +1,117 @@
+{
+  "source": "accesstrade",
+  "name": "ACCESSTRADE — macro postback dùng chung",
+  "recorded_on": "2026-10-01",
+  "macros": [
+    {
+      "name": "transaction_id",
+      "macro": "{transaction_id}",
+      "description": "Mã unique trên hệ thống AccessTrade"
+    },
+    {
+      "name": "order_id",
+      "macro": "{order_id}",
+      "description": "Mã đơn hàng hiển thị trên trang pub"
+    },
+    {
+      "name": "campaign_id",
+      "macro": "{campaign_id}",
+      "description": "ID của campaign trên hệ thống"
+    },
+    {
+      "name": "product_id",
+      "macro": "{product_id}",
+      "description": "Mã sản phẩm"
+    },
+    {
+      "name": "quantity",
+      "macro": "{quantity}",
+      "description": "Số lượng sản phẩm"
+    },
+    {
+      "name": "product_category",
+      "macro": "{product_category}",
+      "description": "Group commission của sản phẩm"
+    },
+    {
+      "name": "product_price",
+      "macro": "{product_price}",
+      "description": "Giá của một sản phẩm"
+    },
+    {
+      "name": "reward",
+      "macro": "{reward}",
+      "description": "Hoa hồng nhận được"
+    },
+    {
+      "name": "sales_time",
+      "macro": "{sales_time}",
+      "description": "Thời gian phát sinh của đơn hàng"
+    },
+    {
+      "name": "browser",
+      "macro": "{browser}",
+      "description": "Trình duyệt sử dụng"
+    },
+    {
+      "name": "conversion_platform",
+      "macro": "{conversion_platform}",
+      "description": "Platform sử dụng"
+    },
+    {
+      "name": "status",
+      "macro": "{status}",
+      "description": "Status của đơn hàng gồm 3 giá trị: 0: new, 1: approved, 2: rejected"
+    },
+    {
+      "name": "ip",
+      "macro": "{ip}",
+      "description": "IP phát sinh đơn hàng"
+    },
+    {
+      "name": "referrer",
+      "macro": "{referrer}",
+      "description": "click_referrer"
+    },
+    {
+      "name": "click_time",
+      "macro": "{click_time}",
+      "description": "Thời gian phát sinh click"
+    },
+    {
+      "name": "is_confirmed",
+      "macro": "{is_confirmed}",
+      "description": "Đơn hàng khóa data và được thanh toán: 0: chưa đối soát, 1: đã đối soát"
+    },
+    {
+      "name": "utm_source",
+      "macro": "{utm_source}",
+      "description": "Thông tin tùy biến pub truyền vào url trong param utm_source"
+    },
+    {
+      "name": "utm_campaign",
+      "macro": "{utm_campaign}",
+      "description": "Thông tin tùy biến pub truyền vào url trong param utm_campaign"
+    },
+    {
+      "name": "utm_content",
+      "macro": "{utm_content}",
+      "description": "Thông tin tùy biến pub truyền vào url trong param utm_content"
+    },
+    {
+      "name": "utm_medium",
+      "macro": "{utm_medium}",
+      "description": "Thông tin tùy biến pub truyền vào url trong param utm_medium"
+    },
+    {
+      "name": "customer_type",
+      "macro": "{customer_type}",
+      "description": "Thuộc tính của khách hàng phụ thuộc theo campaigns"
+    },
+    {
+      "name": "confirmed_date",
+      "macro": "{confirmed_date}",
+      "description": "Kỳ đối soát đến ngày"
+    }
+  ]
+}

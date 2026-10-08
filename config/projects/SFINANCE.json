@@ -1,0 +1,68 @@
+{
+  "code": "SFINANCE",
+  "name": "SFinance - Vay nhanh trên ứng dụng",
+  "partner": "hyperlead",
+  "document": "HyperLead / RIO — API conversions v1",
+  "report": "orders",
+  "sync": {
+    "enabled": true,
+    "source": "json",
+    "merchant": "shbfinance",
+    "since": "2026-08-01",
+    "until": "2026-08-31",
+    "member_sub": "aff_sub1",
+    "click_sub": "click_id",
+    "api": {
+      "endpoint": "/v1/conversions",
+      "rows_path": "data",
+      "query": {
+        "date_from": "{since}",
+        "date_to": "{until}",
+        "offer_id": "shbfinance",
+        "publisher_id": "{pub_id}"
+      },
+      "page_param": "page",
+      "limit_param": "limit",
+      "page_size": 100,
+      "filter_field": "offer_id",
+      "filter_value": "shbfinance",
+      "order_field": "transaction_id",
+      "status_field": "conversion_status",
+      "sale_field": "conversion_sale_amount",
+      "sale_missing_zero": true,
+      "payout_field": "conversion_publisher_payout",
+      "time_field": "conversion_time",
+      "time_format": "unix_ms",
+      "query_date_format": "dmy_hms",
+      "success_field": "status",
+      "success_value": "1"
+    },
+    "member_defaults": {
+      "NNF": "RD260076"
+    }
+  },
+  "statuses": {
+    "values": [
+      {
+        "value": "approved"
+      },
+      {
+        "value": "pending"
+      },
+      {
+        "value": "rejected"
+      }
+    ]
+  },
+  "lead_fields": {
+    "amount": "conversion_sale_amount",
+    "lead_time": "conversion_time",
+    "partner_status": "conversion_status",
+    "reason": "status_message",
+    "sub_id": "aff_sub1"
+  },
+  "approved_time": {
+    "field": "conversion_modified_time",
+    "format": "unix_ms"
+  }
+}

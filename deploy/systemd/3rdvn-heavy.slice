@@ -1,0 +1,12 @@
+# 3RDVN heavy dev jobs (Nuxt build, typecheck, go test, headless tools). Capped so a runaway job is killed inside this
+# slice instead of pushing the shared 7.8 GB VPS into swap-thrashing (which hard-reset it on 2026-09-30).
+[Unit]
+Description=3RDVN heavy dev jobs (memory-capped)
+
+[Slice]
+MemoryHigh=2300M
+MemoryMax=2560M
+MemorySwapMax=256M
+CPUWeight=20
+IOWeight=20
+TasksMax=4096

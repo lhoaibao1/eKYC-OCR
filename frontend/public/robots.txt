@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /auth/login
+Allow: /privacy
+Allow: /terms
+Disallow: /app/
+Disallow: /api/
+Disallow: /control/
+
+Sitemap: https://app.3rdvn.io.vn/sitemap.xml

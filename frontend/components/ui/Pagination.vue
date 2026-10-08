@@ -10,22 +10,20 @@ const props = defineProps<{
 const emit = defineEmits<{ previous: []; next: []; "update:pageSize": [number] }>()
 const sizes = [5, 10, 20, 50]
 
-function onSize(event: Event) {
-  emit("update:pageSize", Number((event.target as HTMLSelectElement).value))
+function onSize(value: string) {
+  emit("update:pageSize", Number(value))
 }
 </script>
 <template>
-  <div class="flex flex-wrap items-center justify-between gap-2 border-t border-border px-3 py-2">
-    <p class="text-xs text-muted">{{ props.start }}–{{ props.end }} trên {{ props.total }}</p>
-    <div class="flex items-center gap-2">
-      <label class="flex items-center gap-2 text-xs text-muted">
+  <div class="nova-pagination">
+    <span class="nova-pagination__info">{{ props.start }}–{{ props.end }} trên {{ props.total }}</span>
+    <div class="nova-pagination__controls">
+      <div class="nova-pagination__info nova-pagination__size">
         Dòng
-        <select class="h-8 rounded-md border border-border bg-surface px-2 text-sm text-foreground" :value="String(pageSize)" @change="onSize">
-          <option v-for="size in sizes" :key="size" :value="String(size)">{{ size }}</option>
-        </select>
-      </label>
-      <Button variant="outline" size="sm" type="button" :disabled="!canPrevious" @click="emit('previous')">Trước</Button>
-      <Button variant="outline" size="sm" type="button" :disabled="!canNext" @click="emit('next')">Sau</Button>
+        <Select :model-value="String(pageSize)" :options="sizes.map((size) => ({ value: String(size), label: String(size) }))" placeholder="" @update:model-value="onSize" />
+      </div>
+      <button type="button" class="nova-page-btn" :disabled="!canPrevious" aria-label="Trang trước" @click="emit('previous')">Trước</button>
+      <button type="button" class="nova-page-btn" :disabled="!canNext" aria-label="Trang sau" @click="emit('next')">Sau</button>
     </div>
   </div>
 </template>

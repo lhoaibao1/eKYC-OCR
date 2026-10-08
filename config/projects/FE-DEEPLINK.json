@@ -1,0 +1,116 @@
+{
+  "code": "FE-DEEPLINK",
+  "name": "FE Credit - Luồng Deeplink",
+  "partner": "htfn",
+  "document": "[HTFN] API FEOL HoangThien (9260d416-2b93-47e3-842d-798b8f4edae7_HTFN_API_FEOL_HoangThien.pdf): §3 chi tiết lead, §4 thông báo. Base URL thật https://crm.hoangthienfinance.vn (tài liệu ghi crm-uat…, bỏ uat).",
+  "report": "deeplink",
+  "postback": {
+    "fields": {
+      "external_order_id": "trans_id",
+      "status": "new_status",
+      "sale_amount": "topup_amt|cash_amt"
+    }
+  },
+  "sync": {
+    "enabled": false,
+    "source": "json",
+    "merchant": "",
+    "since": "2026-09-01",
+    "member_sub": "agent_code",
+    "api": {
+      "endpoint": "/api/feol/partners/leads",
+      "rows_path": "data",
+      "total_path": "meta.total",
+      "page_param": "page",
+      "limit_param": "per_page",
+      "page_size": 100,
+      "order_field": "trans_id",
+      "status_field": "status",
+      "sale_missing_zero": true,
+      "time_field": "created_at",
+      "success_field": "success",
+      "success_value": "true"
+    },
+    "member_defaults": {
+      "NNF": "RD260076"
+    }
+  },
+  "statuses": {
+    "group_field": "eligibility",
+    "values": [
+      {
+        "value": "(trống)"
+      },
+      {
+        "value": "ELIGIBLE · App download"
+      },
+      {
+        "value": "ELIGIBLE · App login"
+      },
+      {
+        "value": "ELIGIBLE · Cancellation"
+      },
+      {
+        "value": "ELIGIBLE · Drop-off"
+      },
+      {
+        "value": "ELIGIBLE · Hard Reject"
+      },
+      {
+        "value": "ELIGIBLE · PL Disbursed"
+      },
+      {
+        "value": "ELIGIBLE · Pending Disbursement"
+      },
+      {
+        "value": "ELIGIBLE · Pending Offer"
+      },
+      {
+        "value": "ELIGIBLE · Pending eSign"
+      },
+      {
+        "value": "ELIGIBLE · Pre-screening failure"
+      },
+      {
+        "value": "ELIGIBLE · Referral code"
+      },
+      {
+        "value": "ELIGIBLE · Soft Reject"
+      },
+      {
+        "value": "ELIGIBLE · Start loan onboarding"
+      },
+      {
+        "value": "ELIGIBLE · Start registration"
+      },
+      {
+        "value": "Eligible"
+      },
+      {
+        "value": "INELIGIBLE"
+      }
+    ]
+  },
+  "lead_fields": {
+    "customer_name": "full_name",
+    "customer_phone": "phone_number",
+    "customer_email": "email",
+    "id_number": "nid",
+    "amount": "loan_amount",
+    "partner_status": "status_label",
+    "sub_id": "agent_code",
+    "lead_time": "created_at"
+  },
+  "approved_time": {
+    "field": "status_histories",
+    "format": "fe_history",
+    "statuses": [
+      "PL Disbursed"
+    ]
+  },
+  "payout_plan": {
+    "first_bps": 300,
+    "first": "weekly",
+    "rest_day": 20
+  }
+}

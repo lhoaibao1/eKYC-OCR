@@ -1,0 +1,23 @@
+# 3RDVN HUB web (Nuxt, node .output/server/index.mjs). Persistent since 2026-09-30.
+[Unit]
+Description=3RDVN HUB web (Nuxt)
+After=network-online.target 3rdvn-hub-api.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/3rdvn-affiliate-saas/frontend
+Environment=NITRO_HOST=127.0.0.1
+Environment=NITRO_PORT=3420
+Environment=HOST=127.0.0.1
+Environment=PORT=3420
+ExecStart=/usr/bin/node /opt/3rdvn-affiliate-saas/frontend/.output/server/index.mjs
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=65536
+OOMScoreAdjust=-500
+MemoryHigh=600M
+MemoryMax=1000M
+
+[Install]
+WantedBy=multi-user.target

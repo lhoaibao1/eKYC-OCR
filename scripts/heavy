@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Run a heavy job (build, typecheck, tests) safely on the shared VPS:
+#   scripts/heavy npm run build      scripts/heavy go test ./backend/server/
+# - one heavy job at a time, across every session (waits its turn, up to 15 min);
+# - refuses to start when the box is short of memory;
+# - runs inside 3rdvn-heavy.slice (memory-capped, low CPU/IO priority), so if it balloons only it is killed.
+set -euo pipefail
+[ $# -gt 0 ] || { echo "usage: scripts/heavy <command...>" >&2; exit 2; }
+avail=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo)
+if [ "$avail" -lt 1500 ]; then
+  echo "heavy: only ${avail} MB of memory available (need 1500) — not starting; try again when it frees up" >&2
+  exit 75
+fi
+exec flock -w 900 /run/3rdvn-heavy.lock \
+  systemd-run --scope --quiet --collect --slice=3rdvn-heavy.slice -p OOMPolicy=kill -- \
+  bash -c 'echo 500 > /proc/self/oom_score_adj; exec nice -n 10 ionice -c3 "$@"' heavy "$@"

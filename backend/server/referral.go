@@ -1,0 +1,324 @@
+package server
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+)
+
+// Referral codes and managers. Every member has one code (their staff / publisher code; admins can set it to
+// the real employee code). Only a TeamLead's or an AM's code is accepted at sign-up; whoever signs up with it
+// is managed by that person. Kept in SQLite next to roles, since it decides who looks after whom.
+
+// referralRoles are the roles whose code a newcomer may enter.
+var referralRoles = []string{"team_lead", "am"}
+
+func (l *liteDB) ensureReferral(ctx context.Context) error {
+	_, err := l.db.ExecContext(ctx, `
+CREATE TABLE IF NOT EXISTS member_referral_code (
+  tenant_user_id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  code TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  UNIQUE (tenant_id, code)
+);
+CREATE TABLE IF NOT EXISTS member_manager (
+  tenant_user_id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  manager_tenant_user_id TEXT NOT NULL,
+  source TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS member_manager_by_manager ON member_manager(manager_tenant_user_id);`)
+	return err
+}
+
+// normalizeReferral uppercases and trims; codes are 2–20 of A–Z, 0–9, "-" and "_". Returns "" otherwise.
+func normalizeReferral(raw string) string {
+	code := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(raw), " ", ""))
+	if len(code) < 2 || len(code) > 20 {
+		return ""
+	}
+	for _, c := range code {
+		if !(c >= '0' && c <= '9') && !(c >= 'A' && c <= 'Z') && c != '-' && c != '_' {
+			return ""
+		}
+	}
+	return code
+}
+
+// ReferralCode returns the member's code — their RD employee code — numbering them the first time.
+func (l *liteDB) ReferralCode(ctx context.Context, tenant, member uuid.UUID) (string, error) {
+	n, err := l.assignMemberNumber(ctx, tenant, member, time.Now())
+	return n.RD, err
+}
+
+// MemberByReferral finds the TeamLead or AM who owns a code inside one tenant.
+func (l *liteDB) MemberByReferral(ctx context.Context, tenant uuid.UUID, code string) (uuid.UUID, bool, error) {
+	if err := l.ensureReferral(ctx); err != nil {
+		return uuid.Nil, false, err
+	}
+	var raw string
+	err := l.db.QueryRowContext(ctx, `
+SELECT c.tenant_user_id FROM member_referral_code c
+WHERE c.tenant_id = ? AND c.code = ? AND EXISTS (
+  SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+  WHERE ur.tenant_user_id = c.tenant_user_id AND r.code IN (?, ?))`, tenant.String(), code, referralRoles[0], referralRoles[1]).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return uuid.Nil, false, nil
+	}
+	if err != nil {
+		return uuid.Nil, false, err
+	}
+	id, err := uuid.Parse(raw)
+	return id, err == nil, err
+}
+
+// CodesByMember maps member → code for a tenant.
+func (l *liteDB) CodesByMember(ctx context.Context, tenant uuid.UUID) (map[uuid.UUID]string, error) {
+	if err := l.ensureReferral(ctx); err != nil {
+		return nil, err
+	}
+	rows, err := l.db.QueryContext(ctx, `SELECT tenant_user_id, code FROM member_referral_code WHERE tenant_id = ?`, tenant.String())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[uuid.UUID]string{}
+	for rows.Next() {
+		var id, code string
+		if err := rows.Scan(&id, &code); err != nil {
+			return nil, err
+		}
+		if m, err := uuid.Parse(id); err == nil {
+			out[m] = code
+		}
+	}
+	return out, rows.Err()
+}
+
+// canRefer reports whether the member holds a role whose code is accepted at sign-up.
+func (l *liteDB) canRefer(ctx context.Context, member uuid.UUID) bool {
+	var n int
+	_ = l.db.QueryRowContext(ctx, `SELECT count(*) FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.tenant_user_id = ? AND r.code IN (?, ?)`,
+		member.String(), referralRoles[0], referralRoles[1]).Scan(&n)
+	return n > 0
+}
+
+func (l *liteDB) SetManager(ctx context.Context, tenant, member, manager uuid.UUID, source string) error {
+	if err := l.ensureReferral(ctx); err != nil {
+		return err
+	}
+	_, err := l.db.ExecContext(ctx, `
+INSERT INTO member_manager(tenant_user_id, tenant_id, manager_tenant_user_id, source, created_at) VALUES (?,?,?,?,?)
+ON CONFLICT(tenant_user_id) DO UPDATE SET manager_tenant_user_id = excluded.manager_tenant_user_id, source = excluded.source, created_at = excluded.created_at`,
+		member.String(), tenant.String(), manager.String(), source, time.Now().Unix())
+	return err
+}
+
+// Managers maps member → manager for a tenant.
+func (l *liteDB) Managers(ctx context.Context, tenant uuid.UUID) (map[uuid.UUID]uuid.UUID, error) {
+	if err := l.ensureReferral(ctx); err != nil {
+		return nil, err
+	}
+	rows, err := l.db.QueryContext(ctx, `SELECT tenant_user_id, manager_tenant_user_id FROM member_manager WHERE tenant_id = ?`, tenant.String())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[uuid.UUID]uuid.UUID{}
+	for rows.Next() {
+		var a, b string
+		if err := rows.Scan(&a, &b); err != nil {
+			return nil, err
+		}
+		ma, e1 := uuid.Parse(a)
+		mb, e2 := uuid.Parse(b)
+		if e1 == nil && e2 == nil {
+			out[ma] = mb
+		}
+	}
+	return out, rows.Err()
+}
+
+type memberName struct {
+	Name  string
+	Email string
+}
+
+// memberNames reads display names for tenant members from Postgres.
+func (s *Server) memberNames(ctx context.Context, tenant uuid.UUID) (map[uuid.UUID]memberName, error) {
+	rows, err := s.pool.Query(ctx, `SELECT tu.id, u.display_name, u.email FROM tenant_users tu JOIN users u ON u.id = tu.user_id WHERE tu.tenant_id = $1`, tenant)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[uuid.UUID]memberName{}
+	for rows.Next() {
+		var id uuid.UUID
+		var n memberName
+		if err := rows.Scan(&id, &n.Name, &n.Email); err != nil {
+			return nil, err
+		}
+		if n.Name == "" {
+			n.Name = n.Email
+		}
+		out[id] = n
+	}
+	return out, rows.Err()
+}
+
+// ---- public: who owns this code (shown under the field on the sign-up form) ----
+
+func (s *Server) lookupReferral(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	cfg, _, open := s.signupOpen(ctx)
+	if !open {
+		platformhttp.WriteError(w, r, http.StatusForbidden, "signup_disabled", "sign-up is turned off")
+		return
+	}
+	if !signupLimiter.allow("ref:"+platformhttp.ClientIP(r), 40, 10*time.Minute) {
+		tooMany(w, r)
+		return
+	}
+	code := normalizeReferral(r.URL.Query().Get("code"))
+	tenant, _ := uuid.Parse(cfg.TenantID)
+	member, found, err := uuid.Nil, false, error(nil)
+	if code != "" {
+		member, found, err = s.lite.MemberByReferral(ctx, tenant, code)
+	}
+	if err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	var name string
+	if found {
+		err = s.pool.QueryRow(ctx, `SELECT u.display_name FROM tenant_users tu JOIN users u ON u.id = tu.user_id WHERE tu.id = $1 AND tu.status = 'active' AND u.status = 'active'`, member).Scan(&name)
+		found = err == nil
+	}
+	if !found {
+		platformhttp.WriteError(w, r, http.StatusNotFound, "referral_unknown", "referral code not found")
+		return
+	}
+	platformhttp.WriteData(w, http.StatusOK, map[string]string{"code": code, "name": name})
+}
+
+// ---- member: my code, my link, the people I brought in ----
+
+func (s *Server) myReferral(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	tenant := s.tenantOf(r)
+	uid, _ := platformhttp.UserID(ctx)
+	var member uuid.UUID
+	if err := s.pool.QueryRow(ctx, `SELECT id FROM tenant_users WHERE tenant_id = $1 AND user_id = $2`, tenant, uid).Scan(&member); err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	// Only TeamLead and AM bring people in; Publisher, DSA, TSA have no team and so no code to hand out.
+	if !s.lite.canRefer(ctx, member) {
+		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "only TeamLead and AM have a referral code")
+		return
+	}
+	code, err := s.lite.ReferralCode(ctx, tenant, member)
+	if err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	managers, err := s.lite.Managers(ctx, tenant)
+	if err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	names, err := s.memberNames(ctx, tenant)
+	if err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	people := []map[string]string{}
+	for m, mgr := range managers {
+		if mgr == member {
+			n := names[m]
+			people = append(people, map[string]string{"name": n.Name, "email": n.Email})
+		}
+	}
+	var manager any
+	if mgr, ok := managers[member]; ok {
+		manager = map[string]string{"name": names[mgr].Name, "email": names[mgr].Email}
+	}
+	cfg, _ := s.signupConfig(ctx)
+	link := ""
+	if cfg.PublicURL != "" && cfg.TenantID == tenant.String() {
+		link = cfg.PublicURL + "/signup?ref=" + code
+	}
+	platformhttp.WriteData(w, http.StatusOK, map[string]any{
+		"code": code, "link": link, "manager": manager, "referred": people, "signup_open": cfg.Enabled, "can_refer": s.lite.canRefer(ctx, member),
+	})
+}
+
+// The sales line, top to bottom: HOD → AM → TeamLead → (Publisher, DSA, TSA). Each member is managed by
+// someone one step up; the rest of the line above them follows from that person's own manager.
+
+// managerRoleFor is the role a member's direct manager must hold ("" when the role has no manager).
+func managerRoleFor(roleCode string) string {
+	switch roleCode {
+	case "publisher", "dsa", "tsa":
+		return "team_lead"
+	case "team_lead":
+		return "am"
+	case "am":
+		return "hod"
+	}
+	return ""
+}
+
+// managerFits: the direct manager is one level up, or — for Publisher / DSA / TSA with no TeamLead — their AM
+// (owner, 2026-10-08: "khi k có TL là AM … quản lý").
+func managerFits(roleCode, managerCode string) bool {
+	want := managerRoleFor(roleCode)
+	if want == "" {
+		return false
+	}
+	return managerCode == want || (want == "team_lead" && managerCode == "am")
+}
+
+// memberRoleCode is the code of the member's (single) role, or "".
+func (l *liteDB) memberRoleCode(ctx context.Context, member uuid.UUID) string {
+	var code string
+	_ = l.db.QueryRowContext(ctx, `SELECT r.code FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.tenant_user_id = ? LIMIT 1`, member.String()).Scan(&code)
+	return code
+}
+
+func (l *liteDB) ClearManager(ctx context.Context, member uuid.UUID) error {
+	if err := l.ensureReferral(ctx); err != nil {
+		return err
+	}
+	_, err := l.db.ExecContext(ctx, `DELETE FROM member_manager WHERE tenant_user_id = ?`, member.String())
+	return err
+}
+
+var errWrongManager = errors.New("wrong manager for this role")
+
+// checkManager validates that manager (a tenant_user_id, may be "") fits a member with roleCode.
+func (s *Server) checkManager(ctx context.Context, tenant uuid.UUID, roleCode, manager string) (uuid.UUID, error) {
+	if strings.TrimSpace(manager) == "" {
+		return uuid.Nil, nil
+	}
+	want := managerRoleFor(roleCode)
+	mid, err := uuid.Parse(manager)
+	if err != nil || want == "" {
+		return uuid.Nil, errWrongManager
+	}
+	var n int
+	_ = s.pool.QueryRow(ctx, `SELECT count(*) FROM tenant_users WHERE id = $1 AND tenant_id = $2`, mid, tenant).Scan(&n)
+	if n == 0 || !managerFits(roleCode, s.lite.memberRoleCode(ctx, mid)) {
+		return uuid.Nil, errWrongManager
+	}
+	return mid, nil
+}

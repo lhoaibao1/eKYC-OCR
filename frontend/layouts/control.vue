@@ -1,6 +1,4 @@
 <script setup lang="ts">
-import AppShell from "~/components/layout/AppShell.vue"
+await navigateTo("/dashboard")
 </script>
-<template>
-  <AppShell plane="control"><slot /></AppShell>
-</template>
+<template><div /></template>

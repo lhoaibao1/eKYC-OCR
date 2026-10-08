@@ -8,7 +8,7 @@ const locked = computed(() => (typeof route.query.locked === "string" ? route.qu
 <template>
   <DropdownMenu>
     <DropdownMenuTrigger>
-      <Button variant="ghost" size="icon" type="button" aria-label="Thông báo">
+      <Button variant="ghost" size="icon" type="button" class="hub-press" aria-label="Thông báo">
         <Bell :size="16" />
       </Button>
     </DropdownMenuTrigger>

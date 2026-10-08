@@ -1371,7 +1371,7 @@ func (q *Queries) ListClicks(ctx context.Context, tenantID uuid.UUID) ([]ListCli
 const listConversions = `-- name: ListConversions :many
 SELECT id, tenant_id, campaign_id, project_id, publisher_id, external_order_id, status,
        sale_amount, advertiser_payout, publisher_commission, network_revenue, customer_group, created_at
-FROM conversions WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 200
+FROM conversions WHERE tenant_id = $1 ORDER BY created_at DESC, id DESC
 `
 
 type ListConversionsRow struct {
@@ -1832,7 +1832,10 @@ func (q *Queries) RotateCampaignToken(ctx context.Context, arg RotateCampaignTok
 }
 
 const setConversionStatus = `-- name: SetConversionStatus :execrows
-UPDATE conversions SET status = $3, updated_at = now()
+UPDATE conversions SET status = $3, updated_at = now(),
+    advertiser_payout = CASE WHEN $3 IN ('rejected', 'cancelled') THEN 0 ELSE advertiser_payout END,
+    publisher_commission = CASE WHEN $3 IN ('rejected', 'cancelled') THEN 0 ELSE publisher_commission END,
+    network_revenue = CASE WHEN $3 IN ('rejected', 'cancelled') THEN 0 ELSE network_revenue END
 WHERE id = $1 AND tenant_id = $2 AND status = $4
 `
 

@@ -498,6 +498,8 @@ func approveMembership(t *testing.T, env *harness.Env, p party, campaignID, publ
 
 func makeLink(t *testing.T, env *harness.Env, p party, campaignID, publisherID string) string {
 	t.Helper()
+	// Links need the publisher registered and accepted on the campaign, open campaigns included.
+	approveMembership(t, env, p, campaignID, publisherID)
 	st, body := call(t, env, p.Client, http.MethodPost, "/api/v1/tracking-links", "", map[string]any{
 		"campaign_id": campaignID, "publisher_id": publisherID, "sub1": "desk", "utm_source": "letter",
 	})

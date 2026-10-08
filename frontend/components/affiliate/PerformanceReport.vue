@@ -5,6 +5,7 @@ import { statusBadge } from "~/lib/affiliate/present"
 import { formatMinor } from "~/lib/format/money"
 import { conversionStatuses } from "~/lib/options"
 
+const orderStatuses = useOrderStatuses()
 const props = defineProps<{ title: string; group: "campaign" | "publisher" | "conversion" | "revenue" }>()
 const conversions = useQuery({
   queryKey: ["/api/v1/conversions"],
@@ -47,10 +48,10 @@ const grouped = computed(() => {
 const columns = computed(() => {
   if (props.group === "conversion") {
     return [
-      { accessorKey: "external_order_id", header: "Mã đơn" },
+      { id: "external_order_id", header: "Mã đơn", accessorFn: (row: Record<string, unknown>) => row.partner_order_id || row.external_order_id },
       { accessorKey: "campaign_name", header: "Chiến dịch" },
       { accessorKey: "publisher_name", header: "Publisher" },
-      { accessorKey: "status", header: "Trạng thái", cell: (info: { getValue: () => unknown }) => statusBadge(info.getValue()) },
+      { accessorKey: "status", header: "Trạng thái", cell: (info: { row: { original: Record<string, unknown> } }) => orderStatuses.badge(info.row.original) },
       { accessorKey: "sale_amount", header: "Doanh thu", cell: (info: { getValue: () => unknown }) => formatMinor(Number(info.getValue()) || 0) },
       { accessorKey: "publisher_commission", header: "Hoa hồng", cell: (info: { getValue: () => unknown }) => formatMinor(Number(info.getValue()) || 0) },
     ]
@@ -61,14 +62,16 @@ const columns = computed(() => {
     { accessorKey: "conversions", header: "Chuyển đổi" },
     { accessorKey: "revenue", header: "Doanh thu", cell: (info: { getValue: () => unknown }) => formatMinor(Number(info.getValue()) || 0) },
     { accessorKey: "commission", header: "Hoa hồng", cell: (info: { getValue: () => unknown }) => formatMinor(Number(info.getValue()) || 0) },
-    { accessorKey: "advertiser_payout", header: "Chi trả nhà quảng cáo", cell: (info: { getValue: () => unknown }) => formatMinor(Number(info.getValue()) || 0) },
+    { accessorKey: "advertiser_payout", header: "Chi trả Advertiser", cell: (info: { getValue: () => unknown }) => formatMinor(Number(info.getValue()) || 0) },
   ]
 })
 </script>
 <template>
   <div class="grid gap-4">
-    <PageHeader eyebrow="Báo cáo" :title="title" description="Lấy từ danh sách chuyển đổi đang có. Dòng chuyển đổi không có tên nhà quảng cáo, nên cột chi trả nhà quảng cáo là số tiền, không phải tên đoán." />
+    <div class="nova-pagehead">
+    <PageHeader eyebrow="Báo cáo" :title="title" description="Lấy từ danh sách chuyển đổi đang có. Dòng chuyển đổi không có tên Advertiser, nên cột chi trả Advertiser là số tiền, không phải tên đoán." />
+    </div>
     <FilterBar search :status-options="conversionStatuses" campaigns projects publishers />
-    <DataTable :rows="grouped as Record<string, unknown>[]" :columns="columns" :loading="conversions.isPending.value" :error="conversions.isError.value ? 'Không tải được nguồn báo cáo.' : ''" empty-title="Chưa có dữ liệu" empty-body="Không có dòng nào khớp bộ lọc." />
+    <DataTable :export-name="title" :rows="grouped as Record<string, unknown>[]" :columns="columns" :loading="conversions.isPending.value" :error="conversions.isError.value ? 'Không tải được nguồn báo cáo.' : ''" empty-title="Chưa có dữ liệu" empty-body="Không có dòng nào khớp bộ lọc." />
   </div>
 </template>

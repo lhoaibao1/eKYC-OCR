@@ -14,7 +14,8 @@ let nextId = 1
 export const useToastStore = defineStore("toast", {
   state: () => ({ items: [] as ToastItem[] }),
   actions: {
-    push(input: { tone?: ToastTone; title: string; description?: string }) {
+    push(input: { tone?: ToastTone; title: string; description?: string; corner?: boolean }) {
+      // Every message is a plain line in the corner — no robot over the page (owner, 2026-10-08).
       const item: ToastItem = {
         id: nextId++,
         tone: input.tone ?? "info",
@@ -30,6 +31,6 @@ export const useToastStore = defineStore("toast", {
   },
 })
 
-export function toast(input: { tone?: ToastTone; title: string; description?: string }) {
+export function toast(input: { tone?: ToastTone; title: string; description?: string; corner?: boolean }) {
   useToastStore().push(input)
 }

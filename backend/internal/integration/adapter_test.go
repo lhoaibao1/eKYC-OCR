@@ -32,3 +32,27 @@ func TestCustomFieldMap(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 }
+
+func TestLeadWithoutAmount(t *testing.T) {
+	got, err := Normalize(map[string]string{"order_id": "L1", "status": "pending"}, DefaultMapping())
+	if err != nil || got.SaleAmount != 0 {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+// FE Credit: the top-up amount when there is one, else the cash amount.
+func TestSaleAmountAlternatives(t *testing.T) {
+	for _, c := range []struct {
+		p    map[string]string
+		want int64
+	}{
+		{map[string]string{"topup_amt": "59082899", "cash_amt": "75047000"}, 59082899},
+		{map[string]string{"topup_amt": "0", "cash_amt": "46301000"}, 46301000},
+		{map[string]string{"cash_amt": "12965000"}, 12965000},
+		{map[string]string{}, 0},
+	} {
+		if got, err := SaleAmount(c.p, "topup_amt|cash_amt"); err != nil || got != c.want {
+			t.Errorf("%v → %d %v, want %d", c.p, got, err, c.want)
+		}
+	}
+}

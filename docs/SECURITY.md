@@ -54,3 +54,7 @@ Production secrets were not rotated. Cloudflare and `180.93.32.170` were not con
 ## What is still not a control
 
 This development process can see both Control and the affiliate engine because they share a database. That is not permission for Control to read a customer's clicks or payouts, and the new routes do not query those tables. A production split of the customer database is not done.
+
+## 2026-09-27 shell
+
+UPL, TKTT and lost-order list handlers authorize `leads.read` for the tenant. They do not filter by staff code or ownership. That is a gap, not a frontend filter to add later. Do not log session cookies or signing keys while fixing it.

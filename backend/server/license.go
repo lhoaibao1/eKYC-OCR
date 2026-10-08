@@ -46,15 +46,15 @@ func (s *Server) entitlement(ctx context.Context, licenseID, planID uuid.UUID, s
 
 func (s *Server) authz(r *http.Request) (map[string]rbac.Decision, string, error) {
 	tenantUserID, _ := platformhttp.TenantUserID(r.Context())
-	grants, err := s.q.ListUserGrants(r.Context(), tenantUserID)
+	grants, err := s.lite.Grants(r.Context(), tenantUserID)
 	if err != nil {
 		return nil, "", err
 	}
-	overs, err := s.q.ListOverrides(r.Context(), tenantUserID)
+	overs, err := s.lite.Overrides(r.Context(), tenantUserID)
 	if err != nil {
 		return nil, "", err
 	}
-	scopes, err := s.q.ListUserScopes(r.Context(), tenantUserID)
+	scopes, err := s.lite.Scopes(r.Context(), tenantUserID)
 	if err != nil {
 		return nil, "", err
 	}

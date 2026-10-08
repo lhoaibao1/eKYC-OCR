@@ -146,15 +146,26 @@ type statusWriter struct {
 	status int
 }
 
+// Unwrap lets http.ResponseController reach the real writer (flushing the live event stream).
+func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
 func (s *statusWriter) WriteHeader(code int) {
 	s.status = code
 	s.ResponseWriter.WriteHeader(code)
 }
 
+// ClientIP is the visitor's address. Requests reach the API through the local nginx (and sometimes the local
+// Nuxt server), so the connection itself is always loopback; then the X-Real-IP that nginx set — already the
+// real visitor behind Cloudflare (set_real_ip_from) — is used. A header from a non-local peer is never trusted.
 func ClientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		if real := net.ParseIP(strings.TrimSpace(r.Header.Get("X-Real-IP"))); real != nil {
+			return real.String()
+		}
 	}
 	return host
 }

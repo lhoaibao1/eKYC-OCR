@@ -15,12 +15,13 @@ let redirecting = false
 
 export async function api<T>(path: string, init: { method?: string; body?: unknown; headers?: Record<string, string> } = {}): Promise<T> {
   const headers: Record<string, string> = { ...(init.headers ?? {}) }
-  if (init.body !== undefined) headers["content-type"] = "application/json"
+  const isForm = typeof FormData !== "undefined" && init.body instanceof FormData // files: the browser sets the type
+  if (init.body !== undefined && !isForm) headers["content-type"] = "application/json"
   const res = await fetch(path, {
     method: init.method ?? "GET",
     credentials: "include",
     headers,
-    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    body: init.body === undefined ? undefined : isForm ? (init.body as FormData) : JSON.stringify(init.body),
   })
   const payload = (await res.json().catch(() => ({}))) as T & ApiErrorBody
   if (!res.ok) {
@@ -30,8 +31,8 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
       session.reset()
       useTenantStore().reset()
       queryClient.clear()
-      if (window.location.pathname !== "/login") {
-        window.location.assign("/login")
+      if (!window.location.pathname.startsWith("/auth/login")) {
+        window.location.assign(payload.error?.code === "session_expired" ? "/auth/login?reason=idle" : "/auth/login")
       }
     }
     throw new ApiError(res.status, payload.error?.code ?? "error", payload.error?.message ?? res.statusText)

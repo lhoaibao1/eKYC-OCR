@@ -6,7 +6,7 @@ async function logout() {
   await api("/api/v1/auth/logout", { method: "POST" })
   session.reset()
   useTenantStore().reset()
-  await navigateTo("/login")
+  await navigateTo("/auth/login")
 }
 </script>
 <template>

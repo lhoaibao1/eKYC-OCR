@@ -5,6 +5,14 @@ type Context = {
   tenant: { id: string; slug: string; name: string; status: string } | null
   permissions: Record<string, string>
   scope: string
+  can_refer?: boolean
+  role_name?: string
+  kyc_required?: boolean
+  payment_required?: boolean
+  ekyc_enabled?: boolean
+  identity_required?: boolean
+  twofa_required?: boolean
+  twofa_mode?: string
   modules: Record<string, boolean>
   license: { effective_status?: string; plan_code?: string; expires_at?: string | null } | null
   branding?: { brand_name?: string; primary_color?: string; secondary_color?: string; logo_url?: string } | null
