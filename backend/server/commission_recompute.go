@@ -17,6 +17,9 @@ import (
 // the member's commission and each manager's share are set to what the prices give now. Orders already paid
 // (an earning settled into a payout) keep what was paid. Every change is written to the ledger as an adjustment.
 
+// recomputeCampaign returns how many orders changed. "Đã giải ngân" (status paid) is the loan at the partner, not the
+// member's commission paid out: those orders follow the prices too (owner, 2026-11-01: "đã set hoa hồng mà đối soát
+// nhận giá cũ"); only a commission already settled to the member stays as paid.
 // recomputeCampaign returns how many orders changed.
 func (s *Server) recomputeCampaign(ctx context.Context, tenant, campaign uuid.UUID) (int, error) {
 	camp, err := s.campaignRow(ctx, tenant, campaign)
@@ -29,7 +32,7 @@ func (s *Server) recomputeCampaign(ctx context.Context, tenant, campaign uuid.UU
 	}
 	rows, err := s.pool.Query(ctx, `SELECT c.id, c.publisher_id, c.sale_amount, c.advertiser_payout, c.customer_group, c.metadata, coalesce(p.group_code, '')
 FROM conversions c JOIN publishers p ON p.id = c.publisher_id
-WHERE c.tenant_id = $1 AND c.campaign_id = $2 AND c.status = 'approved' AND c.publisher_id IS NOT NULL
+WHERE c.tenant_id = $1 AND c.campaign_id = $2 AND c.status IN ('approved', 'paid') AND c.publisher_id IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM earnings e WHERE e.conversion_id = c.id AND e.status = 'settled')`, tenant, campaign)
 	if err != nil {
 		return 0, err
@@ -140,7 +143,7 @@ func (s *Server) repriceOrder(ctx context.Context, tenant, campaign, project uui
 	var customer, meta, group string
 	var approved *time.Time
 	if err := tx.QueryRow(ctx, `SELECT c.publisher_id, c.sale_amount, c.advertiser_payout, c.customer_group, c.metadata, coalesce(p.group_code, ''), c.approved_at
-FROM conversions c JOIN publishers p ON p.id = c.publisher_id WHERE c.id = $1 AND c.status = 'approved' FOR UPDATE OF c`, conv).Scan(&pub, &sale, &payout, &customer, &meta, &group, &approved); err != nil {
+FROM conversions c JOIN publishers p ON p.id = c.publisher_id WHERE c.id = $1 AND c.status IN ('approved', 'paid') FOR UPDATE OF c`, conv).Scan(&pub, &sale, &payout, &customer, &meta, &group, &approved); err != nil {
 		return false, nil
 	}
 	at := time.Now()
@@ -212,7 +215,7 @@ func (s *Server) RunPricingCatchUp(ctx context.Context) {
 		tr.Close()
 	}
 	// Every campaign with approved, unpaid orders: their earnings get parts and due dates (earning_plan.go).
-	if cr, err := s.pool.Query(ctx, `SELECT DISTINCT tenant_id, campaign_id FROM conversions WHERE status = 'approved' AND publisher_id IS NOT NULL`); err == nil {
+	if cr, err := s.pool.Query(ctx, `SELECT DISTINCT tenant_id, campaign_id FROM conversions WHERE status IN ('approved', 'paid') AND publisher_id IS NOT NULL`); err == nil {
 		for cr.Next() {
 			var p pair
 			if cr.Scan(&p.tenant, &p.campaign) == nil {
