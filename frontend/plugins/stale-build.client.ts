@@ -14,6 +14,11 @@ export default defineNuxtPlugin((nuxtApp) => {
   let stale = false
   let target = ""
   router.beforeEach((to) => {
+    // "_v" only made the update load fresh; no page keeps it, whoever copies the query along (owner, 2026-11-01).
+    if (to.query._v !== undefined) {
+      const { _v, ...query } = to.query
+      return { path: to.path, query, hash: to.hash, replace: true }
+    }
     target = reopenable(to.fullPath)
     // Known stale: open the next page from the server rather than trying old files.
     if (stale && import.meta.client) {
@@ -43,6 +48,11 @@ export default defineNuxtPlugin((nuxtApp) => {
   if (here.searchParams.has("_v")) {
     here.searchParams.delete("_v")
     window.history.replaceState(window.history.state, "", here.pathname + here.search + here.hash)
+    // The router read the address before this: it forgets it too (owner, 2026-11-01: "mỗi lần update là phía sau đều
+    // có đuôi"); the guard above drops it from every later page change.
+    void router.isReady().then(() => {
+      if (router.currentRoute.value.query._v !== undefined) void router.replace(router.currentRoute.value.fullPath)
+    })
   }
   let hiddenAt = 0
   document.addEventListener("visibilitychange", () => {
