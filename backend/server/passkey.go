@@ -231,11 +231,10 @@ func (s *Server) passkeyRegisterStart(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, r, "tối đa 10 thiết bị, xóa bớt thiết bị cũ trước")
 		return
 	}
+	// No exclusion list (owner, 2026-11-01: "passkey được phép 2-3 thiết bị … xóa r là k thêm lại đc nữa"): Apple and
+	// Google sync passkeys between a person's devices, so the iPhone already holds the Mac's key and would refuse as
+	// "already registered". Each device simply adds its own; the list in Cài đặt shows and removes them.
 	pu := passkeyUser{user: user, creds: credsOf(list)}
-	exclude := make([]protocol.CredentialDescriptor, 0, len(pu.creds))
-	for _, c := range pu.creds {
-		exclude = append(exclude, c.Descriptor())
-	}
 	creation, session, err := rp.BeginRegistration(pu,
 		webauthn.WithAuthenticatorSelection(protocol.AuthenticatorSelection{
 			AuthenticatorAttachment: protocol.Platform, // the device's own Face ID / Touch ID / fingerprint
@@ -243,7 +242,6 @@ func (s *Server) passkeyRegisterStart(w http.ResponseWriter, r *http.Request) {
 			ResidentKey:             protocol.ResidentKeyRequirementRequired,
 			UserVerification:        protocol.VerificationRequired,
 		}),
-		webauthn.WithExclusions(exclude),
 		webauthn.WithConveyancePreference(protocol.PreferNoAttestation),
 	)
 	if err != nil {
@@ -312,8 +310,13 @@ func (s *Server) passkeyRegisterFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := base64.RawURLEncoding.EncodeToString(cred.ID)
-	if _, err := s.lite.db.ExecContext(ctx, `INSERT INTO user_passkey(id, user_id, credential, name, created_at) VALUES (?,?,?,?,?)`,
-		id, uid.String(), string(raw), name, time.Now().Unix()); err != nil {
+	res, err := s.lite.db.ExecContext(ctx, `INSERT INTO user_passkey(id, user_id, credential, name, created_at) VALUES (?,?,?,?,?)
+ON CONFLICT(id) DO UPDATE SET credential = excluded.credential, name = excluded.name, created_at = excluded.created_at WHERE user_passkey.user_id = excluded.user_id`,
+		id, uid.String(), string(raw), name, time.Now().Unix())
+	if affected(res, err) != 1 {
+		if err == nil {
+			err = errors.New("passkey id belongs to another account")
+		}
 		writeInternal(w, r, err)
 		return
 	}

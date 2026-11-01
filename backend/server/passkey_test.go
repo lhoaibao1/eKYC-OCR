@@ -48,7 +48,7 @@ func (d *fakeDevice) create(t *testing.T, challenge string) json.RawMessage {
 	rp := sha256.Sum256([]byte("localhost"))
 	auth := append([]byte{}, rp[:]...)
 	auth = append(auth, 0x01|0x04|0x40, 0, 0, 0, 0) // UP, UV, AT; counter 0
-	auth = append(auth, make([]byte, 16)...)       // AAGUID
+	auth = append(auth, make([]byte, 16)...)        // AAGUID
 	auth = binary.BigEndian.AppendUint16(auth, uint16(len(d.id)))
 	auth = append(auth, d.id...)
 	auth = append(auth, cose...)
@@ -58,7 +58,7 @@ func (d *fakeDevice) create(t *testing.T, challenge string) json.RawMessage {
 	}
 	raw, _ := json.Marshal(map[string]any{"id": b64.EncodeToString(d.id), "rawId": b64.EncodeToString(d.id), "type": "public-key",
 		"authenticatorAttachment": "platform",
-		"response": map[string]string{"clientDataJSON": b64.EncodeToString(d.clientData("webauthn.create", challenge)), "attestationObject": b64.EncodeToString(att)}})
+		"response":                map[string]string{"clientDataJSON": b64.EncodeToString(d.clientData("webauthn.create", challenge)), "attestationObject": b64.EncodeToString(att)}})
 	return raw
 }
 
@@ -188,5 +188,18 @@ func TestPasskeyTurnOnSignInAndRemove(t *testing.T) {
 	login = start(call(s.passkeyLoginStart, http.MethodPost, map[string]any{}, false, ""))
 	if rec := call(s.passkeyLoginFinish, http.MethodPost, map[string]any{"ticket": login.Ticket, "credential": dev.get(t, login.Options.PublicKey.Challenge, user.ID)}, false, ""); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("a removed passkey still signs in: %d", rec.Code)
+	}
+
+	// Removed, then turned on again, on two devices at once (iPhone + MacBook): both stay.
+	for i, name := range []string{"iPhone · Face ID", "MacBook · Touch ID"} {
+		key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		d := &fakeDevice{key: key, id: []byte("device-credential-1" + string(rune('a'+i)))}
+		reg := start(call(s.passkeyRegisterStart, http.MethodPost, map[string]string{"password": "password-123"}, true, ""))
+		if rec := call(s.passkeyRegisterFinish, http.MethodPost, map[string]any{"ticket": reg.Ticket, "name": name, "credential": d.create(t, reg.Options.PublicKey.Challenge)}, true, ""); rec.Code != http.StatusCreated {
+			t.Fatalf("turn on %s again: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	if list, _ := s.lite.passkeysOf(ctx, user.ID); len(list) != 2 {
+		t.Fatalf("two devices expected, got %d", len(list))
 	}
 }

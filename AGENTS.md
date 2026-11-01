@@ -41,6 +41,11 @@ phía dưới là ghi chú cũ, nhiều chỗ đã lỗi thời — chỉ phần
 - Test chỉ chạy trên database test: `set -a; . ./.env; set +a; unset DATABASE_URL` rồi `scripts/heavy go test …`.
   Không bao giờ để test thấy `DATABASE_URL` thật. Sửa nhỏ thì chạy test liên quan, không chạy cả bộ (~15 phút).
 - Lệnh, kiến trúc, môi trường: xem `CLAUDE.md`.
+- Chủ sản phẩm cho phép tự chụp và đẩy code mỗi 5 phút (2026-11-01): `scripts/git-autopush`, cấu hình
+  `config/git-autopush.json`, cài bằng `scripts/install-git-autopush`. Timer `3rdvn-git-autopush.timer` dùng repo
+  chụp riêng ngoài source để không đổi index hay code AI đang sửa; đẩy vào nhánh riêng, không force-push và không
+  triển khai app. Bỏ qua secret, dữ liệu chạy thật, tài liệu khách hàng và file build; lỗi phải ghi trạng thái và thử
+  lại ở kỳ tiếp theo. Xem bằng `scripts/git-autopush --status` và journal của `3rdvn-git-autopush.service`.
 
 ## 4. Giao diện
 

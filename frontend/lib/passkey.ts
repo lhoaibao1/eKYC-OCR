@@ -100,10 +100,11 @@ export function passkeyCancelled(err: unknown) {
 export function passkeyError(err: unknown, bio: Biometric): string {
   if (err instanceof DOMException) {
     if (err.name === "NotAllowedError") return `${bio.label} chưa xác nhận (đã hủy hoặc hết thời gian). Bấm lại nút. Trên iPhone cần bật Cài đặt → [tên bạn] → iCloud → Mật khẩu & Chuỗi khóa.`
-    if (err.name === "InvalidStateError") return `${bio.device} này đã bật ${bio.label} rồi.`
+    if (err.name === "InvalidStateError") return `${bio.device} báo khóa này đã có sẵn. Vào Cài đặt ${bio.device === "iPhone" || bio.device === "iPad" ? "iPhone → Mật khẩu" : "→ Mật khẩu"}, xóa passkey doisoat.3rdvn.io.vn rồi bật lại.`
     if (err.name === "SecurityError") return "Trình duyệt chặn vì sai địa chỉ trang, hãy mở đúng doisoat.3rdvn.io.vn."
     if (err.name === "NotSupportedError") return `Trình duyệt này chưa hỗ trợ ${bio.label} cho web, hãy dùng Safari hoặc Chrome bản mới.`
   }
+  if (err instanceof DOMException) return `Không dùng được ${bio.label} (${err.name}: ${err.message})`
   return err instanceof Error && err.message ? err.message : `Không dùng được ${bio.label}`
 }
 
