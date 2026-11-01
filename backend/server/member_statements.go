@@ -69,6 +69,13 @@ type memberCase struct {
 	Sale     int64      `json:"sale_amount"`
 	Kind     string     `json:"kind"` // own | share (a manager's part of a member's case)
 	Amount   int64      `json:"amount"`
+	// Kỳ 1 (weekly part) and Kỳ 2 (the rest, after the monthly statement) with their due days, and whether any of it was
+	// already paid out (owner, 2026-11-01: "hiện rõ ràng như hệ số hoa hồng, tỉ lệ nhận").
+	Part1   int64      `json:"part1"`
+	Part2   int64      `json:"part2"`
+	Due1    *time.Time `json:"due1"`
+	Due2    *time.Time `json:"due2"`
+	Settled bool       `json:"settled"`
 }
 
 func (s *Server) memberEarnings(ctx context.Context, tenant uuid.UUID, period string) (map[uuid.UUID][]memberCase, error) {
@@ -292,9 +299,13 @@ FROM member_statements ms JOIN publishers p ON p.id = ms.publisher_id WHERE ms.t
 }
 
 func (s *Server) memberStatementCases(ctx context.Context, id uuid.UUID) ([]memberCase, error) {
-	rows, err := s.pool.Query(ctx, `SELECT c.id, COALESCE(c.external_order_id,''), upper(cp.slug), c.approved_at, COALESCE(c.sale_amount,0)::bigint, i.kind, i.amount
-FROM member_statement_items i JOIN conversions c ON c.id = i.conversion_id JOIN campaigns cp ON cp.id = c.campaign_id
-WHERE i.statement_id = $1 ORDER BY c.approved_at, c.id`, id)
+	rows, err := s.pool.Query(ctx, `SELECT c.id, COALESCE(c.external_order_id,''), upper(cp.slug), c.approved_at, COALESCE(c.sale_amount,0)::bigint, i.kind, i.amount,
+  COALESCE(sum(e.amount) FILTER (WHERE e.part = 1), 0)::bigint, COALESCE(sum(e.amount) FILTER (WHERE e.part >= 2), 0)::bigint,
+  min(e.due_on) FILTER (WHERE e.part = 1), min(e.due_on) FILTER (WHERE e.part >= 2), COALESCE(bool_or(e.status = 'settled'), false)
+FROM member_statement_items i JOIN member_statements ms ON ms.id = i.statement_id
+JOIN conversions c ON c.id = i.conversion_id JOIN campaigns cp ON cp.id = c.campaign_id
+LEFT JOIN earnings e ON e.conversion_id = c.id AND e.publisher_id = ms.publisher_id AND e.status <> 'reversed' AND ((i.kind = 'own') = (e.kind = 'own'))
+WHERE i.statement_id = $1 GROUP BY c.id, c.external_order_id, cp.slug, c.approved_at, c.sale_amount, i.kind, i.amount ORDER BY c.approved_at, c.id`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -302,7 +313,7 @@ WHERE i.statement_id = $1 ORDER BY c.approved_at, c.id`, id)
 	out := []memberCase{}
 	for rows.Next() {
 		var c memberCase
-		if err := rows.Scan(&c.ID, &c.Order, &c.Campaign, &c.Approved, &c.Sale, &c.Kind, &c.Amount); err != nil {
+		if err := rows.Scan(&c.ID, &c.Order, &c.Campaign, &c.Approved, &c.Sale, &c.Kind, &c.Amount, &c.Part1, &c.Part2, &c.Due1, &c.Due2, &c.Settled); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -611,10 +622,10 @@ func memberStatementMail(f mailFrame, m memberStatementRow, period string, cases
 		fmt.Fprintf(&b, `<tr><td style="font-size:13px;padding-bottom:14px"><b>Ghi chú:</b> %s</td></tr>`, strings.ReplaceAll(e(note), "\n", "<br>"))
 	}
 	b.WriteString(`<tr><td><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:12px;border-collapse:collapse">`)
-	b.WriteString(`<tr style="background:#f5f5f5"><th align="left" style="padding:6px">Mã đơn</th><th align="left" style="padding:6px">Chiến dịch</th><th align="left" style="padding:6px">Ngày duyệt</th><th align="left" style="padding:6px">Loại</th><th align="right" style="padding:6px">Hoa hồng</th></tr>`)
+	b.WriteString(`<tr style="background:#f5f5f5"><th align="left" style="padding:6px">Mã đơn</th><th align="left" style="padding:6px">Chiến dịch</th><th align="left" style="padding:6px">Ngày duyệt</th><th align="left" style="padding:6px">Loại</th><th align="right" style="padding:6px">Giá trị đơn</th><th align="right" style="padding:6px">Tỷ lệ</th><th align="right" style="padding:6px">Hoa hồng</th></tr>`)
 	for i, c := range cases {
 		if i == 300 {
-			fmt.Fprintf(&b, `<tr><td colspan="5" style="padding:6px;color:#888">… và %d case khác</td></tr>`, len(cases)-300)
+			fmt.Fprintf(&b, `<tr><td colspan="7" style="padding:6px;color:#888">… và %d case khác</td></tr>`, len(cases)-300)
 			break
 		}
 		day := ""
@@ -625,8 +636,13 @@ func memberStatementMail(f mailFrame, m memberStatementRow, period string, cases
 		if c.Kind == "share" {
 			kind = "Quản lý"
 		}
-		fmt.Fprintf(&b, `<tr><td style="padding:5px 6px;border-bottom:1px solid #f0f0f0">%s</td><td style="padding:5px 6px;border-bottom:1px solid #f0f0f0">%s</td><td style="padding:5px 6px;border-bottom:1px solid #f0f0f0">%s</td><td style="padding:5px 6px;border-bottom:1px solid #f0f0f0">%s</td><td align="right" style="padding:5px 6px;border-bottom:1px solid #f0f0f0">%s</td></tr>`,
-			e(c.Order), e(c.Campaign), day, kind, e(money(c.Amount)))
+		rate := "—"
+		if c.Sale > 0 {
+			rate = strconv.FormatFloat(float64(c.Amount)*100/float64(c.Sale), 'f', 2, 64) + "%"
+		}
+		td := `<td style="padding:5px 6px;border-bottom:1px solid #f0f0f0">%s</td>`
+		tr := `<td align="right" style="padding:5px 6px;border-bottom:1px solid #f0f0f0">%s</td>`
+		fmt.Fprintf(&b, "<tr>"+td+td+td+td+tr+tr+tr+"</tr>", e(c.Order), e(c.Campaign), day, kind, e(money(c.Sale)), rate, e(money(c.Amount)))
 	}
 	b.WriteString(`</table></td></tr>`)
 	if sig := strings.TrimSpace(fillVars(d.Signature, map[string]string{"thuong_hieu": f.Brand, "ten": m.Name, "email": m.Email})); sig != "" {

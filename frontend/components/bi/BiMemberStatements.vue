@@ -13,7 +13,10 @@ import { day, full, monthLabel } from "~/lib/bi"
 // chọn gửi nha chứ k auto nào t bấm mới được gửi"): one statement per member and month, made, locked, then e-mailed
 // only from the Gửi mail button. Backend member_statements.go.
 type Row = { id: string | null; publisher_id: string; name: string; code: string; email: string; no_tax: boolean; status: "none" | "draft" | "locked"; cases: number; gross: number; tax_bps: number; tax: number; net: number; note: string; locked_at: string | null; sent_at: string | null; sent_to: string; send_count: number; changed: boolean }
-type Case = { conversion_id: string; order: string; campaign_code: string; approved_at: string | null; sale_amount: number; kind: "own" | "share"; amount: number }
+type Case = { conversion_id: string; order: string; campaign_code: string; approved_at: string | null; sale_amount: number; kind: "own" | "share"; amount: number; part1: number; part2: number; due1: string | null; due2: string | null; settled: boolean }
+// Tỷ lệ nhận = hoa hồng ÷ giá trị đơn; Kỳ 2 dated 2999-12-31 waits for the month's statement (payout_plan_setting.go).
+const rate = (n: number, sale: number) => (sale > 0 ? `${((n * 100) / sale).toLocaleString("vi-VN", { maximumFractionDigits: 2 })}%` : "—")
+const due = (d: string | null) => (!d ? "" : d.startsWith("2999") ? "chờ chốt đối soát" : day(d))
 type Step = { at: string; label: string; by: string; detail: string }
 
 const client = useQueryClient()
@@ -157,7 +160,7 @@ function open(r: Row) { if (r.id) { openId.value = r.id; previewHtml.value = "" 
         </div>
         <iframe v-if="previewHtml" class="ms-preview" :srcdoc="previewHtml" title="Xem trước mail" sandbox="" />
         <h4 class="ms-h">Danh sách case</h4>
-        <div class="v-scroll ms-cases"><table class="v-table"><thead><tr><th>Mã đơn</th><th>Chiến dịch</th><th>Ngày duyệt</th><th>Loại</th><th class="n">Hoa hồng</th></tr></thead><tbody><tr v-for="c in cur.cases" :key="c.conversion_id + c.kind"><td>{{ c.order || c.conversion_id.slice(0, 8) }}</td><td>{{ c.campaign_code }}</td><td>{{ c.approved_at ? day(c.approved_at) : "—" }}</td><td>{{ c.kind === "share" ? "Quản lý" : "Của mình" }}</td><td class="n">{{ full(c.amount) }}</td></tr></tbody></table></div>
+        <div class="v-scroll ms-cases"><table class="v-table"><thead><tr><th>Mã đơn</th><th>Chiến dịch</th><th>Ngày duyệt</th><th>Loại</th><th class="n">Giá trị đơn</th><th class="n">Tỷ lệ nhận</th><th class="n">Kỳ 1 (tuần)</th><th class="n">Kỳ 2 (sau đối soát)</th><th class="n">Hoa hồng</th></tr></thead><tbody><tr v-for="c in cur.cases" :key="c.conversion_id + c.kind"><td>{{ c.order || c.conversion_id.slice(0, 8) }}<span v-if="c.settled" class="ms-paid">Đã chi</span></td><td>{{ c.campaign_code }}</td><td>{{ c.approved_at ? day(c.approved_at) : "—" }}</td><td>{{ c.kind === "share" ? "Quản lý" : "Của mình" }}</td><td class="n">{{ full(c.sale_amount) }}</td><td class="n">{{ rate(c.amount, c.sale_amount) }}</td><td class="n">{{ c.part1 ? full(c.part1) : "—" }}<small v-if="c.due1" class="ms-due">{{ due(c.due1) }}</small></td><td class="n">{{ c.part2 ? full(c.part2) : "—" }}<small v-if="c.part2 && c.due2" class="ms-due">{{ due(c.due2) }}</small></td><td class="n"><b>{{ full(c.amount) }}</b></td></tr></tbody></table></div>
         <h4 class="ms-h">Lịch sử xử lý</h4>
         <ol class="ms-timeline"><li v-for="(h, i) in cur.history" :key="i"><time>{{ new Date(h.at).toLocaleString("vi-VN") }}</time><div><b>{{ h.label }}</b> · {{ h.by || "Hệ thống" }}<small v-if="h.detail">{{ h.detail }}</small></div></li><li v-if="!cur.history.length" class="bi-muted">Chưa có.</li></ol>
       </template>
@@ -170,7 +173,7 @@ function open(r: Row) { if (r.id) { openId.value = r.id; previewHtml.value = "" 
 .ms-filters input[type="search"] { width: 240px; height: 32px; padding: 0 10px; border: 1px solid #8a8886; border-radius: 2px; }
 .ms-bulk { display: flex; align-items: center; gap: 8px; margin-left: auto; padding: 4px 8px; background: #DEECF9; }
 .ms-mail { display: block; color: #605E5C; font-size: 11px; }
-.ms-pane { position: fixed; top: 48px; right: 0; bottom: 34px; z-index: 900; width: min(720px, 100vw); overflow: auto; padding: 18px 20px; background: #fff; box-shadow: -8px 0 24px #00000026; animation: ms-in .25s ease both; }
+.ms-pane { position: fixed; top: 48px; right: 0; bottom: 34px; z-index: 900; width: min(900px, 100vw); overflow: auto; padding: 18px 20px; background: #fff; box-shadow: -8px 0 24px #00000026; animation: ms-in .25s ease both; }
 @keyframes ms-in { from { transform: translateX(40px); opacity: 0; } to { transform: none; opacity: 1; } }
 .ms-pane header { display: flex; align-items: center; justify-content: space-between; }
 .ms-pane h3 { margin: 0; font-size: 18px; font-weight: 600; color: #252423 !important; }
@@ -182,7 +185,9 @@ function open(r: Row) { if (r.id) { openId.value = r.id; previewHtml.value = "" 
 .ms-acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 14px; }
 .ms-preview { width: 100%; height: 520px; border: 1px solid #e1dfdd; margin-bottom: 12px; }
 .ms-h { margin: 14px 0 6px; font-size: 14px; }
-.ms-cases { max-height: 320px; }
+.ms-cases { max-height: 360px; }
+.ms-due { display: block; color: #605e5c; font-size: 11px; }
+.ms-paid { margin-left: 6px; padding: 0 5px; border-radius: 2px; background: #DFF6DD; color: #107C10; font-size: 11px; }
 .ms-timeline { list-style: none; margin: 0; padding: 0; }
 .ms-timeline li { display: grid; grid-template-columns: 150px 1fr; gap: 12px; padding: 8px 0 8px 12px; border-left: 2px solid #e1dfdd; font-size: 13px; }
 .ms-timeline time { color: #605e5c; font-size: 12px; } .ms-timeline small { display: block; color: #605e5c; }

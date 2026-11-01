@@ -50,11 +50,15 @@ type statementCase struct {
 	Status    string     `json:"status"`
 	MoveNote  string     `json:"move_note,omitempty"` // why this case is reconciled in another month (finance_exceptions.go)
 	Disbursed *time.Time `json:"disbursed_at"`        // Ngày giải ngân: when the partner approved / disbursed it (owner, 2026-10-31)
+	// What the members get on the case, every person and part (owner, 2026-11-01: "lúc đối soát k hiện rõ ràng như hệ
+	// số hoa hồng, tỉ lệ nhận"): beside the partner's figure it shows both rates and what the company keeps.
+	Member int64 `json:"member_amount"`
 }
 
 func (s *Server) statementCases(ctx context.Context, tenant, id uuid.UUID) ([]statementCase, error) {
 	rows, err := s.pool.Query(ctx, `SELECT c.id,COALESCE(c.external_order_id,''),upper(cp.slug),c.publisher_id,COALESCE(p.name,''),CASE WHEN c.project_id=ANY($3::uuid[]) THEN c.created_at ELSE COALESCE(c.approved_at,c.created_at) END,COALESCE(c.sale_amount,0),i.owed,(SELECT COALESCE(sum(amount),0) FROM partner_payments WHERE conversion_id=c.id)::bigint,c.status,
- COALESCE((SELECT m.note FROM finance_case_period m WHERE m.tenant_id=st.tenant_id AND m.conversion_id=c.id),''),c.approved_at
+ COALESCE((SELECT m.note FROM finance_case_period m WHERE m.tenant_id=st.tenant_id AND m.conversion_id=c.id),''),c.approved_at,
+ (SELECT COALESCE(sum(e.amount),0) FROM earnings e WHERE e.conversion_id=c.id AND e.status<>'reversed')::bigint
  FROM finance_statement_items i JOIN finance_statements st ON st.id=i.statement_id AND st.tenant_id=$2
  JOIN conversions c ON c.id=i.conversion_id AND c.tenant_id=st.tenant_id JOIN campaigns cp ON cp.id=c.campaign_id LEFT JOIN publishers p ON p.id=c.publisher_id
  WHERE i.statement_id=$1 ORDER BY 6,c.id`, id, tenant, s.orderDateProjects(ctx, tenant))
@@ -65,7 +69,7 @@ func (s *Server) statementCases(ctx context.Context, tenant, id uuid.UUID) ([]st
 	out := []statementCase{}
 	for rows.Next() {
 		var i statementCase
-		if err := rows.Scan(&i.ID, &i.Order, &i.Campaign, &i.Publisher, &i.Sale, &i.Approved, &i.Amount, &i.Owed, &i.Paid, &i.Status, &i.MoveNote, &i.Disbursed); err != nil {
+		if err := rows.Scan(&i.ID, &i.Order, &i.Campaign, &i.Publisher, &i.Sale, &i.Approved, &i.Amount, &i.Owed, &i.Paid, &i.Status, &i.MoveNote, &i.Disbursed, &i.Member); err != nil {
 			return nil, err
 		}
 		if i.Status == "paid" {
