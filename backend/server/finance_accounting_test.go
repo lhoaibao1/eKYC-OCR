@@ -622,6 +622,17 @@ func TestFinanceAccountingPaginationVATTaxAndPublisherAssignment(t *testing.T) {
 	if cp := call(s.commissionPeople, request(admin, "GET", "/", nil, uuid.Nil), 200).Body.String(); !strings.Contains(cp, `"source":"price"`) || !strings.Contains(cp, `"effective":{"kind":"percent","amount":250}`) {
 		t.Fatal("commission by person", cp)
 	}
+	// A disbursed ("paid") order whose commission is not paid out yet follows a new price (owner, 2026-11-01).
+	paidCase := uuid.New()
+	exec(`INSERT INTO conversions(id,tenant_id,campaign_id,project_id,publisher_id,external_order_id,status,sale_amount,advertiser_payout,publisher_commission,network_revenue,approved_at,created_at) VALUES($1,$2,$3,$4,$5,'REPRICE-PAID','paid',10000,1000,500,500,$6,$6)`, paidCase, tenant, camp, project, viewer.pub, at)
+	exec(`INSERT INTO earnings(tenant_id,conversion_id,publisher_id,amount,status) VALUES($1,$2,$3,500,'payable')`, tenant, paidCase, viewer.pub)
+	if _, err := s.recomputeCampaign(ctx, tenant, camp); err != nil {
+		t.Fatal(err)
+	}
+	var repriced int64
+	if err := s.pool.QueryRow(ctx, `SELECT COALESCE(sum(amount),0) FROM earnings WHERE conversion_id=$1 AND publisher_id=$2`, paidCase, viewer.pub).Scan(&repriced); err != nil || repriced != 250 {
+		t.Fatal("disbursed order kept the old price", repriced, err)
+	}
 	if p := call(s.previewMemberMail, request(admin, "GET", "/", nil, *ms.ID), 200).Body.String(); !strings.Contains(p, "Thực nhận") || !strings.Contains(p, groupThousands(ms.Gross)+" đ") {
 		t.Fatal("mail preview", p)
 	}
