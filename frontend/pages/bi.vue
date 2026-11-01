@@ -610,7 +610,7 @@ async function removePayment(p: Payment) {
   .v-slicer__list button.is-on i { background: #118DFF; border-color: #118DFF; box-shadow: inset 0 0 0 2px #fff; }
   .v-slicer__list small { margin-left: auto; color: var(--bi-sub); }
   .v-card { grid-column: span 2; justify-content: center; align-items: center; text-align: center; min-height: 120px; }
-  .v-card b { font-size: 30px; font-weight: 300; color: var(--bi-ink); font-variant-numeric: tabular-nums; }
+  .v-card b { font-size: clamp(20px, 1.9vw, 30px); font-weight: 300; color: var(--bi-ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .v-card b.warn { color: #D64550; }
   .v-card span { font-size: 13px; color: var(--bi-sub); }
   .v-gauge { grid-column: span 2; }

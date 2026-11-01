@@ -275,8 +275,11 @@ func TestFinanceAccountingPaginationVATTaxAndPublisherAssignment(t *testing.T) {
 	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM earnings WHERE conversion_id=$1`, ids[0]).Scan(&earnings); err != nil || earnings != 1 {
 		t.Fatal("duplicate assignment credited twice", earnings, err)
 	}
-	// Moving a case that already has a Publisher needs a reason (owner, 2026-11-01); nothing is kept from a refused batch.
+	// Any case may move to anyone (owner, 2026-11-01), except one whose commission was paid out; nothing is kept from
+	// a refused batch.
+	exec(`UPDATE earnings SET status='settled' WHERE conversion_id=$1`, ids[0])
 	call(s.assignReconcilePublisher, request(admin, "POST", "/", map[string]any{"publisher_id": admin.pub, "conversion_ids": []uuid.UUID{ids[1], ids[0]}}, uuid.Nil), 400)
+	exec(`UPDATE earnings SET status='payable' WHERE conversion_id=$1`, ids[0])
 	var null bool
 	if err := s.pool.QueryRow(ctx, `SELECT publisher_id IS NULL FROM conversions WHERE id=$1`, ids[1]).Scan(&null); err != nil || !null {
 		t.Fatal("failed bulk assignment partially committed", null, err)
@@ -286,8 +289,8 @@ func TestFinanceAccountingPaginationVATTaxAndPublisherAssignment(t *testing.T) {
 	if err := s.pool.QueryRow(ctx, `SELECT publisher_id FROM earnings WHERE conversion_id=$1 AND kind='own'`, ids[0]).Scan(&owner); err != nil || owner != admin.pub {
 		t.Fatal("commission did not follow the new Publisher", owner, err)
 	}
-	call(s.assignReconcilePublisher, request(admin, "POST", "/", map[string]any{"publisher_id": viewer.pub, "conversion_ids": ids[:1], "reason": "Trả lại"}, uuid.Nil), 200)
-	if h := call(s.caseAssignments, request(admin, "GET", "/", nil, ids[0]), 200).Body.String(); !strings.Contains(h, "Gán nhầm người") || !strings.Contains(h, "Trả lại") || strings.Count(h, `"at"`) != 3 {
+	call(s.assignReconcilePublisher, request(admin, "POST", "/", map[string]any{"publisher_id": viewer.pub, "conversion_ids": ids[:1]}, uuid.Nil), 200)
+	if h := call(s.caseAssignments, request(admin, "GET", "/", nil, ids[0]), 200).Body.String(); !strings.Contains(h, "Gán nhầm người") || strings.Count(h, `"at"`) != 3 {
 		t.Fatal("assignment history", h)
 	}
 	exec(`INSERT INTO wallet_credits(tenant_id,publisher_id,period,gross,tax,amount,idempotency_key) VALUES($1,$2,$3,10000,1000,10000,$4)`, tenant, viewer.pub, month, uuid.NewString())

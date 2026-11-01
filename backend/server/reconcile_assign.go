@@ -61,7 +61,7 @@ func (s *Server) assignReconcilePublisher(w http.ResponseWriter, r *http.Request
 	var body struct {
 		Publisher uuid.UUID   `json:"publisher_id"`
 		Cases     []uuid.UUID `json:"conversion_ids"`
-		Reason    string      `json:"reason"` // required to move a case that already has a Publisher
+		Reason    string      `json:"reason"` // optional, kept in Lịch sử gán Publisher
 	}
 	if err := platformhttp.Decode(r, &body); err != nil || body.Publisher == uuid.Nil || len(body.Cases) == 0 || len(body.Cases) > 500 {
 		badRequest(w, r, "chọn Publisher và 1–500 case")
@@ -110,13 +110,9 @@ func (s *Server) assignReconcilePublisher(w http.ResponseWriter, r *http.Request
 			if from == body.Publisher {
 				continue
 			}
-			// Gán lại (owner, 2026-11-01: "đơn bị trỏ sai với gán sai cho pub là khỏi có cơ hội gán lại luôn à? và
-			// cũng không có lịch sử gán"): a case on the wrong Publisher moves with a reason, unless their commission
-			// on it was already paid out; the commissions follow the new Publisher and the move is kept.
-			if reason == "" {
-				badRequest(w, r, "case đã có Publisher: ghi lý do gán lại")
-				return
-			}
+			// Gán lại (owner, 2026-11-01: "đơn bị trỏ sai với gán sai cho pub là khỏi có cơ hội gán lại luôn à? … t muốn
+			// gán cho ai thì kệ t"): any case moves to any Publisher, a reason is optional, unless the commission on it
+			// was already paid out; the commissions follow the new Publisher and every move is kept.
 			if row.Status != "approved" && row.Status != "paid" {
 				badRequest(w, r, "chỉ gán lại case đã duyệt")
 				return
