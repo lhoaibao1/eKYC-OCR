@@ -147,6 +147,14 @@ func TestPasskeyTurnOnSignInAndRemove(t *testing.T) {
 		t.Fatalf("saved passkeys: %+v", list)
 	}
 
+	known := func(id string) bool {
+		var out struct{ Data struct{ Known bool } }
+		_ = json.Unmarshal(call(s.passkeyKnown, http.MethodPost, map[string]string{"id": id}, false, "").Body.Bytes(), &out)
+		return out.Data.Known
+	}
+	if !known(list[0].ID) || known("not-a-key") {
+		t.Fatal("known answers wrong")
+	}
 	dev.counter = 1
 	login := start(call(s.passkeyLoginStart, http.MethodPost, map[string]any{}, false, ""))
 	cred := dev.get(t, login.Options.PublicKey.Challenge, user.ID)
@@ -172,6 +180,9 @@ func TestPasskeyTurnOnSignInAndRemove(t *testing.T) {
 
 	if rec := call(s.deletePasskey, http.MethodDelete, nil, true, list[0].ID); rec.Code != http.StatusNoContent {
 		t.Fatalf("remove: %d %s", rec.Code, rec.Body)
+	}
+	if known(list[0].ID) {
+		t.Fatal("a removed passkey is still known")
 	}
 	dev.counter = 20
 	login = start(call(s.passkeyLoginStart, http.MethodPost, map[string]any{}, false, ""))

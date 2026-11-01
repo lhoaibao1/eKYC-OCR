@@ -38,6 +38,19 @@ export async function passkeySupported(): Promise<boolean> {
 
 // Which environment this browser tab talks to: UAT and Prod share the domain but not the accounts.
 const flagKey = () => `ds-passkey:${/(?:^|;\s*)hub_env=uat(?:;|$)/.test(document.cookie) ? "uat" : "prod"}`
+/** The remembered passkey, only if the server still has it (else forgotten here: removed, or turned on in UAT). */
+export async function checkedDevicePasskey(): Promise<string> {
+  const id = devicePasskey()
+  if (!id) return ""
+  try {
+    const r = await api<{ data: { known: boolean } }>("/api/v1/auth/passkey/known", { method: "POST", body: { id } })
+    if (r.data.known) return id
+    rememberPasskey("")
+    return ""
+  } catch {
+    return ""
+  }
+}
 /** The passkey this device turned on, remembered so the sign-in page offers it first. */
 export function devicePasskey(): string {
   try {
@@ -125,7 +138,12 @@ export async function prepareSignIn(): Promise<Prepared> {
   // This device's own passkey named up front, so the phone goes straight to the face / finger instead of asking which
   // passkey to use (owner, 2026-11-01: "vừa vào là nó auto quét mặt lun"). The server accepts any of the person's keys.
   const mine = devicePasskey()
-  if (mine) options.allowCredentials = [{ type: "public-key", id: b64.decode(mine), transports: ["internal", "hybrid"] }]
+  // Only the key inside this device: never "use a phone / scan a QR" (owner, 2026-11-01: "1 tk ngta login 2 máy mỗi
+  // máy 1 kiểu khác mà"), each device signs in with its own Face ID / Touch ID / fingerprint.
+  if (mine) {
+    options.allowCredentials = [{ type: "public-key", id: b64.decode(mine), transports: ["internal"] }]
+    ;(options as any).hints = ["client-device"]
+  }
   return { ticket: start.data.ticket, options, at: Date.now() }
 }
 export const preparedFresh = fresh

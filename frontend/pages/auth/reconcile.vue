@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ArrowLeft, ArrowRight, BarChart3, Fingerprint, ScanFace, ShieldCheck } from 'lucide-vue-next'
-import { deviceBiometric, devicePasskey, passkeyCancelled, passkeyError, passkeySupported, prepareSignIn, preparedFresh, signInWithPasskey, type Prepared } from '~/lib/passkey'
+import { checkedDevicePasskey, deviceBiometric, passkeyCancelled, passkeyError, passkeySupported, prepareSignIn, preparedFresh, signInWithPasskey, type Prepared } from '~/lib/passkey'
 import { errorMessage } from '~/lib/feedback'
 import { useQuery } from '@tanstack/vue-query'
 import SignInPane from '~/components/auth/SignInPane.vue'
@@ -31,7 +31,7 @@ const prime=async()=>{try{prep=await prepareSignIn()}catch{prep=null}}
 // Like a banking app: on a device that turned it on, Face ID / Touch ID starts by itself when the page opens. Some
 // browsers refuse a scan nobody tapped for; then the button stays there, one tap away, without an error.
 const auto=ref(false),signedOut=!!useRoute().query.thoat // no automatic scan right after Đăng xuất
-onMounted(async()=>{bio.value=deviceBiometric();hasPasskey.value=!!devicePasskey();canPasskey.value=await passkeySupported();if(canPasskey.value&&hasPasskey.value){await prime();if(step.value==='email'&&!going.value&&!signedOut){auto.value=true;void passkey()}}})
+onMounted(async()=>{bio.value=deviceBiometric();canPasskey.value=await passkeySupported();hasPasskey.value=canPasskey.value&&!!(await checkedDevicePasskey());if(canPasskey.value&&hasPasskey.value){await prime();if(step.value==='email'&&!going.value&&!signedOut){auto.value=true;void passkey()}}})
 const session=useSessionStore()
 // No await before signInWithPasskey: iPhone opens Face ID only straight from the tap.
 async function passkey(){

@@ -430,6 +430,26 @@ func (s *Server) passkeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 	s.finishLoginAs(w, r, found, "auth.passkey")
 }
 
+// POST /auth/passkey/known {id} → {known}: whether the passkey this browser remembers still exists here (owner,
+// 2026-11-01: a Mac popped the "scan this QR with your phone" sheet because it remembered a key it does not hold).
+// Passkey ids are random 16+ byte values, so answering yes / no tells nothing to someone guessing.
+func (s *Server) passkeyKnown(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID string `json:"id"`
+	}
+	if err := platformhttp.Decode(r, &body); err != nil || body.ID == "" || len(body.ID) > 512 {
+		badRequest(w, r, "invalid json")
+		return
+	}
+	if err := s.lite.ensurePasskeys(r.Context()); err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	var n int
+	_ = s.lite.db.QueryRowContext(r.Context(), `SELECT count(*) FROM user_passkey WHERE id = ?`, body.ID).Scan(&n)
+	platformhttp.WriteData(w, http.StatusOK, map[string]bool{"known": n > 0})
+}
+
 func jsonString(v string) string {
 	b, _ := json.Marshal(v)
 	return string(b)

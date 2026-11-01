@@ -117,6 +117,7 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/auth/login/2fa", s.login2FA)
 		r.Post("/auth/passkey/start", s.passkeyLoginStart)
 		r.Post("/auth/passkey/finish", s.passkeyLoginFinish)
+		r.Post("/auth/passkey/known", s.passkeyKnown)
 		r.Post("/auth/zalo/mini", s.zaloMiniLogin)
 		r.Post("/auth/logout", s.logout)
 		r.Get("/auth/oauth/providers", s.oauthProviders)
