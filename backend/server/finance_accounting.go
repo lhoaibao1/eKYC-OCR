@@ -12,25 +12,28 @@ import (
 	"github.com/google/uuid"
 )
 
-// Base is what is really received after tax ("Thực nhận"); TNCN is the personal income tax withheld when there is
-// no VAT invoice (vat_mode "tncn", owner 2026-11-01: "Không VAT trừ TNCN"), its rate in the same vat_rate_bps.
-type vatAmounts struct{ Base, VAT, Total, TNCN int64 }
+type vatAmounts struct{ Base, VAT, Total int64 }
 
 // Integer đồng, with user-supplied rates. No statutory tax rate is inferred.
+// invoiceKindLabel names a statement's Hóa đơn: company contract with a VAT invoice, or personal without one.
+func invoiceKindLabel(kind string) string {
+	if kind == "tncn" {
+		return "Không VAT, trừ TNCN"
+	}
+	return "Có xuất VAT"
+}
+
 func statementVAT(amount int64, mode string, bps int64) vatAmounts {
 	proportional := func(n, d int64) int64 { return amount/d*n + (amount%d*n+d/2)/d }
 	switch mode {
 	case "exclusive":
 		v := proportional(bps, 10000)
-		return vatAmounts{amount, v, amount + v, 0}
+		return vatAmounts{amount, v, amount + v}
 	case "inclusive":
 		v := proportional(bps, 10000+bps)
-		return vatAmounts{amount - v, v, amount, 0}
-	case "tncn":
-		t := proportional(bps, 10000)
-		return vatAmounts{amount - t, 0, amount, t}
+		return vatAmounts{amount - v, v, amount}
 	default:
-		return vatAmounts{amount, 0, amount, 0}
+		return vatAmounts{amount, 0, amount}
 	}
 }
 
@@ -176,11 +179,11 @@ func (s *Server) exportStatement(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	tenant := s.tenantOf(r)
-	var partner, period, mode, status, invoice string
+	var partner, period, mode, status, invoice, kind string
 	var invoiceDate *time.Time
 	var ours, rate int64
 	var confirmed *int64
-	if err := s.pool.QueryRow(ctx, `SELECT a.name,st.period,st.our_amount,st.partner_amount,st.vat_mode,st.vat_rate_bps,st.status,st.invoice_no,st.invoice_date FROM finance_statements st JOIN advertisers a ON a.id=st.advertiser_id WHERE st.id=$1 AND st.tenant_id=$2`, id, tenant).Scan(&partner, &period, &ours, &confirmed, &mode, &rate, &status, &invoice, &invoiceDate); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT a.name,st.period,st.our_amount,st.partner_amount,st.vat_mode,st.vat_rate_bps,st.status,st.invoice_no,st.invoice_date,st.invoice_kind FROM finance_statements st JOIN advertisers a ON a.id=st.advertiser_id WHERE st.id=$1 AND st.tenant_id=$2`, id, tenant).Scan(&partner, &period, &ours, &confirmed, &mode, &rate, &status, &invoice, &invoiceDate, &kind); err != nil {
 		platformhttp.WriteError(w, r, 404, "not_found", "không thấy biên bản")
 		return
 	}
@@ -197,7 +200,7 @@ func (s *Server) exportStatement(w http.ResponseWriter, r *http.Request) {
 		base = *confirmed
 	}
 	vat := statementVAT(base, mode, rate)
-	summary := [][]xlsxCell{{{Text: "BIÊN BẢN ĐỐI SOÁT", Style: 1}}, {text("Đối tác"), text(partner)}, {text("Kỳ"), text(period)}, {text("Số case xuất theo bộ lọc"), num(int64(len(items)))}, {text("Số tiền của toàn biên bản"), num(ours)}, {text("Tiền trước VAT"), num(vat.Base)}, {text("VAT (%)"), {Num: float64(rate) / 100, IsNum: true}}, {text("Thuế GTGT (VAT)"), num(vat.VAT)}, {text("Tổng gồm VAT"), num(vat.Total)}, {text("Hóa đơn"), text(map[bool]string{true: "Không VAT, trừ TNCN", false: "Có xuất VAT"}[mode == "tncn"])}, {text("Thuế TNCN trừ"), num(vat.TNCN)}, {text("Thực nhận"), num(vat.Base)}, {text("Bộ lọc"), text(r.URL.Query().Encode())}}
+	summary := [][]xlsxCell{{{Text: "BIÊN BẢN ĐỐI SOÁT", Style: 1}}, {text("Đối tác"), text(partner)}, {text("Kỳ"), text(period)}, {text("Số case xuất theo bộ lọc"), num(int64(len(items)))}, {text("Số tiền của toàn biên bản"), num(ours)}, {text("Tiền trước VAT"), num(vat.Base)}, {text("VAT (%)"), {Num: float64(rate) / 100, IsNum: true}}, {text("Thuế GTGT (VAT)"), num(vat.VAT)}, {text("Tổng gồm VAT"), num(vat.Total)}, {text("Thực nhận sau VAT"), num(vat.Base)}, {text("Hóa đơn"), text(invoiceKindLabel(kind))}, {text("Số hóa đơn"), text(invoice)}, {text("Bộ lọc"), text(r.URL.Query().Encode())}}
 	var filteredOwed, filteredPaid int64
 	for _, item := range items {
 		filteredOwed += item.Owed
@@ -314,7 +317,7 @@ func (s *Server) financeTaxReport(w http.ResponseWriter, r *http.Request) {
 			base = *confirmed
 		}
 		v := statementVAT(base, mode, rate)
-		vatList = append(vatList, map[string]any{"id": id, "partner": partner, "period": period, "status": status, "invoice_no": invoice, "tax_base": v.Base, "vat_amount": v.VAT, "invoice_total": v.Total, "vat_rate_bps": rate, "vat_mode": mode, "tncn_amount": v.TNCN})
+		vatList = append(vatList, map[string]any{"id": id, "partner": partner, "period": period, "status": status, "invoice_no": invoice, "tax_base": v.Base, "vat_amount": v.VAT, "invoice_total": v.Total, "vat_rate_bps": rate})
 	}
 	if err := vatRows.Err(); err != nil {
 		writeInternal(w, r, err)

@@ -66,11 +66,10 @@ func (s *Server) ensureFinance(ctx context.Context) {
 			`CREATE INDEX IF NOT EXISTS finance_files_owner_idx ON finance_files (tenant_id, owner_kind, owner_id)`,
 			`ALTER TABLE finance_statements ADD COLUMN IF NOT EXISTS vat_mode text NOT NULL DEFAULT 'none' CHECK (vat_mode IN ('none','exclusive','inclusive'))`,
 			`ALTER TABLE finance_statements ADD COLUMN IF NOT EXISTS vat_rate_bps integer NOT NULL DEFAULT 0 CHECK (vat_rate_bps BETWEEN 0 AND 10000)`,
-			// Hóa đơn "Không VAT, trừ TNCN" (owner, 2026-11-01) is a fourth vat_mode, its rate in vat_rate_bps.
-			`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'finance_statements_vat_mode_check' AND pg_get_constraintdef(oid) LIKE '%tncn%') THEN
-  ALTER TABLE finance_statements DROP CONSTRAINT IF EXISTS finance_statements_vat_mode_check;
-  ALTER TABLE finance_statements ADD CONSTRAINT finance_statements_vat_mode_check CHECK (vat_mode IN ('none','exclusive','inclusive','tncn'));
-END IF; END $$`,
+			// Hóa đơn (owner, 2026-11-01: "t có ký cá nhân và cty … thêm số hóa đơn để biết lưu mà sau này tìm … thuế vẫn
+			// tính như nhau"): which contract the money is under — "vat" Có xuất VAT (invoice number kept) or "tncn"
+			// Không VAT, trừ TNCN (personal). A label for finding it later; the VAT sums do not change.
+			`ALTER TABLE finance_statements ADD COLUMN IF NOT EXISTS invoice_kind text NOT NULL DEFAULT 'vat' CHECK (invoice_kind IN ('vat','tncn'))`,
 			`ALTER TABLE finance_receipts ADD COLUMN IF NOT EXISTS vat_amount bigint NOT NULL DEFAULT 0 CHECK (vat_amount >= 0 AND vat_amount <= amount)`,
 			// When a statement was locked: the day the T+1 part of its cases falls due (payout_plan_setting.go).
 			`ALTER TABLE finance_statements ADD COLUMN IF NOT EXISTS locked_at timestamptz`,
@@ -414,7 +413,7 @@ func (s *Server) listStatements(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.pool.Query(ctx, `
 WITH live AS (SELECT pr.advertiser_id,COALESCE(m.period,to_char((CASE WHEN c.project_id=ANY($2::uuid[]) THEN c.created_at ELSE COALESCE(c.approved_at,c.created_at) END) AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM')) period,count(*) cases,COALESCE(sum(c.advertiser_payout),0)::bigint amount FROM conversions c JOIN projects pr ON pr.id=c.project_id LEFT JOIN finance_case_period m ON m.tenant_id=c.tenant_id AND m.conversion_id=c.id WHERE c.tenant_id=$1 AND c.status IN ('approved','paid') GROUP BY 1,2)
 SELECT st.id, st.advertiser_id, COALESCE(a.name, ''), st.period, st.status, st.our_amount, st.partner_amount, st.diff_note,
-  st.invoice_no, st.invoice_date, st.invoice_amount, st.updated_at,st.vat_mode,st.vat_rate_bps,st.statement_no,
+  st.invoice_no, st.invoice_date, st.invoice_amount, st.updated_at,st.vat_mode,st.vat_rate_bps,st.statement_no,st.invoice_kind,
   (SELECT count(*) FROM finance_statement_items i WHERE i.statement_id = st.id),
   COALESCE((SELECT sum(CASE WHEN c.status='paid' THEN GREATEST(i.owed,COALESCE((SELECT sum(pp.amount) FROM partner_payments pp WHERE pp.conversion_id=c.id),0)) ELSE COALESCE((SELECT sum(pp.amount) FROM partner_payments pp WHERE pp.conversion_id=c.id),0) END) FROM finance_statement_items i JOIN conversions c ON c.id=i.conversion_id WHERE i.statement_id=st.id),0)::bigint,COALESCE(live.cases,0),COALESCE(live.amount,0)
 FROM finance_statements st LEFT JOIN advertisers a ON a.id = st.advertiser_id LEFT JOIN live ON live.advertiser_id=st.advertiser_id AND live.period=st.period
@@ -427,7 +426,7 @@ WHERE st.tenant_id = $1 ORDER BY st.period DESC, a.name`, tenant, s.orderDatePro
 	out := []map[string]any{}
 	for rows.Next() {
 		var id, adv uuid.UUID
-		var partner, period, status, diff, invNo, vatMode, stNo string
+		var partner, period, status, diff, invNo, vatMode, stNo, invKind string
 		var vatRate int64
 		var ours, paid int64
 		var theirs, invAmount *int64
@@ -435,13 +434,13 @@ WHERE st.tenant_id = $1 ORDER BY st.period DESC, a.name`, tenant, s.orderDatePro
 		var at time.Time
 		var cases, currentCases int
 		var currentAmount int64
-		if err := rows.Scan(&id, &adv, &partner, &period, &status, &ours, &theirs, &diff, &invNo, &invDate, &invAmount, &at, &vatMode, &vatRate, &stNo, &cases, &paid, &currentCases, &currentAmount); err != nil {
+		if err := rows.Scan(&id, &adv, &partner, &period, &status, &ours, &theirs, &diff, &invNo, &invDate, &invAmount, &at, &vatMode, &vatRate, &stNo, &invKind, &cases, &paid, &currentCases, &currentAmount); err != nil {
 			writeInternal(w, r, err)
 			return
 		}
 		item := map[string]any{"statement_no": stNo, "id": id, "advertiser_id": adv, "partner": partner, "period": period, "status": status, "our_amount": ours,
 			"partner_amount": theirs, "diff_note": diff, "invoice_no": invNo, "invoice_amount": invAmount, "updated_at": at,
-			"cases": cases, "paid": paid, "files": files[id], "vat_mode": vatMode, "vat_rate_bps": vatRate, "current_cases": currentCases, "current_amount": currentAmount, "needs_refresh": currentCases != cases || currentAmount+s.adjustmentSum(ctx, id) != ours}
+			"cases": cases, "paid": paid, "files": files[id], "vat_mode": vatMode, "vat_rate_bps": vatRate, "invoice_kind": invKind, "current_cases": currentCases, "current_amount": currentAmount, "needs_refresh": currentCases != cases || currentAmount+s.adjustmentSum(ctx, id) != ours}
 		// VAT is worked out on what the partner confirmed, never on our own sum (owner, 2026-10-31: "Số tiền đối tác
 		// xác nhận mới là số tiền tính thuế"); before they confirm there is nothing to tax yet.
 		received, _ := s.statementReceived(ctx, s.pool, id)
@@ -449,7 +448,7 @@ WHERE st.tenant_id = $1 ORDER BY st.period DESC, a.name`, tenant, s.orderDatePro
 		item["tax_base"], item["vat_amount"], item["invoice_total"] = nil, nil, nil
 		if theirs != nil {
 			tax := statementVAT(*theirs, vatMode, vatRate)
-			item["tax_base"], item["vat_amount"], item["invoice_total"], item["tncn_amount"] = tax.Base, tax.VAT, tax.Total, tax.TNCN
+			item["tax_base"], item["vat_amount"], item["invoice_total"] = tax.Base, tax.VAT, tax.Total
 		}
 		if invDate != nil {
 			item["invoice_date"] = invDate.Format("2006-01-02")
@@ -534,6 +533,7 @@ func (s *Server) updateStatement(w http.ResponseWriter, r *http.Request) {
 		InvoiceAmount   json.RawMessage `json:"invoice_amount"`
 		VatMode         *string         `json:"vat_mode"`
 		VatRate         *int64          `json:"vat_rate_bps"`
+		InvoiceKind     *string         `json:"invoice_kind"`
 		ExpectedUpdated *time.Time      `json:"expected_updated_at"`
 	}
 	if err := platformhttp.Decode(r, &body); err != nil {
@@ -551,12 +551,12 @@ func (s *Server) updateStatement(w http.ResponseWriter, r *http.Request) {
 	var updated time.Time
 	var vatMode string
 	var vatRate int64
-	var status, diff, invNo, stNo string
+	var status, diff, invNo, stNo, invKind string
 	var ours int64
 	var theirs, invAmount *int64
 	var invDate *time.Time
-	if err := tx.QueryRow(ctx, `SELECT status, our_amount, partner_amount, diff_note, invoice_no, invoice_date, invoice_amount,vat_mode,vat_rate_bps,updated_at,statement_no FROM finance_statements WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
-		tenant, id).Scan(&status, &ours, &theirs, &diff, &invNo, &invDate, &invAmount, &vatMode, &vatRate, &updated, &stNo); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT status, our_amount, partner_amount, diff_note, invoice_no, invoice_date, invoice_amount,vat_mode,vat_rate_bps,updated_at,statement_no,invoice_kind FROM finance_statements WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+		tenant, id).Scan(&status, &ours, &theirs, &diff, &invNo, &invDate, &invAmount, &vatMode, &vatRate, &updated, &stNo, &invKind); err != nil {
 		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", "không thấy biên bản")
 		return
 	}
@@ -580,6 +580,9 @@ func (s *Server) updateStatement(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.InvoiceNo != nil {
 		invNo = strings.TrimSpace(*body.InvoiceNo)
+	}
+	if body.InvoiceKind != nil {
+		invKind = *body.InvoiceKind
 	}
 	if body.StatementNo != nil {
 		stNo = strings.TrimSpace(*body.StatementNo)
@@ -607,7 +610,7 @@ func (s *Server) updateStatement(w http.ResponseWriter, r *http.Request) {
 	if body.VatRate != nil {
 		vatRate = *body.VatRate
 	}
-	if (vatMode != "none" && vatMode != "exclusive" && vatMode != "inclusive" && vatMode != "tncn") || vatRate < 0 || vatRate > 10000 || (invAmount != nil && (*invAmount < 0 || *invAmount > 9_000_000_000_000_000)) || (theirs != nil && *theirs > 9_000_000_000_000_000) {
+	if (vatMode != "none" && vatMode != "exclusive" && vatMode != "inclusive") || (invKind != "vat" && invKind != "tncn") || vatRate < 0 || vatRate > 10000 || (invAmount != nil && (*invAmount < 0 || *invAmount > 9_000_000_000_000_000)) || (theirs != nil && *theirs > 9_000_000_000_000_000) {
 		badRequest(w, r, "số tiền hoặc cấu hình VAT không hợp lệ")
 		return
 	}
@@ -644,7 +647,7 @@ func (s *Server) updateStatement(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// Hóa đơn "Có xuất VAT" needs its invoice number; "Không VAT, trừ TNCN" has none (owner, 2026-11-01).
-		if vatMode != "tncn" && strings.TrimSpace(invNo) == "" {
+		if invKind == "vat" && strings.TrimSpace(invNo) == "" {
 			badRequest(w, r, "hóa đơn có xuất VAT: nhập số hóa đơn")
 			return
 		}
@@ -659,8 +662,8 @@ func (s *Server) updateStatement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := tx.Exec(ctx, `UPDATE finance_statements SET status = $3, partner_amount = $4, diff_note = $5, invoice_no = $6, invoice_date = $7, invoice_amount = $8,vat_mode=$9,vat_rate_bps=$10, updated_at = now(),
-  locked_at = CASE WHEN $3 = 'locked' THEN now() ELSE locked_at END, statement_no = $11
-WHERE tenant_id = $1 AND id = $2`, tenant, id, next, theirs, diff, invNo, invDate, invAmount, vatMode, vatRate, stNo); err != nil {
+  locked_at = CASE WHEN $3 = 'locked' THEN now() ELSE locked_at END, statement_no = $11, invoice_kind = $12
+WHERE tenant_id = $1 AND id = $2`, tenant, id, next, theirs, diff, invNo, invDate, invAmount, vatMode, vatRate, stNo, invKind); err != nil {
 		writeInternal(w, r, err)
 		return
 	}
@@ -668,7 +671,7 @@ WHERE tenant_id = $1 AND id = $2`, tenant, id, next, theirs, diff, invNo, invDat
 		writeInternal(w, r, err)
 		return
 	}
-	s.financeAudit(ctx, tenant, "finance.statement.update", id.String(), map[string]any{"from": status, "to": next, "vat_mode": vatMode, "vat_rate_bps": vatRate, "partner_amount": theirs, "invoice_amount": invAmount, "invoice_no": invNo})
+	s.financeAudit(ctx, tenant, "finance.statement.update", id.String(), map[string]any{"from": status, "to": next, "vat_mode": vatMode, "vat_rate_bps": vatRate, "partner_amount": theirs, "invoice_amount": invAmount, "invoice_no": invNo, "invoice_kind": invKind})
 	if next == "locked" && status != "locked" {
 		s.releaseStatementRest(ctx, tenant, id)
 	}
