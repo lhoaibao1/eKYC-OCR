@@ -284,6 +284,7 @@ func (s *Server) Handler() http.Handler {
 				r.Get("/reconcile/cases/{id}/history", s.reconcileCaseHistory)
 				r.Get("/reconcile/cases/{id}/assignments", s.caseAssignments)
 				r.Get("/reconcile/commission-table", s.commissionTable)
+				r.Get("/reconcile/commission-people", s.commissionPeople)
 				r.Get("/reconcile/conversions", s.reconcileConversions)
 				r.Post("/reconcile/conversions", s.createManualCase)
 				r.Post("/reconcile/payments", s.recordPartnerPayments)

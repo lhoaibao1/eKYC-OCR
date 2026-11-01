@@ -612,6 +612,16 @@ func TestFinanceAccountingPaginationVATTaxAndPublisherAssignment(t *testing.T) {
 		t.Fatal("commission table", ct)
 	}
 	call(s.commissionTable, request(viewer, "GET", "/", nil, uuid.Nil), 403)
+	// …and by person: what the admin gave each one (Khoán), with what they really get.
+	if err := s.lite.ensureSplit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.lite.db.Exec(`INSERT INTO member_price(tenant_id,campaign_id,tenant_user_id,level,kind,amount,updated_at) VALUES(?,?,?,'','percent',250,?)`, tenant.String(), camp.String(), viewer.member.String(), time.Now().Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if cp := call(s.commissionPeople, request(admin, "GET", "/", nil, uuid.Nil), 200).Body.String(); !strings.Contains(cp, `"source":"price"`) || !strings.Contains(cp, `"effective":{"kind":"percent","amount":250}`) {
+		t.Fatal("commission by person", cp)
+	}
 	if p := call(s.previewMemberMail, request(admin, "GET", "/", nil, *ms.ID), 200).Body.String(); !strings.Contains(p, "Thực nhận") || !strings.Contains(p, groupThousands(ms.Gross)+" đ") {
 		t.Fatal("mail preview", p)
 	}

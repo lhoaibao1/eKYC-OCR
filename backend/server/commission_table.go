@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -182,4 +183,140 @@ func (s *Server) notifyPricingChanged(r *http.Request, campaigns []uuid.UUID) {
 	}
 	s.dsNotify(tenant, s.dsFinanceTeam(ctx, tenant), "pricing", "HUB đổi hoa hồng: "+strings.Join(codes, ", "),
 		"Bảng hoa hồng đã cập nhật"+who+"; hoa hồng chưa chi được tính lại.", "bang-hoa-hong")
+}
+
+// GET /reconcile/commission-people — Bảng hoa hồng by person (owner, 2026-11-01: "hoa hồng là cái mà t đã khoán xuống
+// cho user và AM hay TL đã khoán, chứ không phải bảng giá chiến dịch"): each member of the line (AM → TeamLead →
+// member) with the campaigns where they have their own rate — the admin's Khoán or their manager's Chia — and what
+// they really get there (the HUB's own pricingFor), kỳ 1, who set it and when.
+func (s *Server) commissionPeople(w http.ResponseWriter, r *http.Request) {
+	if !s.featureGate(w, r, "doi_soat") {
+		return
+	}
+	if !s.canRecordPartnerPay(r) {
+		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "chỉ admin xem bảng hoa hồng")
+		return
+	}
+	ctx := r.Context()
+	tenant := s.tenantOf(r)
+	names, err := s.memberNames(ctx, tenant)
+	if err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	if err := s.lite.ensureSplit(ctx); err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	codes := s.memberCodes(ctx, tenant)
+	managers, _ := s.lite.Managers(ctx, tenant)
+	camps, err := s.pricingCampaigns(ctx, tenant)
+	if err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	campByID := map[string]pricingCampaignRow{}
+	for _, c := range camps {
+		campByID[c.id.String()] = c
+	}
+	type setRow struct {
+		by      string
+		updated int64
+	}
+	type key struct{ member, campaign, level string }
+	priced := map[key]setRow{}
+	collect := func(q string) {
+		rows, err := s.lite.db.QueryContext(ctx, q, tenant.String())
+		if err != nil {
+			return
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var m, c, lv, by string
+			var at int64
+			if rows.Scan(&m, &c, &lv, &by, &at) == nil {
+				k := key{m, c, lv}
+				if old, ok := priced[k]; !ok || at > old.updated {
+					priced[k] = setRow{by, at}
+				}
+			}
+		}
+	}
+	collect(`SELECT tenant_user_id, campaign_id, level, '', updated_at FROM member_price WHERE tenant_id = ?`)
+	collect(`SELECT tenant_user_id, campaign_id, level, COALESCE(set_by,''), updated_at FROM member_rate WHERE tenant_id = ?`)
+	type item struct {
+		Code        string     `json:"campaign_code"`
+		Name        string     `json:"campaign_name"`
+		Status      string     `json:"status"`
+		Level       string     `json:"level"`
+		Source      string     `json:"source"` // price (Khoán by admin) | manager (Chia by the manager) | "" (campaign price)
+		Effective   *splitRate `json:"effective"`
+		ManagerRate *splitRate `json:"manager_rate"`
+		SetBy       string     `json:"set_by"`
+		Updated     time.Time  `json:"updated_at"`
+	}
+	type person struct {
+		ID      uuid.UUID `json:"id"`
+		Name    string    `json:"name"`
+		Email   string    `json:"email"`
+		Code    string    `json:"code"`
+		Role    string    `json:"role"`
+		Manager string    `json:"manager"`
+		Items   []item    `json:"items"`
+	}
+	contexts := map[string]splitContext{}
+	byMember := map[uuid.UUID][]key{}
+	for k := range priced {
+		if m, err := uuid.Parse(k.member); err == nil {
+			byMember[m] = append(byMember[m], k)
+		}
+	}
+	out := []person{}
+	for m, nm := range names {
+		role := s.lite.memberRoleCode(ctx, m)
+		if role == "" || role == "admin" || role == "advertiser" {
+			continue
+		}
+		p := person{ID: m, Name: nm.Name, Email: nm.Email, Code: codes[m], Role: role, Items: []item{}}
+		if mgr, ok := managers[m]; ok {
+			p.Manager = names[mgr].Name
+		}
+		for _, k := range byMember[m] {
+			c, ok := campByID[k.campaign]
+			if !ok {
+				continue
+			}
+			ck := k.campaign + "|" + k.level
+			sc, ok := contexts[ck]
+			if !ok {
+				sc = s.splitContext(ctx, tenant, c.id, k.level)
+				contexts[ck] = sc
+			}
+			var own, split *splitRate
+			if v, ok := s.lite.rateRows(ctx, "member_price", tenant, c.id, m)[k.level]; ok {
+				own = &v
+			}
+			if v, ok := s.lite.rateRows(ctx, "member_rate", tenant, c.id, m)[k.level]; ok {
+				split = &v
+			}
+			pl := pricingFor(sc, m, own, split)
+			it := item{Code: c.code, Name: c.name, Status: c.status, Level: k.level, Source: pl.Source, Effective: pl.Effective, ManagerRate: pl.ManagerRate, Updated: time.Unix(priced[k].updated, 0)}
+			if by := priced[k].by; by != "" {
+				if id, err := uuid.Parse(by); err == nil {
+					it.SetBy = names[id].Name
+				}
+			}
+			p.Items = append(p.Items, it)
+		}
+		sort.Slice(p.Items, func(i, j int) bool { return p.Items[i].Code+p.Items[i].Level < p.Items[j].Code+p.Items[j].Level })
+		out = append(out, p)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		ri, rj := roleRank(out[i].Role), roleRank(out[j].Role)
+		if ri != rj {
+			return ri < rj
+		}
+		return out[i].Code < out[j].Code
+	})
+	platformhttp.WriteData(w, http.StatusOK, out)
 }
