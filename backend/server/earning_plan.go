@@ -29,6 +29,10 @@ type payoutPlan struct {
 	// Rest "statement" (owner, 2026-10-31: "1 tuần trả 3% và T+1 sẽ trả 0.7% còn lại", T+1 = after the monthly
 	// reconciliation): the rest waits until the partner's statement holding the order is locked (Chốt biên bản).
 	Rest string `json:"rest,omitempty"`
+	// Mode of the first part: "" = up to first_bps of the order value; "share" = first_bps of each person's own
+	// commission, the same share for the member and every manager of the line (owner, 2026-11-01: "chia như nhau và
+	// phân đều cho đội nhóm các nhánh ai cũng có").
+	Mode string `json:"mode,omitempty"`
 }
 
 type earnWant struct {
@@ -69,7 +73,7 @@ func (s *Server) orderEarnings(ctx context.Context, tenant, conv, campaign, proj
 			full[owner] = *t
 		}
 	}
-	plan := s.projectPayoutPlan(ctx, tenant, project)
+	plan := s.campaignPayoutPlan(ctx, tenant, campaign, project)
 	day := approved.In(vnZone)
 	if plan == nil || plan.FirstBps <= 0 {
 		due := s.projectPayBy(ctx, tenant, project, day)
@@ -79,9 +83,13 @@ func (s *Server) orderEarnings(ctx context.Context, tenant, conv, campaign, proj
 		}
 		return out
 	}
-	// The first part: everybody's rate capped at the plan's first rate.
+	// The first part: everybody's rate capped at the plan's first rate, or the same share of everybody's commission.
 	first := map[uuid.UUID]int64{}
-	if own != nil {
+	if plan.Mode == "share" {
+		for pub, amount := range full {
+			first[pub] = (amount*plan.FirstBps + 5000) / 10000
+		}
+	} else if own != nil {
 		capped := sc.capped(plan.FirstBps)
 		own1, shares1 := capped.amounts(line, sale)
 		first[owner] = *own1

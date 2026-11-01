@@ -322,6 +322,7 @@ func (s *Server) Handler() http.Handler {
 				r.Put("/finance/settings", s.putFinanceSettings)
 				r.Get("/finance/payout-plans", s.listPayoutPlans)
 				r.Put("/finance/payout-plans/{project}", s.putPayoutPlan)
+				r.Put("/finance/payout-plans/campaign/{campaign}", s.putCampaignPayoutPlan)
 				r.Put("/doisoat/look", s.putDoisoatLook)
 				r.Get("/finance/payout-candidates", s.payoutCandidates)
 				r.Get("/finance/orders", s.listPaymentOrders)

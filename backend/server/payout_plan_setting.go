@@ -23,6 +23,23 @@ var restWaiting = time.Date(2999, 12, 31, 0, 0, 0, 0, vnZone)
 
 func payoutPlanKey(project uuid.UUID) string { return "payout_plan:" + project.String() }
 
+// A campaign may differ from its project (owner, 2026-11-01: "có dự án nhiều chiến dịch … có chiến dịch sẽ có 1 lần").
+func campaignPlanKey(campaign uuid.UUID) string { return "payout_plan_campaign:" + campaign.String() }
+
+// campaignPayoutPlan: the campaign's own schedule when it has one ({"first_bps":0} = one part), else its project's.
+func (s *Server) campaignPayoutPlan(ctx context.Context, tenant, campaign, project uuid.UUID) *payoutPlan {
+	if raw, _ := s.lite.TenantSetting(ctx, tenant, campaignPlanKey(campaign)); raw != "" {
+		var p payoutPlan
+		if json.Unmarshal([]byte(raw), &p) == nil {
+			if p.FirstBps <= 0 {
+				return nil
+			}
+			return &p
+		}
+	}
+	return s.projectPayoutPlan(ctx, tenant, project)
+}
+
 // projectPayoutPlan: the Đối soát setting when there is one ({"first_bps":0} = pay in one part), else the project's
 // config file.
 func (s *Server) projectPayoutPlan(ctx context.Context, tenant, project uuid.UUID) *payoutPlan {
@@ -90,12 +107,22 @@ FROM finance_statement_items i WHERE i.statement_id = $2 AND e.conversion_id = i
 }
 
 type payoutPlanView struct {
-	ProjectID uuid.UUID   `json:"project_id"`
-	Project   string      `json:"project"`
-	Partner   string      `json:"partner"`
-	Campaigns []string    `json:"campaigns"`
-	Source    string      `json:"source"` // doisoat | config | none
-	Plan      *payoutPlan `json:"plan"`
+	ProjectID uuid.UUID          `json:"project_id"`
+	Project   string             `json:"project"`
+	Partner   string             `json:"partner"`
+	Campaigns []string           `json:"campaigns"`
+	Source    string             `json:"source"` // doisoat | config | none
+	Plan      *payoutPlan        `json:"plan"`
+	Items     []campaignPlanView `json:"items"`
+}
+
+// campaignPlanView: one campaign of the project — its own schedule (own = true) or the project's.
+type campaignPlanView struct {
+	ID   uuid.UUID   `json:"campaign_id"`
+	Code string      `json:"code"`
+	Name string      `json:"name"`
+	Own  bool        `json:"own"`
+	Plan *payoutPlan `json:"plan"`
 }
 
 // GET /finance/payout-plans — every project with its schedule.
@@ -132,6 +159,23 @@ WHERE pr.tenant_id = $1 GROUP BY pr.id, pr.name, a.name ORDER BY a.name, pr.name
 			v.Source = "config"
 		}
 		v.Plan = s.projectPayoutPlan(ctx, tenant, v.ProjectID)
+		v.Items = []campaignPlanView{}
+		crows, err := s.pool.Query(ctx, `SELECT id, upper(slug), name FROM campaigns WHERE tenant_id = $1 AND project_id = $2 ORDER BY slug`, tenant, v.ProjectID)
+		if err == nil {
+			for crows.Next() {
+				var c campaignPlanView
+				if crows.Scan(&c.ID, &c.Code, &c.Name) == nil {
+					v.Items = append(v.Items, c)
+				}
+			}
+			crows.Close()
+		}
+		for j := range v.Items {
+			c := &v.Items[j]
+			raw, _ := s.lite.TenantSetting(ctx, tenant, campaignPlanKey(c.ID))
+			c.Own = raw != ""
+			c.Plan = s.campaignPayoutPlan(ctx, tenant, c.ID, v.ProjectID)
+		}
 	}
 	platformhttp.WriteData(w, http.StatusOK, map[string]any{"projects": out, "can_edit": s.canManualCase(r)})
 }
@@ -155,13 +199,9 @@ func (s *Server) putPayoutPlan(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, r, "invalid json")
 		return
 	}
-	if body.FirstBps < 0 || body.FirstBps > 10000 || (body.FirstBps > 0 && body.Rest != "statement" && (body.RestDay < 1 || body.RestDay > 28)) {
-		badRequest(w, r, "% chi tuần từ 0 đến 100, ngày chi phần còn lại từ 1 đến 28")
+	if msg := cleanPayoutPlan(&body); msg != "" {
+		badRequest(w, r, msg)
 		return
-	}
-	body.First = "weekly"
-	if body.Rest != "statement" {
-		body.Rest = ""
 	}
 	ctx := r.Context()
 	tenant := s.tenantOf(r)
@@ -188,6 +228,66 @@ func (s *Server) putPayoutPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.recomputeAfterPricing(tenant, campaigns)
-	s.financeAudit(ctx, tenant, "finance.payout_plan", project.String(), map[string]any{"first_bps": body.FirstBps, "rest": body.Rest, "rest_day": body.RestDay})
+	s.financeAudit(ctx, tenant, "finance.payout_plan", project.String(), map[string]any{"first_bps": body.FirstBps, "mode": body.Mode, "rest": body.Rest, "rest_day": body.RestDay})
 	platformhttp.WriteData(w, http.StatusOK, body)
+}
+
+// cleanPayoutPlan checks a schedule typed in and fills its fixed parts; the answer is the error to show, if any.
+func cleanPayoutPlan(p *payoutPlan) string {
+	if p.FirstBps < 0 || p.FirstBps > 10000 || (p.FirstBps > 0 && p.Rest != "statement" && (p.RestDay < 1 || p.RestDay > 28)) || (p.Mode != "" && p.Mode != "share") {
+		return "% chi tuần từ 0 đến 100, ngày chi phần còn lại từ 1 đến 28"
+	}
+	p.First = "weekly"
+	if p.Rest != "statement" {
+		p.Rest = ""
+	}
+	return ""
+}
+
+// PUT /finance/payout-plans/campaign/{campaign} {first_bps, mode, rest, rest_day} or {"inherit": true} — a campaign's
+// own schedule, or back to its project's. Its open commissions are priced again right away.
+func (s *Server) putCampaignPayoutPlan(w http.ResponseWriter, r *http.Request) {
+	if !s.featureGate(w, r, "doi_soat") {
+		return
+	}
+	if !s.canManualCase(r) {
+		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "chỉ admin đặt lịch chi")
+		return
+	}
+	campaign, ok := pathID(w, r, "campaign")
+	if !ok {
+		return
+	}
+	var body struct {
+		payoutPlan
+		Inherit bool `json:"inherit"`
+	}
+	if err := platformhttp.Decode(r, &body); err != nil {
+		badRequest(w, r, "invalid json")
+		return
+	}
+	ctx := r.Context()
+	tenant := s.tenantOf(r)
+	var n int
+	_ = s.pool.QueryRow(ctx, `SELECT count(*) FROM campaigns WHERE tenant_id = $1 AND id = $2`, tenant, campaign).Scan(&n)
+	if n == 0 {
+		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", "không thấy chiến dịch")
+		return
+	}
+	value := ""
+	if !body.Inherit {
+		if msg := cleanPayoutPlan(&body.payoutPlan); msg != "" {
+			badRequest(w, r, msg)
+			return
+		}
+		raw, _ := json.Marshal(body.payoutPlan)
+		value = string(raw)
+	}
+	if err := s.lite.SaveTenantSetting(ctx, tenant, campaignPlanKey(campaign), value); err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	s.recomputeAfterPricing(tenant, []uuid.UUID{campaign})
+	s.financeAudit(ctx, tenant, "finance.payout_plan", campaign.String(), map[string]any{"campaign": true, "inherit": body.Inherit, "first_bps": body.FirstBps, "mode": body.Mode, "rest": body.Rest})
+	w.WriteHeader(http.StatusNoContent)
 }
