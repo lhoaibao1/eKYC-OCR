@@ -44,6 +44,10 @@ func (s *Server) ensureMemberStatements(ctx context.Context) {
   statement_id uuid NOT NULL REFERENCES member_statements(id) ON DELETE CASCADE,
   conversion_id uuid NOT NULL REFERENCES conversions(id) ON DELETE CASCADE,
   amount bigint NOT NULL, kind text NOT NULL DEFAULT 'own', PRIMARY KEY (statement_id, conversion_id, kind))`,
+		`ALTER TABLE member_statement_items ADD COLUMN IF NOT EXISTS part1 bigint NOT NULL DEFAULT 0`,
+		`ALTER TABLE member_statement_items ADD COLUMN IF NOT EXISTS part2 bigint NOT NULL DEFAULT 0`,
+		`ALTER TABLE member_statement_items ADD COLUMN IF NOT EXISTS due1 date`,
+		`ALTER TABLE member_statement_items ADD COLUMN IF NOT EXISTS due2 date`,
 		// Sửa hoa hồng in the statement itself (owner, 2026-11-01: "cho phép sửa luôn trong bảng đối soát … set lại pdv
 		// hàng loạt cho chiến dịch đó"): a rate typed for a case wins over the HUB's figure and survives a refresh.
 		`CREATE TABLE IF NOT EXISTS member_statement_rates (
@@ -58,15 +62,15 @@ func (s *Server) ensureMemberStatements(ctx context.Context) {
 	}
 }
 
-// memberEarningsSQL: every member's commission per case for a month ($3), all parts, reversed ones left out.
-const memberEarningsSQL = `
-SELECT e.publisher_id, c.id, COALESCE(c.external_order_id,''), upper(cp.slug), c.approved_at, COALESCE(c.sale_amount,0)::bigint, e.kind, sum(e.amount)::bigint
-FROM earnings e JOIN conversions c ON c.id = e.conversion_id JOIN campaigns cp ON cp.id = c.campaign_id
+// memberCasesSQL: every approved / disbursed order of a month ($3) that has a Publisher.
+const memberCasesSQL = `
+SELECT c.id, COALESCE(c.external_order_id,''), upper(cp.slug), c.approved_at, COALESCE(c.sale_amount,0)::bigint,
+  c.campaign_id, c.project_id, c.publisher_id, COALESCE(c.publisher_commission,0)::bigint, COALESCE(c.metadata,'{}'), COALESCE(c.approved_at, c.created_at)
+FROM conversions c JOIN campaigns cp ON cp.id = c.campaign_id
 LEFT JOIN finance_case_period m ON m.tenant_id = c.tenant_id AND m.conversion_id = c.id
-WHERE e.tenant_id = $1 AND e.status <> 'reversed' AND c.status IN ('approved','paid')
+WHERE c.tenant_id = $1 AND c.status IN ('approved','paid') AND c.publisher_id IS NOT NULL
   AND COALESCE(m.period, to_char((CASE WHEN c.project_id = ANY($2::uuid[]) THEN c.created_at ELSE COALESCE(c.approved_at, c.created_at) END) AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM')) = $3
-GROUP BY 1,2,3,4,5,6,7 HAVING sum(e.amount) <> 0
-ORDER BY 1, c.approved_at, 2`
+ORDER BY c.approved_at, c.id`
 
 type memberCase struct {
 	ID       uuid.UUID  `json:"conversion_id"`
@@ -76,8 +80,8 @@ type memberCase struct {
 	Sale     int64      `json:"sale_amount"`
 	Kind     string     `json:"kind"` // own | share (a manager's part of a member's case)
 	Amount   int64      `json:"amount"`
-	// Kỳ 1 (weekly part) and Kỳ 2 (the rest, after the monthly statement) with their due days, and whether any of it was
-	// already paid out (owner, 2026-11-01: "hiện rõ ràng như hệ số hoa hồng, tỉ lệ nhận").
+	// Kỳ 1 (weekly part) and Kỳ 2 (the rest, after the monthly statement) with their due days, and whether the HUB
+	// holds any of it as paid out (owner, 2026-11-01: "hiện rõ ràng như hệ số hoa hồng, tỉ lệ nhận").
 	Part1   int64      `json:"part1"`
 	Part2   int64      `json:"part2"`
 	Due1    *time.Time `json:"due1"`
@@ -89,25 +93,80 @@ type memberCase struct {
 	RateNote  string `json:"rate_note,omitempty"`
 }
 
+// memberEarnings: what each person gets on each order of the month, worked out from the Khoán / Chia hoa hồng tables
+// as they are now — the HUB's own orderEarnings, never the commission booked on the order (owner, 2026-11-01: "đối
+// soát là sẽ lấy phí dịch vụ theo giá trên bảng khoán hoa hồng"): a booked figure can be stale (an old campaign price,
+// or held by a payment slip).
 func (s *Server) memberEarnings(ctx context.Context, tenant uuid.UUID, period string) (map[uuid.UUID][]memberCase, error) {
-	rows, err := s.pool.Query(ctx, memberEarningsSQL, tenant, s.orderDateProjects(ctx, tenant), period)
+	rows, err := s.pool.Query(ctx, memberCasesSQL, tenant, s.orderDateProjects(ctx, tenant), period)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := map[uuid.UUID][]memberCase{}
+	type order struct {
+		c                      memberCase
+		campaign, project, pub uuid.UUID
+		own                    int64
+		meta                   string
+		at                     time.Time
+	}
+	var orders []order
 	for rows.Next() {
-		var pub uuid.UUID
-		var c memberCase
-		if err := rows.Scan(&pub, &c.ID, &c.Order, &c.Campaign, &c.Approved, &c.Sale, &c.Kind, &c.Amount); err != nil {
+		var o order
+		if err := rows.Scan(&o.c.ID, &o.c.Order, &o.c.Campaign, &o.c.Approved, &o.c.Sale, &o.campaign, &o.project, &o.pub, &o.own, &o.meta, &o.at); err != nil {
+			rows.Close()
 			return nil, err
 		}
-		if c.Kind != "own" {
-			c.Kind = "share"
-		}
-		out[pub] = append(out[pub], c)
+		orders = append(orders, o)
 	}
-	return out, rows.Err()
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	settled := map[[2]uuid.UUID]bool{}
+	if sr, err := s.pool.Query(ctx, `SELECT DISTINCT conversion_id, publisher_id FROM earnings WHERE tenant_id = $1 AND status = 'settled'`, tenant); err == nil {
+		for sr.Next() {
+			var c, p uuid.UUID
+			if sr.Scan(&c, &p) == nil {
+				settled[[2]uuid.UUID{c, p}] = true
+			}
+		}
+		sr.Close()
+	}
+	out := map[uuid.UUID][]memberCase{}
+	for _, o := range orders {
+		per := map[uuid.UUID]*memberCase{}
+		var order []uuid.UUID
+		for _, w := range s.orderEarnings(ctx, tenant, o.c.ID, o.campaign, o.project, o.pub, o.c.Sale, o.own, metadataParams(o.meta), o.at) {
+			if w.Amount == 0 {
+				continue
+			}
+			c, ok := per[w.Pub]
+			if !ok {
+				cp := o.c
+				cp.Kind = "share"
+				if w.Pub == o.pub {
+					cp.Kind = "own"
+				}
+				cp.Settled = settled[[2]uuid.UUID{o.c.ID, w.Pub}]
+				c = &cp
+				per[w.Pub] = c
+				order = append(order, w.Pub)
+			}
+			due := w.Due
+			c.Amount += w.Amount
+			if w.Part == 1 {
+				c.Part1 += w.Amount
+				c.Due1 = &due
+			} else {
+				c.Part2 += w.Amount
+				c.Due2 = &due
+			}
+		}
+		for _, pub := range order {
+			out[pub] = append(out[pub], *per[pub])
+		}
+	}
+	return out, nil
 }
 
 func memberTax(gross int64, bps int) (tax, net int64) {
@@ -314,8 +373,9 @@ func (s *Server) makeMemberStatements(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			for _, c := range cases {
-				if _, err := tx.Exec(ctx, `INSERT INTO member_statement_items (statement_id, conversion_id, amount, kind) VALUES ($1,$2,$3,$4)
-ON CONFLICT (statement_id, conversion_id, kind) DO UPDATE SET amount = member_statement_items.amount + excluded.amount`, id, c.ID, c.Amount, c.Kind); err != nil {
+				if _, err := tx.Exec(ctx, `INSERT INTO member_statement_items (statement_id, conversion_id, amount, kind, part1, part2, due1, due2) VALUES ($1,$2,$3,$4,$5,$6,$7::date,$8::date)
+ON CONFLICT (statement_id, conversion_id, kind) DO UPDATE SET amount = member_statement_items.amount + excluded.amount, part1 = member_statement_items.part1 + excluded.part1, part2 = member_statement_items.part2 + excluded.part2`,
+					id, c.ID, c.Amount, c.Kind, c.Part1, c.Part2, c.Due1, c.Due2); err != nil {
 					return err
 				}
 			}
@@ -349,14 +409,13 @@ FROM member_statements ms JOIN publishers p ON p.id = ms.publisher_id WHERE ms.t
 
 func (s *Server) memberStatementCases(ctx context.Context, id uuid.UUID) ([]memberCase, error) {
 	rows, err := s.pool.Query(ctx, `SELECT c.id, COALESCE(c.external_order_id,''), upper(cp.slug), c.approved_at, COALESCE(c.sale_amount,0)::bigint, i.kind, i.amount,
-  COALESCE(sum(e.amount) FILTER (WHERE e.part = 1), 0)::bigint, COALESCE(sum(e.amount) FILTER (WHERE e.part >= 2), 0)::bigint,
-  min(e.due_on) FILTER (WHERE e.part = 1), min(e.due_on) FILTER (WHERE e.part >= 2), COALESCE(bool_or(e.status = 'settled'), false),
-  COALESCE(max(o.mode), ''), COALESCE(max(o.value), 0), COALESCE(max(o.note), '')
+  CASE WHEN o.mode IS NULL THEN i.part1 ELSE 0 END, CASE WHEN o.mode IS NULL THEN i.part2 ELSE 0 END, i.due1, i.due2,
+  EXISTS (SELECT 1 FROM earnings e WHERE e.conversion_id = c.id AND e.publisher_id = ms.publisher_id AND e.status = 'settled'),
+  COALESCE(o.mode, ''), COALESCE(o.value, 0), COALESCE(o.note, '')
 FROM member_statement_items i JOIN member_statements ms ON ms.id = i.statement_id
 LEFT JOIN member_statement_rates o ON o.statement_id = i.statement_id AND o.conversion_id = i.conversion_id AND o.kind = i.kind
 JOIN conversions c ON c.id = i.conversion_id JOIN campaigns cp ON cp.id = c.campaign_id
-LEFT JOIN earnings e ON e.conversion_id = c.id AND e.publisher_id = ms.publisher_id AND e.status <> 'reversed' AND ((i.kind = 'own') = (e.kind = 'own'))
-WHERE i.statement_id = $1 GROUP BY c.id, c.external_order_id, cp.slug, c.approved_at, c.sale_amount, i.kind, i.amount ORDER BY c.approved_at, c.id`, id)
+WHERE i.statement_id = $1 ORDER BY c.approved_at, c.id`, id)
 	if err != nil {
 		return nil, err
 	}

@@ -570,7 +570,9 @@ func TestFinanceAccountingPaginationVATTaxAndPublisherAssignment(t *testing.T) {
 
 	// Đối soát thành viên: made for the month from earnings, locked, and e-mailed only when Gửi mail is pressed.
 	t.Cleanup(func() { _, _ = s.pool.Exec(ctx, `DELETE FROM member_statements WHERE tenant_id=$1`, tenant) })
-	exec(`INSERT INTO earnings(tenant_id,conversion_id,publisher_id,amount,status) SELECT $1,c.id,$2,500,'payable' FROM conversions c WHERE c.tenant_id=$1 AND c.external_order_id IN ('CASE-1','CASE-2','CASE-3')`, tenant, viewer.pub)
+	// Worked out from the price tables (owner, 2026-11-01), not from booked earnings: the campaign's 500 đ per order.
+	exec(`UPDATE conversions SET publisher_id=$2 WHERE tenant_id=$1 AND external_order_id IN ('CASE-1','CASE-2','CASE-3')`, tenant, viewer.pub)
+	exec(`INSERT INTO earnings(tenant_id,conversion_id,publisher_id,amount,status) SELECT $1,c.id,$2,1,'settled' FROM conversions c WHERE c.tenant_id=$1 AND c.external_order_id='CASE-1'`, tenant, viewer.pub)
 	call(s.makeMemberStatements, request(admin, "POST", "/", map[string]any{"period": month}, uuid.Nil), 200)
 	call(s.makeMemberStatements, request(viewer, "POST", "/", map[string]any{"period": month}, uuid.Nil), 403)
 	var ml struct {

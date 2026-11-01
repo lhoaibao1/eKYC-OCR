@@ -76,6 +76,9 @@ phía dưới là ghi chú cũ, nhiều chỗ đã lỗi thời — chỉ phần
   diện thiết bị"): `backend/server/passkey.go` (go-webauthn, RP = doisoat.3rdvn.io.vn, khóa thiết bị + bắt buộc xác thực
   sinh trắc, thay cả mật khẩu lẫn 2FA), bật trong Cài đặt → Bảo mật & đăng nhập (nhập lại mật khẩu; nút ở trang đăng nhập chỉ hiện trên máy đã bật), tên/biểu tượng theo thiết bị ở
   `frontend/lib/passkey.ts` (MacBook = Touch ID, iPhone = Face ID trừ dòng có nút Home, Android = vân tay).
+- **Đối soát tính phí dịch vụ (hoa hồng thành viên) theo bảng Khoán / Chia hoa hồng hiện tại** (owner, 2026-11-01: "đối soát
+  là sẽ lấy phí dịch vụ theo giá trên bảng khoán hoa hồng"): tính lại từng case bằng `orderEarnings`, KHÔNG lấy số
+  hoa hồng HUB đã ghi trên case (`earnings`) — số ghi sẵn có thể là giá mặc định cũ hoặc bị phiếu chi khóa.
 - Đối soát thành viên (owner, 2026-11-01): Thuế TNCN mặc định **10%** (thành viên "Không trừ thuế" = 0%); lập → chốt →
   chỉ gửi mail khi chủ sản phẩm bấm Gửi mail, không bao giờ tự gửi (`backend/server/member_statements.go`).
 - Biên bản đối soát — tên gọi (owner, 2026-11-01): **"Hệ thống ghi nhận"** (số hệ thống tự tính, chỉ tham khảo — không gọi
