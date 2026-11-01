@@ -359,9 +359,8 @@ WHERE c.tenant_id = $1 AND c.id = $2 AND c.status IN ('approved', 'paid') FOR UP
 		if caseAdv == nil || *caseAdv != adv {
 			return 0, "case " + order + " không thuộc đối tác của khoản tiền về này", nil
 		}
-		if status == "paid" {
-			got = max(got, owed)
-		}
+		// "Đã giải ngân" (status paid) is the loan's state at the partner, not money received (owner, 2026-11-01:
+		// HyperLead Th8 left 36 tr unallocated because its 75 disbursed cases counted as already paid).
 		if a.Amount > max(0, owed-got) {
 			return 0, "case " + order + ": số phân bổ vượt số còn lại (" + groupThousands(owed-got) + " đ)", nil
 		}

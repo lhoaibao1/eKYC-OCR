@@ -141,7 +141,7 @@ FROM finance_statements st LEFT JOIN advertisers a ON a.id = st.advertiser_id WH
 	// cannot be spread — the partner confirmed more than the cases — stays on the receipt as not allocated).
 	vat := int64(0)
 	rows, err := tx.Query(ctx, `
-SELECT c.id, CASE WHEN c.status = 'paid' THEN 0 ELSE GREATEST(0, i.owed - COALESCE((SELECT sum(amount) FROM partner_payments WHERE conversion_id = c.id), 0))::bigint END
+SELECT c.id, GREATEST(0, i.owed - COALESCE((SELECT sum(amount) FROM partner_payments WHERE conversion_id = c.id), 0))::bigint
 FROM finance_statement_items i JOIN conversions c ON c.id = i.conversion_id
 WHERE i.statement_id = $1 AND c.status IN ('approved', 'paid') ORDER BY COALESCE(c.approved_at, c.created_at), c.id`, id)
 	if err != nil {

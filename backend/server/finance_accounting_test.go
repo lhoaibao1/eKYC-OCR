@@ -222,7 +222,11 @@ func TestFinanceAccountingPaginationVATTaxAndPublisherAssignment(t *testing.T) {
 	if !strings.Contains(legacyStatement.Body.String(), `"paid":11000`) {
 		t.Fatal("statement lost legacy collected amount", legacyStatement.Body.String())
 	}
-	call(s.createReceipt, request(admin, "POST", "/", map[string]any{"advertiser_id": adv, "amount": 1, "received_on": now.Format("2006-01-02"), "allocations": []map[string]any{{"conversion_id": legacyID, "amount": 1}}}, uuid.Nil), 400)
+	// Money that really came may go to a disbursed ("paid") case: its status is the loan at the partner, not money
+	// received (owner, 2026-11-01). Removed again so the rest of the test keeps its counts.
+	call(s.createReceipt, request(admin, "POST", "/", map[string]any{"advertiser_id": adv, "amount": 1, "received_on": now.Format("2006-01-02"), "bank_ref": "LEGACY-1", "allocations": []map[string]any{{"conversion_id": legacyID, "amount": 1}}}, uuid.Nil), 201)
+	exec(`DELETE FROM partner_payments WHERE conversion_id=$1`, legacyID)
+	exec(`DELETE FROM finance_receipts WHERE tenant_id=$1 AND bank_ref='LEGACY-1'`, tenant)
 	call(s.recordPartnerPayments, request(admin, "POST", "/", map[string]any{"paid_on": now.Format("2006-01-02"), "items": []map[string]any{{"conversion_id": legacyID, "amount": 1}}}, uuid.Nil), 400)
 	var receiptCount int
 	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM finance_receipts WHERE tenant_id=$1`, tenant).Scan(&receiptCount); err != nil || receiptCount != 1 {
@@ -549,4 +553,47 @@ func TestFinanceAccountingPaginationVATTaxAndPublisherAssignment(t *testing.T) {
 	}
 	// The month's locked statement is never rebuilt by a move.
 	call(s.moveStatementCase, request(admin, "POST", "/", map[string]any{"order": "MOVE-1", "period": month, "note": "x"}, prevSt.Data.ID), 400)
+
+	// Đối soát thành viên: made for the month from earnings, locked, and e-mailed only when Gửi mail is pressed.
+	t.Cleanup(func() { _, _ = s.pool.Exec(ctx, `DELETE FROM member_statements WHERE tenant_id=$1`, tenant) })
+	exec(`INSERT INTO earnings(tenant_id,conversion_id,publisher_id,amount,status) SELECT $1,c.id,$2,500,'payable' FROM conversions c WHERE c.tenant_id=$1 AND c.external_order_id IN ('CASE-1','CASE-2','CASE-3')`, tenant, viewer.pub)
+	call(s.makeMemberStatements, request(admin, "POST", "/", map[string]any{"period": month}, uuid.Nil), 200)
+	call(s.makeMemberStatements, request(viewer, "POST", "/", map[string]any{"period": month}, uuid.Nil), 403)
+	var ml struct {
+		Data struct {
+			Items []memberStatementRow `json:"items"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(call(s.listMemberStatements, request(admin, "GET", "/?period="+month, nil, uuid.Nil), 200).Body.Bytes(), &ml)
+	var ms *memberStatementRow
+	for i := range ml.Data.Items {
+		if ml.Data.Items[i].Publisher == viewer.pub {
+			ms = &ml.Data.Items[i]
+		}
+	}
+	if ms == nil || ms.ID == nil || ms.Status != "draft" || ms.Cases < 3 || ms.Gross < 1500 || ms.TaxBps != 1000 || ms.Tax != (ms.Gross+5)/10 || ms.Net != ms.Gross-ms.Tax {
+		t.Fatalf("member statement: %+v", ms)
+	}
+	sendBody := map[string]any{"ids": []uuid.UUID{*ms.ID}}
+	was := UATMode
+	UATMode = true // never a real e-mail from a test
+	t.Cleanup(func() { UATMode = was })
+	if r := call(s.sendMemberStatements, request(admin, "POST", "/", sendBody, uuid.Nil), 200); !strings.Contains(r.Body.String(), "chưa chốt") {
+		t.Fatal("a draft was sent", r.Body.String())
+	}
+	call(s.updateMemberStatement, request(admin, "PUT", "/", map[string]any{"tax_bps": 0}, *ms.ID), 204)
+	call(s.lockMemberStatements, request(admin, "POST", "/", sendBody, uuid.Nil), 200)
+	call(s.updateMemberStatement, request(admin, "PUT", "/", map[string]any{"tax_bps": 500}, *ms.ID), 400)
+	if r := call(s.sendMemberStatements, request(admin, "POST", "/", sendBody, uuid.Nil), 200); !strings.Contains(r.Body.String(), `"ok":true`) {
+		t.Fatal("send", r.Body.String())
+	}
+	d := call(s.getMemberStatement, request(admin, "GET", "/", nil, *ms.ID), 200).Body.String()
+	for _, want := range []string{fmt.Sprintf(`"net":%d`, ms.Gross), `"send_count":1`, "Chốt", "Gửi mail", "UAT: không gửi thật", "CASE-2"} {
+		if !strings.Contains(d, want) {
+			t.Fatalf("member statement detail lacks %q: %s", want, d)
+		}
+	}
+	if p := call(s.previewMemberMail, request(admin, "GET", "/", nil, *ms.ID), 200).Body.String(); !strings.Contains(p, "Thực nhận") || !strings.Contains(p, groupThousands(ms.Gross)+" đ") {
+		t.Fatal("mail preview", p)
+	}
 }

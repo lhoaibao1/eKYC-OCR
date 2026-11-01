@@ -1,0 +1,638 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
+	"net/http"
+	"net/mail"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+)
+
+// Đối soát thành viên (owner, 2026-11-01: "phần chi cho cá nhân á, chưa có lập đối soát á m. lập đối soát xong chốt
+// gửi mail cho nhân sự, nhưng t chọn gửi nha chứ k auto nào t bấm mới được gửi"): one statement per member and month —
+// the commission of each of their cases in that month (own and manager shares, every part), Thuế TNCN and Thực nhận.
+// Made as a draft, locked, and e-mailed to the member only when someone presses Gửi mail; nothing is sent by itself.
+// Months follow the partner statements (finance.go): approval month, order month for order-date projects, or the month
+// a case was moved to.
+
+var memberPeriodRe = regexp.MustCompile(`^\d{4}-(0[1-9]|1[0-2])$`)
+
+func (s *Server) ensureMemberStatements(ctx context.Context) {
+	for _, q := range []string{
+		`CREATE TABLE IF NOT EXISTS member_statements (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  publisher_id uuid NOT NULL REFERENCES publishers(id), period text NOT NULL,
+  status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','locked')),
+  cases int NOT NULL DEFAULT 0, gross bigint NOT NULL DEFAULT 0, tax_bps int NOT NULL DEFAULT 0 CHECK (tax_bps BETWEEN 0 AND 10000),
+  tax bigint NOT NULL DEFAULT 0, net bigint NOT NULL DEFAULT 0, note text NOT NULL DEFAULT '',
+  locked_at timestamptz, sent_at timestamptz, sent_to text NOT NULL DEFAULT '', send_count int NOT NULL DEFAULT 0,
+  created_by uuid, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (tenant_id, publisher_id, period))`,
+		`CREATE TABLE IF NOT EXISTS member_statement_items (
+  statement_id uuid NOT NULL REFERENCES member_statements(id) ON DELETE CASCADE,
+  conversion_id uuid NOT NULL REFERENCES conversions(id) ON DELETE CASCADE,
+  amount bigint NOT NULL, kind text NOT NULL DEFAULT 'own', PRIMARY KEY (statement_id, conversion_id, kind))`,
+	} {
+		if _, err := s.pool.Exec(ctx, q); err != nil {
+			s.log.Warn("member statements schema", "err", err)
+		}
+	}
+}
+
+// memberEarningsSQL: every member's commission per case for a month ($3), all parts, reversed ones left out.
+const memberEarningsSQL = `
+SELECT e.publisher_id, c.id, COALESCE(c.external_order_id,''), upper(cp.slug), c.approved_at, COALESCE(c.sale_amount,0)::bigint, e.kind, sum(e.amount)::bigint
+FROM earnings e JOIN conversions c ON c.id = e.conversion_id JOIN campaigns cp ON cp.id = c.campaign_id
+LEFT JOIN finance_case_period m ON m.tenant_id = c.tenant_id AND m.conversion_id = c.id
+WHERE e.tenant_id = $1 AND e.status <> 'reversed' AND c.status IN ('approved','paid')
+  AND COALESCE(m.period, to_char((CASE WHEN c.project_id = ANY($2::uuid[]) THEN c.created_at ELSE COALESCE(c.approved_at, c.created_at) END) AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM')) = $3
+GROUP BY 1,2,3,4,5,6,7 HAVING sum(e.amount) <> 0
+ORDER BY 1, c.approved_at, 2`
+
+type memberCase struct {
+	ID       uuid.UUID  `json:"conversion_id"`
+	Order    string     `json:"order"`
+	Campaign string     `json:"campaign_code"`
+	Approved *time.Time `json:"approved_at"`
+	Sale     int64      `json:"sale_amount"`
+	Kind     string     `json:"kind"` // own | share (a manager's part of a member's case)
+	Amount   int64      `json:"amount"`
+}
+
+func (s *Server) memberEarnings(ctx context.Context, tenant uuid.UUID, period string) (map[uuid.UUID][]memberCase, error) {
+	rows, err := s.pool.Query(ctx, memberEarningsSQL, tenant, s.orderDateProjects(ctx, tenant), period)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[uuid.UUID][]memberCase{}
+	for rows.Next() {
+		var pub uuid.UUID
+		var c memberCase
+		if err := rows.Scan(&pub, &c.ID, &c.Order, &c.Campaign, &c.Approved, &c.Sale, &c.Kind, &c.Amount); err != nil {
+			return nil, err
+		}
+		if c.Kind != "own" {
+			c.Kind = "share"
+		}
+		out[pub] = append(out[pub], c)
+	}
+	return out, rows.Err()
+}
+
+func memberTax(gross int64, bps int) (tax, net int64) {
+	if gross <= 0 || bps <= 0 {
+		return 0, gross
+	}
+	tax = (gross*int64(bps) + 5000) / 10000
+	return tax, gross - tax
+}
+
+type memberStatementRow struct {
+	ID        *uuid.UUID `json:"id"`
+	Publisher uuid.UUID  `json:"publisher_id"`
+	Name      string     `json:"name"`
+	Code      string     `json:"code"`
+	Email     string     `json:"email"`
+	NoTax     bool       `json:"no_tax"`
+	Status    string     `json:"status"` // none (not made yet) | draft | locked
+	Cases     int        `json:"cases"`
+	Gross     int64      `json:"gross"`
+	TaxBps    int        `json:"tax_bps"`
+	Tax       int64      `json:"tax"`
+	Net       int64      `json:"net"`
+	Note      string     `json:"note"`
+	LockedAt  *time.Time `json:"locked_at"`
+	SentAt    *time.Time `json:"sent_at"`
+	SentTo    string     `json:"sent_to"`
+	SendCount int        `json:"send_count"`
+	Changed   bool       `json:"changed"` // a draft whose cases no longer match the source
+}
+
+// GET /finance/member-statements?period=YYYY-MM — every member with commission that month, with their statement.
+func (s *Server) listMemberStatements(w http.ResponseWriter, r *http.Request) {
+	if !s.financeGate(w, r) {
+		return
+	}
+	ctx := r.Context()
+	s.ensureMemberStatements(ctx)
+	tenant := s.tenantOf(r)
+	period := r.URL.Query().Get("period")
+	if period == "" {
+		period = time.Now().In(vnZone).AddDate(0, -1, 0).Format("2006-01")
+	}
+	if !memberPeriodRe.MatchString(period) {
+		badRequest(w, r, "kỳ không hợp lệ")
+		return
+	}
+	live, err := s.memberEarnings(ctx, tenant, period)
+	if err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	saved := map[uuid.UUID]memberStatementRow{}
+	rows, err := s.pool.Query(ctx, `SELECT id, publisher_id, status, cases, gross, tax_bps, tax, net, note, locked_at, sent_at, sent_to, send_count FROM member_statements WHERE tenant_id = $1 AND period = $2`, tenant, period)
+	if err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	for rows.Next() {
+		var m memberStatementRow
+		var id uuid.UUID
+		if err := rows.Scan(&id, &m.Publisher, &m.Status, &m.Cases, &m.Gross, &m.TaxBps, &m.Tax, &m.Net, &m.Note, &m.LockedAt, &m.SentAt, &m.SentTo, &m.SendCount); err != nil {
+			rows.Close()
+			writeInternal(w, r, err)
+			return
+		}
+		m.ID = &id
+		saved[m.Publisher] = m
+	}
+	rows.Close()
+	pubs := map[uuid.UUID]bool{}
+	for p := range live {
+		pubs[p] = true
+	}
+	for p := range saved {
+		pubs[p] = true
+	}
+	codes := s.memberCodes(ctx, tenant)
+	noTax := s.lite.noTaxMembers(ctx, tenant)
+	out := []memberStatementRow{}
+	for p := range pubs {
+		m, ok := saved[p]
+		var gross int64
+		for _, c := range live[p] {
+			gross += c.Amount
+		}
+		if !ok {
+			m = memberStatementRow{Publisher: p, Status: "none", Cases: len(live[p]), Gross: gross}
+			if !noTax[p] {
+				m.TaxBps = 1000
+			}
+			m.Tax, m.Net = memberTax(gross, m.TaxBps)
+		} else if m.Status == "draft" {
+			m.Changed = m.Cases != len(live[p]) || m.Gross != gross
+		}
+		_ = s.pool.QueryRow(ctx, `SELECT name, email FROM publishers WHERE id = $1 AND tenant_id = $2`, p, tenant).Scan(&m.Name, &m.Email)
+		m.Code, m.NoTax = codes[p], noTax[p]
+		out = append(out, m)
+	}
+	sortMemberRows(out)
+	platformhttp.WriteData(w, http.StatusOK, map[string]any{"period": period, "items": out, "uat": UATMode})
+}
+
+func sortMemberRows(list []memberStatementRow) {
+	for i := 1; i < len(list); i++ {
+		for j := i; j > 0 && strings.ToLower(list[j].Name) < strings.ToLower(list[j-1].Name); j-- {
+			list[j], list[j-1] = list[j-1], list[j]
+		}
+	}
+}
+
+// POST /finance/member-statements {period, publisher_ids?} — make (or bring up to date) the drafts; locked ones stay.
+func (s *Server) makeMemberStatements(w http.ResponseWriter, r *http.Request) {
+	if !s.financeGate(w, r) {
+		return
+	}
+	var body struct {
+		Period string      `json:"period"`
+		Pubs   []uuid.UUID `json:"publisher_ids"`
+	}
+	if err := platformhttp.Decode(r, &body); err != nil || !memberPeriodRe.MatchString(body.Period) {
+		badRequest(w, r, "chọn kỳ đối soát")
+		return
+	}
+	ctx := r.Context()
+	s.ensureMemberStatements(ctx)
+	tenant := s.tenantOf(r)
+	live, err := s.memberEarnings(ctx, tenant, body.Period)
+	if err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	want := map[uuid.UUID]bool{}
+	for _, p := range body.Pubs {
+		want[p] = true
+	}
+	noTax := s.lite.noTaxMembers(ctx, tenant)
+	actor, _ := platformhttp.UserID(ctx)
+	made := 0
+	for pub, cases := range live {
+		if len(want) > 0 && !want[pub] {
+			continue
+		}
+		var gross int64
+		for _, c := range cases {
+			gross += c.Amount
+		}
+		err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			var id uuid.UUID
+			var status string
+			var bps int
+			err := tx.QueryRow(ctx, `SELECT id, status, tax_bps FROM member_statements WHERE tenant_id = $1 AND publisher_id = $2 AND period = $3 FOR UPDATE`, tenant, pub, body.Period).Scan(&id, &status, &bps)
+			if errors.Is(err, pgx.ErrNoRows) {
+				bps = 1000
+				if noTax[pub] {
+					bps = 0
+				}
+				if err := tx.QueryRow(ctx, `INSERT INTO member_statements (tenant_id, publisher_id, period, tax_bps, created_by) VALUES ($1,$2,$3,$4,$5) RETURNING id, status`,
+					tenant, pub, body.Period, bps, pgUUID(actor)).Scan(&id, &status); err != nil {
+					return err
+				}
+			} else if err != nil {
+				return err
+			}
+			if status == "locked" {
+				return nil
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM member_statement_items WHERE statement_id = $1`, id); err != nil {
+				return err
+			}
+			for _, c := range cases {
+				if _, err := tx.Exec(ctx, `INSERT INTO member_statement_items (statement_id, conversion_id, amount, kind) VALUES ($1,$2,$3,$4)
+ON CONFLICT (statement_id, conversion_id, kind) DO UPDATE SET amount = member_statement_items.amount + excluded.amount`, id, c.ID, c.Amount, c.Kind); err != nil {
+					return err
+				}
+			}
+			tax, net := memberTax(gross, bps)
+			_, err = tx.Exec(ctx, `UPDATE member_statements SET cases = $2, gross = $3, tax = $4, net = $5, updated_at = now() WHERE id = $1`, id, len(cases), gross, tax, net)
+			if err == nil {
+				made++
+				s.financeAudit(ctx, tenant, "finance.member.make", id.String(), map[string]any{"period": body.Period, "cases": len(cases), "gross": gross})
+			}
+			return err
+		})
+		if err != nil {
+			writeInternal(w, r, err)
+			return
+		}
+	}
+	platformhttp.WriteData(w, http.StatusOK, map[string]int{"made": made})
+}
+
+func (s *Server) memberStatement(ctx context.Context, tenant, id uuid.UUID) (memberStatementRow, string, error) {
+	var m memberStatementRow
+	var period string
+	err := s.pool.QueryRow(ctx, `SELECT ms.id, ms.publisher_id, p.name, p.email, ms.period, ms.status, ms.cases, ms.gross, ms.tax_bps, ms.tax, ms.net, ms.note, ms.locked_at, ms.sent_at, ms.sent_to, ms.send_count
+FROM member_statements ms JOIN publishers p ON p.id = ms.publisher_id WHERE ms.tenant_id = $1 AND ms.id = $2`, tenant, id).
+		Scan(&m.ID, &m.Publisher, &m.Name, &m.Email, &period, &m.Status, &m.Cases, &m.Gross, &m.TaxBps, &m.Tax, &m.Net, &m.Note, &m.LockedAt, &m.SentAt, &m.SentTo, &m.SendCount)
+	return m, period, err
+}
+
+func (s *Server) memberStatementCases(ctx context.Context, id uuid.UUID) ([]memberCase, error) {
+	rows, err := s.pool.Query(ctx, `SELECT c.id, COALESCE(c.external_order_id,''), upper(cp.slug), c.approved_at, COALESCE(c.sale_amount,0)::bigint, i.kind, i.amount
+FROM member_statement_items i JOIN conversions c ON c.id = i.conversion_id JOIN campaigns cp ON cp.id = c.campaign_id
+WHERE i.statement_id = $1 ORDER BY c.approved_at, c.id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []memberCase{}
+	for rows.Next() {
+		var c memberCase
+		if err := rows.Scan(&c.ID, &c.Order, &c.Campaign, &c.Approved, &c.Sale, &c.Kind, &c.Amount); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// GET /finance/member-statements/{id} — the statement, its cases and Lịch sử xử lý.
+func (s *Server) getMemberStatement(w http.ResponseWriter, r *http.Request) {
+	if !s.financeGate(w, r) {
+		return
+	}
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	s.ensureMemberStatements(ctx)
+	tenant := s.tenantOf(r)
+	m, period, err := s.memberStatement(ctx, tenant, id)
+	if err != nil {
+		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", "không thấy đối soát")
+		return
+	}
+	m.Code = s.memberCodes(ctx, tenant)[m.Publisher]
+	cases, err := s.memberStatementCases(ctx, id)
+	if err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	platformhttp.WriteData(w, http.StatusOK, map[string]any{"statement": m, "period": period, "cases": cases, "history": s.memberStatementHistory(ctx, tenant, id)})
+}
+
+var memberStepLabel = map[string]string{
+	"finance.member.make": "Lập / cập nhật đối soát", "finance.member.update": "Sửa thuế / ghi chú", "finance.member.lock": "Chốt",
+	"finance.member.unlock": "Mở chốt", "finance.member.send": "Gửi mail", "finance.member.send_failed": "Gửi mail không được",
+}
+
+func (s *Server) memberStatementHistory(ctx context.Context, tenant, id uuid.UUID) []orderStep {
+	out := []orderStep{}
+	rows, err := s.pool.Query(ctx, `SELECT a.created_at, a.action, COALESCE(NULLIF(u.display_name, ''), u.email, ''), a.metadata
+FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_user_id
+WHERE a.tenant_id = $1 AND a.target = $2 AND a.action LIKE 'finance.member.%' ORDER BY a.created_at, a.id`, tenant, id.String())
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var st orderStep
+		var meta string
+		if rows.Scan(&st.At, &st.Action, &st.By, &meta) != nil {
+			continue
+		}
+		if st.Label = memberStepLabel[st.Action]; st.Label == "" {
+			continue
+		}
+		var m map[string]any
+		_ = json.Unmarshal([]byte(meta), &m)
+		num := func(k string) string {
+			if v, ok := m[k].(float64); ok {
+				return groupThousands(int64(v)) + " đ"
+			}
+			return ""
+		}
+		switch st.Action {
+		case "finance.member.make":
+			st.Detail = fmt.Sprintf("%v case · hoa hồng %s", m["cases"], num("gross"))
+		case "finance.member.update":
+			st.Detail = fmt.Sprintf("Thuế TNCN %v%%", m["tax_pct"])
+		case "finance.member.lock":
+			st.Detail = "Thực nhận " + num("net")
+		case "finance.member.unlock":
+			st.Detail, _ = m["reason"].(string)
+		case "finance.member.send", "finance.member.send_failed":
+			st.Detail, _ = m["to"].(string)
+			if e, _ := m["error"].(string); e != "" {
+				st.Detail += " · " + e
+			}
+			if u, _ := m["uat"].(bool); u {
+				st.Detail += " · UAT: không gửi thật"
+			}
+		}
+		out = append(out, st)
+	}
+	return out
+}
+
+// PUT /finance/member-statements/{id} {tax_bps, note} — draft only.
+func (s *Server) updateMemberStatement(w http.ResponseWriter, r *http.Request) {
+	if !s.financeGate(w, r) {
+		return
+	}
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var body struct {
+		TaxBps *int    `json:"tax_bps"`
+		Note   *string `json:"note"`
+	}
+	if err := platformhttp.Decode(r, &body); err != nil || (body.TaxBps != nil && (*body.TaxBps < 0 || *body.TaxBps > 10000)) || (body.Note != nil && utf8.RuneCountInString(*body.Note) > 1000) {
+		badRequest(w, r, "thuế TNCN từ 0 đến 100%, ghi chú tối đa 1000 ký tự")
+		return
+	}
+	ctx := r.Context()
+	tenant := s.tenantOf(r)
+	m, _, err := s.memberStatement(ctx, tenant, id)
+	if err != nil {
+		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", "không thấy đối soát")
+		return
+	}
+	if m.Status != "draft" {
+		badRequest(w, r, "đối soát đã chốt, mở chốt để sửa")
+		return
+	}
+	if body.TaxBps != nil {
+		m.TaxBps = *body.TaxBps
+	}
+	if body.Note != nil {
+		m.Note = strings.TrimSpace(*body.Note)
+	}
+	m.Tax, m.Net = memberTax(m.Gross, m.TaxBps)
+	if _, err := s.pool.Exec(ctx, `UPDATE member_statements SET tax_bps = $3, tax = $4, net = $5, note = $6, updated_at = now() WHERE tenant_id = $1 AND id = $2`, tenant, id, m.TaxBps, m.Tax, m.Net, m.Note); err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	s.financeAudit(ctx, tenant, "finance.member.update", id.String(), map[string]any{"tax_pct": float64(m.TaxBps) / 100, "note": m.Note})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// POST /finance/member-statements/lock {ids} and /unlock {ids, reason}
+func (s *Server) lockMemberStatements(w http.ResponseWriter, r *http.Request) {
+	s.setMemberLock(w, r, true)
+}
+func (s *Server) unlockMemberStatements(w http.ResponseWriter, r *http.Request) {
+	s.setMemberLock(w, r, false)
+}
+
+func (s *Server) setMemberLock(w http.ResponseWriter, r *http.Request, lock bool) {
+	if !s.financeGate(w, r) {
+		return
+	}
+	var body struct {
+		IDs    []uuid.UUID `json:"ids"`
+		Reason string      `json:"reason"`
+	}
+	if err := platformhttp.Decode(r, &body); err != nil || len(body.IDs) == 0 || len(body.IDs) > 1000 {
+		badRequest(w, r, "chọn đối soát")
+		return
+	}
+	reason := strings.TrimSpace(body.Reason)
+	if !lock && (reason == "" || utf8.RuneCountInString(reason) > 500) {
+		badRequest(w, r, "ghi lý do mở chốt")
+		return
+	}
+	ctx := r.Context()
+	tenant := s.tenantOf(r)
+	done := 0
+	for _, id := range body.IDs {
+		var net int64
+		var err error
+		if lock {
+			err = s.pool.QueryRow(ctx, `UPDATE member_statements SET status = 'locked', locked_at = now(), updated_at = now() WHERE tenant_id = $1 AND id = $2 AND status = 'draft' AND cases > 0 RETURNING net`, tenant, id).Scan(&net)
+		} else {
+			err = s.pool.QueryRow(ctx, `UPDATE member_statements SET status = 'draft', locked_at = NULL, updated_at = now() WHERE tenant_id = $1 AND id = $2 AND status = 'locked' RETURNING net`, tenant, id).Scan(&net)
+		}
+		if err != nil {
+			continue
+		}
+		done++
+		if lock {
+			s.financeAudit(ctx, tenant, "finance.member.lock", id.String(), map[string]any{"net": net})
+		} else {
+			s.financeAudit(ctx, tenant, "finance.member.unlock", id.String(), map[string]any{"reason": reason})
+		}
+	}
+	platformhttp.WriteData(w, http.StatusOK, map[string]int{"done": done})
+}
+
+// POST /finance/member-statements/send {ids} — e-mails each locked statement to its member, only on this press.
+// UAT never e-mails real people (uat.go): there the send is recorded as tried, marked "UAT: không gửi thật".
+func (s *Server) sendMemberStatements(w http.ResponseWriter, r *http.Request) {
+	if !s.financeGate(w, r) {
+		return
+	}
+	var body struct {
+		IDs []uuid.UUID `json:"ids"`
+	}
+	if err := platformhttp.Decode(r, &body); err != nil || len(body.IDs) == 0 || len(body.IDs) > 500 {
+		badRequest(w, r, "chọn đối soát để gửi")
+		return
+	}
+	ctx := r.Context()
+	tenant := s.tenantOf(r)
+	cfg, err := s.smtpConfig(ctx)
+	if err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	cfg = s.smtpFor(ctx, "member_statement", cfg)
+	if !UATMode && !cfg.ready() {
+		badRequest(w, r, "chưa cài đặt gửi email (Cài đặt → Email)")
+		return
+	}
+	frame := s.mailFrame(ctx)
+	type result struct {
+		ID    uuid.UUID `json:"id"`
+		Name  string    `json:"name"`
+		To    string    `json:"to"`
+		OK    bool      `json:"ok"`
+		Error string    `json:"error,omitempty"`
+	}
+	out := []result{}
+	for _, id := range body.IDs {
+		m, period, err := s.memberStatement(ctx, tenant, id)
+		if err != nil {
+			continue
+		}
+		res := result{ID: id, Name: m.Name, To: m.Email}
+		switch {
+		case m.Status != "locked":
+			res.Error = "chưa chốt"
+		case func() bool { _, e := mail.ParseAddress(m.Email); return e != nil }():
+			res.Error = "thành viên chưa có email đúng"
+		default:
+			cases, err := s.memberStatementCases(ctx, id)
+			if err != nil {
+				res.Error = "không đọc được case"
+				break
+			}
+			msg := memberStatementMail(frame, m, period, cases)
+			sendErr := sendMail(ctx, cfg, msg)
+			if UATMode {
+				sendErr = nil
+			}
+			if sendErr != nil {
+				res.Error = "gửi không được: " + sendErr.Error()
+			} else {
+				res.OK = true
+			}
+		}
+		if res.OK {
+			_, _ = s.pool.Exec(ctx, `UPDATE member_statements SET sent_at = now(), sent_to = $3, send_count = send_count + 1 WHERE tenant_id = $1 AND id = $2`, tenant, id, m.Email)
+			s.financeAudit(ctx, tenant, "finance.member.send", id.String(), map[string]any{"to": m.Email, "uat": UATMode})
+		} else {
+			s.financeAudit(ctx, tenant, "finance.member.send_failed", id.String(), map[string]any{"to": m.Email, "error": res.Error})
+		}
+		out = append(out, res)
+	}
+	platformhttp.WriteData(w, http.StatusOK, map[string]any{"results": out, "uat": UATMode})
+}
+
+// GET /finance/member-statements/{id}/mail — the e-mail exactly as it would be sent, to look at before sending.
+func (s *Server) previewMemberMail(w http.ResponseWriter, r *http.Request) {
+	if !s.financeGate(w, r) {
+		return
+	}
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	tenant := s.tenantOf(r)
+	m, period, err := s.memberStatement(ctx, tenant, id)
+	if err != nil {
+		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", "không thấy đối soát")
+		return
+	}
+	cases, err := s.memberStatementCases(ctx, id)
+	if err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	msg := memberStatementMail(s.mailFrame(ctx), m, period, cases)
+	platformhttp.WriteData(w, http.StatusOK, map[string]string{"to": msg.To, "subject": msg.Subject, "html": msg.HTML})
+}
+
+func memberStatementMail(f mailFrame, m memberStatementRow, period string, cases []memberCase) mailMessage {
+	e := html.EscapeString
+	d := f.Design
+	month := period[5:] + "/" + period[:4]
+	money := func(n int64) string { return groupThousands(n) + " đ" }
+	subject := fmt.Sprintf("Đối soát hoa hồng tháng %s — %s", month, m.Name)
+	var b strings.Builder
+	fmt.Fprintf(&b, `<!doctype html><html><body style="margin:0;background:%s;font-family:Arial,Helvetica,sans-serif;color:%s">`, d.Background, d.Text)
+	fmt.Fprintf(&b, `<table role="presentation" width="100%%" cellpadding="0" cellspacing="0" style="background:%s;padding:28px 12px"><tr><td align="center">`, d.Background)
+	fmt.Fprintf(&b, `<table role="presentation" width="100%%" cellpadding="0" cellspacing="0" style="max-width:680px;background:%s;border-radius:12px;padding:28px">`, d.Card)
+	if f.LogoSrc != "" {
+		fmt.Fprintf(&b, `<tr><td style="padding-bottom:18px"><img src="%s" width="%d" alt="%s" style="display:block;width:%dpx;height:auto;border:0"></td></tr>`, e(f.LogoSrc), d.LogoWidth, e(f.Brand), d.LogoWidth)
+	}
+	fmt.Fprintf(&b, `<tr><td style="font-size:20px;font-weight:700;color:%s;padding-bottom:10px">Đối soát hoa hồng tháng %s</td></tr>`, d.Heading, month)
+	fmt.Fprintf(&b, `<tr><td style="font-size:14px;line-height:1.6;padding-bottom:16px">Chào %s,<br>%s gửi bạn bảng đối soát hoa hồng tháng %s đã chốt. Bạn kiểm tra giúp, có sai sót vui lòng phản hồi lại email này.</td></tr>`, e(m.Name), e(f.Brand), month)
+	row := func(k, v string, bold bool) string {
+		w := "400"
+		if bold {
+			w = "700"
+		}
+		return fmt.Sprintf(`<tr><td style="padding:6px 10px;border-bottom:1px solid #eee">%s</td><td align="right" style="padding:6px 10px;border-bottom:1px solid #eee;font-weight:%s">%s</td></tr>`, e(k), w, e(v))
+	}
+	b.WriteString(`<tr><td style="padding-bottom:18px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:14px;border:1px solid #eee;border-radius:8px">`)
+	b.WriteString(row("Kỳ", month, false) + row("Số case", fmt.Sprint(m.Cases), false) + row("Tổng hoa hồng", money(m.Gross), false))
+	b.WriteString(row("Thuế TNCN ("+strconv.FormatFloat(float64(m.TaxBps)/100, 'f', -1, 64)+"%)", money(m.Tax), false))
+	b.WriteString(row("Thực nhận", money(m.Net), true))
+	b.WriteString(`</table></td></tr>`)
+	if note := strings.TrimSpace(m.Note); note != "" {
+		fmt.Fprintf(&b, `<tr><td style="font-size:13px;padding-bottom:14px"><b>Ghi chú:</b> %s</td></tr>`, strings.ReplaceAll(e(note), "\n", "<br>"))
+	}
+	b.WriteString(`<tr><td><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:12px;border-collapse:collapse">`)
+	b.WriteString(`<tr style="background:#f5f5f5"><th align="left" style="padding:6px">Mã đơn</th><th align="left" style="padding:6px">Chiến dịch</th><th align="left" style="padding:6px">Ngày duyệt</th><th align="left" style="padding:6px">Loại</th><th align="right" style="padding:6px">Hoa hồng</th></tr>`)
+	for i, c := range cases {
+		if i == 300 {
+			fmt.Fprintf(&b, `<tr><td colspan="5" style="padding:6px;color:#888">… và %d case khác</td></tr>`, len(cases)-300)
+			break
+		}
+		day := ""
+		if c.Approved != nil {
+			day = c.Approved.In(vnZone).Format("02/01/2006")
+		}
+		kind := "Của bạn"
+		if c.Kind == "share" {
+			kind = "Quản lý"
+		}
+		fmt.Fprintf(&b, `<tr><td style="padding:5px 6px;border-bottom:1px solid #f0f0f0">%s</td><td style="padding:5px 6px;border-bottom:1px solid #f0f0f0">%s</td><td style="padding:5px 6px;border-bottom:1px solid #f0f0f0">%s</td><td style="padding:5px 6px;border-bottom:1px solid #f0f0f0">%s</td><td align="right" style="padding:5px 6px;border-bottom:1px solid #f0f0f0">%s</td></tr>`,
+			e(c.Order), e(c.Campaign), day, kind, e(money(c.Amount)))
+	}
+	b.WriteString(`</table></td></tr>`)
+	if sig := strings.TrimSpace(fillVars(d.Signature, map[string]string{"thuong_hieu": f.Brand, "ten": m.Name, "email": m.Email})); sig != "" {
+		fmt.Fprintf(&b, `<tr><td style="font-size:13px;line-height:1.6;padding-top:18px">%s</td></tr>`, strings.ReplaceAll(e(sig), "\n", "<br>"))
+	}
+	b.WriteString(`</table></td></tr></table></body></html>`)
+	text := fmt.Sprintf("Đối soát hoa hồng tháng %s\nSố case: %d\nTổng hoa hồng: %s\nThuế TNCN: %s\nThực nhận: %s\n", month, m.Cases, money(m.Gross), money(m.Tax), money(m.Net))
+	return mailMessage{To: m.Email, Subject: subject, Text: text, HTML: b.String()}
+}
