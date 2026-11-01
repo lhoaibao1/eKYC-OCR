@@ -2,11 +2,12 @@
 import BiSkeleton from "./BiSkeleton.vue"
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { refDebounced } from '@vueuse/core'
-import { ArrowLeft, Download, Paperclip, RefreshCw, Save, Trash2 } from 'lucide-vue-next'
+import { ArrowLeft, Download, Paperclip, Plus, RefreshCw, Save, Trash2 } from 'lucide-vue-next'
 import BiSelect from './BiSelect.vue'
 import BiPager from './BiPager.vue'
 import BiAssignPublisher from './BiAssignPublisher.vue'
 import BiCaseDetail from './BiCaseDetail.vue'
+import BiDialog from './BiDialog.vue'
 import { api } from '~/lib/api/client'
 import { toast } from '~/stores/toast'
 import { errorMessage } from '~/lib/feedback'
@@ -90,9 +91,13 @@ async function refresh(){await Promise.all(['/api/v1/tenant/finance/statements',
 async function openDocument(id:string){if(await draft.confirmDiscard())openId.value=id}
 async function closeDocument(){if(await draft.confirmDiscard()){draft.markClean();openId.value=''}}
 async function reloadDocument(){if(await draft.confirmDiscard()){if(cur.value)loadDocument(cur.value);await refresh();if(cur.value)loadDocument(cur.value)}}
+// Tạo biên bản in its own dialog (owner, 2026-11-01: "bấm tạo mới ra chọn kỳ này kia chứ, hộp thoại popup rõ ràng").
+const creating=ref(false)
+const existing=computed(()=>list.value.find(s=>s.advertiser_id===make.partner&&s.period===make.period))
+function startCreate(){make.partner='';creating.value=true}
 async function create(){
   if(!make.partner)return;busy.value=true
-  try{const r=await api<{data:{id:string;cases:number}}>('/api/v1/tenant/finance/statements',{method:'POST',body:{advertiser_id:make.partner,period:make.period}});await refresh();openId.value=r.data.id;toast({tone:'success',title:`Đã tạo biên bản ${r.data.cases} case`})}
+  try{const r=await api<{data:{id:string;cases:number}}>('/api/v1/tenant/finance/statements',{method:'POST',body:{advertiser_id:make.partner,period:make.period}});await refresh();creating.value=false;openId.value=r.data.id;toast({tone:'success',title:`Đã tạo biên bản ${r.data.cases} case`})}
   catch(e){toast({tone:'error',title:(e as Error).message})}finally{busy.value=false}
 }
 async function save(status?:Statement['status']){
@@ -175,7 +180,12 @@ async function exportItems(){
 <template>
  <div class="bi-page bi-statements">
   <section v-if="!openId" class="v bi-statement-list">
-   <header class="v-h"><div><h4>Biên bản đối soát</h4><p class="bi-muted">Chọn một biên bản để so số hệ thống ghi nhận với số đối soát chốt, hóa đơn và tiền về.</p></div><div class="frm-inline"><BiSelect v-model="make.partner" label="Đối tác tạo biên bản" placeholder="Chọn đối tác" :options="(partners.data.value?.data||[]).map(p=>({value:p.id,label:p.name}))"/><BiSelect v-model="make.period" label="Kỳ biên bản" :options="months.map(m=>({value:m,label:monthLabel(m)}))"/><button type="button" class="pay-btn" :disabled="busy||!make.partner" @click="create">Tạo biên bản</button></div></header>
+   <header class="v-h"><div><h4>Biên bản đối soát</h4><p class="bi-muted">Chọn một biên bản để so số hệ thống ghi nhận với số đối soát chốt, hóa đơn và tiền về.</p></div><button type="button" class="pay-btn" @click="startCreate"><Plus :size="14"/> Tạo biên bản</button></header>
+   <BiDialog v-if="creating" title="Tạo biên bản đối soát" sub="Chọn đối tác và kỳ. Biên bản lấy mọi case đã duyệt của đối tác trong kỳ (kể cả case chuyển kỳ), để so số hệ thống ghi nhận với số hai bên chốt." :busy="busy" @close="creating=false">
+    <div class="frm bi-create-frm"><label>Đối tác *<BiSelect v-model="make.partner" label="Đối tác" placeholder="Chọn đối tác" :options="(partners.data.value?.data||[]).map(p=>({value:p.id,label:p.name}))"/></label><label>Kỳ đối soát *<BiSelect v-model="make.period" label="Kỳ đối soát" :options="months.map(m=>({value:m,label:monthLabel(m)}))"/></label></div>
+    <p v-if="existing" class="bi-notice is-warning">Đã có biên bản {{existing.partner}} kỳ {{monthLabel(existing.period)}} ({{STATUS[existing.status][0]}}, {{existing.cases}} case). <button type="button" class="link-btn" @click="creating=false;openDocument(existing.id)">Mở biên bản này</button></p>
+    <template #actions><button type="button" class="ghost-btn" :disabled="busy" @click="creating=false">Hủy</button><button type="button" class="pay-btn" :disabled="busy||!make.partner||!!existing" @click="create">Tạo biên bản</button></template>
+   </BiDialog>
    <div class="bi-document-filters"><input v-model="listSearch" type="search" aria-label="Tìm biên bản" placeholder="Tìm đối tác, kỳ, số hóa đơn"/><BiSelect v-model="listStatus" label="Trạng thái biên bản" placeholder="Mọi trạng thái" clearable :options="statusOptions"/><span class="bi-muted">{{filteredStatements.length}} biên bản</span></div>
    <BiSkeleton v-if="statements.isPending.value" /><p v-else-if="statements.isError.value" role="alert" class="bi-notice is-error">{{(statements.error.value as Error).message}}</p>
    <template v-else><div class="v-scroll"><table class="v-table v-table--sticky"><thead><tr><th>Kỳ</th><th>Đối tác</th><th class="n">Case</th><th class="n">Hệ thống ghi nhận</th><th class="n">Đối soát chốt</th><th class="n">Chênh lệch</th><th class="n">Thực nhận sau VAT</th><th class="n">Đã nhận</th><th class="n">Còn phải nhận</th><th>Trạng thái</th><th/></tr></thead><tbody><tr v-for="s in shownStatements" :key="s.id" class="row-click" tabindex="0" @click="openDocument(s.id)" @keydown.enter="openDocument(s.id)"><td>{{monthLabel(s.period)}}</td><td><b>{{s.partner}}</b><small class="bi-muted bi-docno">{{[s.statement_no,s.invoice_kind==='tncn'?'Cá nhân · Không VAT, trừ TNCN':(s.invoice_no?'HĐ '+s.invoice_no:'Có xuất VAT · chưa có số HĐ')].filter(Boolean).join(' · ')}}</small><small v-if="s.status==='draft'&&s.needs_refresh" class="bi-changed">Có thay đổi nguồn</small></td><td class="n">{{s.cases}}</td><td class="n">{{full(s.our_amount)}}</td><template v-if="s.partner_amount!=null"><td class="n"><b>{{full(s.partner_amount)}}</b></td><td class="n" :class="{warn:s.partner_amount!==s.our_amount}">{{signed(s.partner_amount-s.our_amount)}}</td><td class="n">{{full(s.tax_base??0)}}</td><td class="n">{{full(s.received||0)}}</td><td class="n" :class="{warn:(s.tax_base??0)>(s.received||0)}">{{full(Math.max(0,(s.tax_base??0)-(s.received||0)))}}</td></template><td v-else colspan="5" class="bi-muted bi-wait">Chưa chốt số đối soát</td><td><span class="st" :class="STATUS[s.status][1]">{{STATUS[s.status][0]}}</span></td><td><button v-if="s.status==='draft'" class="del" type="button" :aria-label="`Xóa biên bản ${s.partner}`" @click.stop="remove(s)"><Trash2 :size="14"/></button></td></tr><tr v-if="!shownStatements.length"><td colspan="11" class="v-empty">Không có biên bản khớp bộ lọc.</td></tr></tbody></table></div><BiPager v-model:page="listPage" v-model:size="listSize" :total="filteredStatements.length" label="biên bản"/></template>
@@ -219,15 +229,12 @@ async function exportItems(){
   </section>
   <BiSkeleton v-else-if="statements.isPending.value" /><p v-else class="bi-notice is-error" role="alert">{{statements.isError.value?(statements.error.value as Error).message:'Biên bản không còn trong danh sách.'}}<button type="button" class="link-btn" @click="closeDocument">Về danh sách</button></p>
  </div>
-<div v-if="rcv.open&&cur" class="rcv-dlg" role="dialog" aria-modal="true" aria-label="Ghi nhận tiền về">
-  <form class="rcv-dlg__card" @submit.prevent="confirmReceive">
-   <h3>Ghi nhận tiền về: {{cur.partner}} kỳ {{monthLabel(cur.period)}}</h3>
+<BiDialog v-if="rcv.open&&cur" :title="`Ghi nhận tiền về: ${cur.partner} kỳ ${monthLabel(cur.period)}`" sub="Ghi khoản đối tác đã chuyển cho biên bản này. Đã nhận của biên bản = tổng các khoản ghi ở đây." :busy="busy" @close="rcv.open=false">
    <p class="rcv-sum"><span>Số tiền sẽ ghi nhận</span><b>{{full(receiveNow.total)}} đ</b></p>
    <p class="bi-muted">= thực nhận sau VAT {{full(cur.tax_base||0)}} đ − đã ghi nhận {{full(cur.received||0)}} đ (đối soát chốt {{full(cur.partner_amount||0)}} đ, VAT {{full(cur.vat_amount||0)}} đ)</p>
-   <div class="frm rcv-frm"><label>Mã thanh toán *<input v-model="rcv.ref" maxlength="120" required placeholder="Mã giao dịch trên sao kê ngân hàng"/></label><label>Ngày tiền về *<input v-model="rcv.day" type="date" :max="todayVN()" required/></label></div>
-   <footer><button type="button" class="ghost-btn" :disabled="busy" @click="rcv.open=false">Hủy</button><button type="submit" class="pay-btn" :disabled="busy||!rcv.ref.trim()||!rcv.day">Ghi nhận</button></footer>
-  </form>
- </div>
+   <div class="frm rcv-frm"><label>Mã thanh toán *<input v-model="rcv.ref" maxlength="120" placeholder="Mã giao dịch trên sao kê ngân hàng"/></label><label>Ngày tiền về *<input v-model="rcv.day" type="date" :max="todayVN()"/></label></div>
+   <template #actions><button type="button" class="ghost-btn" :disabled="busy" @click="rcv.open=false">Hủy</button><button type="button" class="pay-btn" :disabled="busy||!rcv.ref.trim()||!rcv.day" @click="confirmReceive">Ghi nhận</button></template>
+  </BiDialog>
 <BiCaseDetail v-if="caseOpen" :id="caseOpen.conversion_id" :title="caseOpen.order||caseOpen.conversion_id.slice(0,8)" :fields="[{label:'Chiến dịch',value:caseOpen.campaign_code},{label:'Publisher',value:caseOpen.sale_name||'Chưa gán'},{label:'Giá trị đơn',value:full(caseOpen.sale_amount)},{label:'Hệ số HH',value:pctOf(caseOpen.owed,caseOpen.sale_amount)},{label:'Hệ thống ghi nhận',value:full(caseOpen.owed)},{label:'Chi thành viên',value:full(caseOpen.member_amount||0)},{label:'Tỷ lệ nhận',value:pctOf(caseOpen.member_amount||0,caseOpen.sale_amount)}]" @close="caseOpen=null"/>
 </template>
 <style>
@@ -237,6 +244,7 @@ async function exportItems(){
 .rcv-dlg{position:fixed;inset:0;z-index:950;display:grid;place-items:center;background:#ffffff66;font-family:"Segoe UI",Arial,sans-serif}
 .rcv-dlg__card{width:min(560px,calc(100vw - 32px));padding:20px 24px 22px;border-radius:2px;background:#fff;color:#252423;box-shadow:0 25.6px 57.6px #00000038,0 4.8px 14.4px #0000002e}
 .rcv-dlg__card h3{margin:0 0 12px;font-size:18px;font-weight:600;color:#252423!important}
+.bi-create-frm{grid-template-columns:1fr 1fr!important}
 .rcv-sum{display:flex;justify-content:space-between;align-items:baseline;margin:0;padding:10px 12px;background:#F3F2F1}.rcv-sum b{font-size:20px}
 .rcv-frm{grid-template-columns:1fr 1fr!important;margin-top:12px}
 .rcv-dlg__card footer{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}

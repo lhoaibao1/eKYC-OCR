@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import BiSkeleton from "./BiSkeleton.vue"
 import { useQuery, useQueryClient } from "@tanstack/vue-query"
-import { Download, Paperclip, Printer } from "lucide-vue-next"
+import { Download, Paperclip, Plus, Printer } from "lucide-vue-next"
+import BiDialog from "./BiDialog.vue"
 import BiSelect from "./BiSelect.vue"
 import { api } from "~/lib/api/client"
 import { errorMessage } from "~/lib/feedback"
@@ -156,12 +157,12 @@ async function attach(e: Event) {
         <h4>Lệnh chi<template v-if="waiting"> · <span class="warn">{{ waiting }} lệnh chờ bạn duyệt</span></template></h4>
         <div class="frm-inline">
           <BiSelect v-model="filter" label="Trạng thái lệnh chi" placeholder="Tất cả trạng thái" clearable :options="[{value:'draft',label:'Nháp'},{value:'submitted',label:'Chờ duyệt'},{value:'approved',label:'Đã duyệt'},{value:'paid',label:'Đã chi'},{value:'rejected',label:'Từ chối'},{value:'cancelled',label:'Đã hủy'}]"/>
-          <button v-if="canMake" type="button" class="pay-btn" @click="making = !making">{{ making ? "Đóng" : "Lập lệnh chi" }}</button>
+          <button v-if="canMake" type="button" class="pay-btn" @click="making = true"><Plus :size="14" /> Lập lệnh chi</button>
         </div>
       </header>
 
-      <div v-if="making" class="mk">
-        <p class="pay-hint">Chọn các yêu cầu rút tiền đang chờ. Người chưa có đủ tài khoản ngân hàng không chọn được.</p>
+      <BiDialog v-if="making" wide title="Lập lệnh chi" sub="Chọn các yêu cầu rút tiền đang chờ để gom vào một lệnh chi (nháp), rồi trình Giám đốc duyệt. Người chưa có đủ tài khoản ngân hàng không chọn được." :busy="busy" @close="making = false">
+      <div class="mk">
         <div class="v-scroll" style="max-height: 320px">
           <table class="v-table v-table--sticky">
             <thead><tr><th class="chk"><input type="checkbox" :checked="allChosen" aria-label="Chọn tất cả" @change="chooseAll" /></th><th>Thành viên</th><th>Mã</th><th>Ngày yêu cầu</th><th class="n">Số rút</th><th class="n">Thuế TNCN</th><th class="n">Thực chuyển</th><th>Ngân hàng</th><th>Số tài khoản</th><th>Chủ tài khoản</th></tr></thead>
@@ -178,9 +179,10 @@ async function attach(e: Event) {
         <div class="frm-act">
           <label class="pay-note">Ghi chú <input v-model="newNote" maxlength="300" placeholder="VD: Chi hoa hồng đợt 2 tháng 10" /></label>
           <span class="pay-sum">Chọn <b>{{ chosen.size }}</b> người · thực chuyển <b>{{ full(chosenNet) }} đ</b></span>
-          <button type="button" class="pay-btn" :disabled="busy || !chosen.size" @click="create">Lập lệnh chi (nháp)</button>
         </div>
       </div>
+      <template #actions><button type="button" class="ghost-btn" :disabled="busy" @click="making = false">Hủy</button><button type="button" class="pay-btn" :disabled="busy || !chosen.size" @click="create">Lập lệnh chi (nháp)</button></template>
+      </BiDialog>
 
       <div class="v-scroll" style="max-height: 300px">
         <table class="v-table v-table--sticky">

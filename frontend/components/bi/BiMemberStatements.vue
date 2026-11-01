@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { useQuery, useQueryClient } from "@tanstack/vue-query"
-import { Lock, LockOpen, Mail, RefreshCw, X } from "lucide-vue-next"
+import { Lock, LockOpen, Mail, Plus, RefreshCw, X } from "lucide-vue-next"
 import BiSelect from "./BiSelect.vue"
 import BiPager from "./BiPager.vue"
 import BiSkeleton from "./BiSkeleton.vue"
+import BiDialog from "./BiDialog.vue"
 import { api } from "~/lib/api/client"
 import { errorMessage } from "~/lib/feedback"
 import { toast } from "~/stores/toast"
@@ -45,6 +46,13 @@ const pickedRows = computed(() => rows.value.filter((r) => r.id && picked.value.
 const busy = ref(false)
 async function run(fn: () => Promise<void>) { busy.value = true; try { await fn() } catch (e) { toast({ tone: "error", title: errorMessage(e, "Không thực hiện được") }) } finally { busy.value = false } }
 const reload = () => Promise.all([client.invalidateQueries({ queryKey: [KEY] })])
+// Lập đối soát in a dialog (owner, 2026-11-01: "bấm tạo mới ra chọn kỳ này kia chứ, hộp thoại popup rõ ràng").
+const creating = ref(false), newPeriod = ref(months[1]!)
+const newPreview = useQuery({ queryKey: computed(() => [KEY, newPeriod.value]), queryFn: () => api<{ data: { items: Row[]; uat: boolean } }>(`${KEY}?period=${newPeriod.value}`), enabled: creating })
+const previewSum = computed(() => { const it = newPreview.data.value?.data.items ?? []; return { people: it.length, fresh: it.filter((r) => r.status === "none").length, drafts: it.filter((r) => r.status === "draft").length, locked: it.filter((r) => r.status === "locked").length, gross: it.reduce((t, r) => t + r.gross, 0) } })
+async function createPeriod() {
+  await run(async () => { const r = await api<{ data: { made: number } }>(KEY, { method: "POST", body: { period: newPeriod.value, publisher_ids: [] } }); period.value = newPeriod.value; creating.value = false; await reload(); toast({ tone: "success", title: `Đã lập / cập nhật ${r.data.made} đối soát ${monthLabel(newPeriod.value)}` }) })
+}
 async function make(onlyIds?: string[]) {
   const pubs = onlyIds ? rows.value.filter((r) => r.id && onlyIds.includes(r.id)).map((r) => r.publisher_id) : []
   if (!(await askConfirm({ kind: "create", title: `Lập đối soát thành viên ${monthLabel(period.value)}?`, body: onlyIds ? `Cập nhật ${pubs.length} đối soát nháp theo dữ liệu hiện tại.` : "Lập hoặc cập nhật bản nháp cho mọi thành viên có hoa hồng trong kỳ. Bản đã chốt giữ nguyên.", ok: "Lập đối soát" }))) return
@@ -98,7 +106,7 @@ function open(r: Row) { if (r.id) { openId.value = r.id; previewHtml.value = "" 
         <div><h4>Đối soát thành viên · {{ monthLabel(period) }}</h4><p class="bi-muted">Hoa hồng từng người trong kỳ (cả phần quản lý), Thuế TNCN và Thực nhận. Lập → Chốt → bấm Gửi mail mới gửi, không tự gửi.</p></div>
         <div class="frm-inline">
           <BiSelect v-model="period" label="Kỳ" :options="months.map((m) => ({ value: m, label: monthLabel(m) }))" />
-          <button type="button" class="pay-btn" :disabled="busy" @click="make()"><RefreshCw :size="14" /> Lập đối soát kỳ</button>
+          <button type="button" class="pay-btn" :disabled="busy" @click="newPeriod = period; creating = true"><Plus :size="14" /> Lập đối soát</button>
         </div>
       </header>
       <p v-if="uat" class="bi-notice is-warning">UAT: bấm Gửi mail chỉ ghi nhận để thử, không gửi email thật cho nhân sự.</p>
@@ -165,10 +173,26 @@ function open(r: Row) { if (r.id) { openId.value = r.id; previewHtml.value = "" 
         <ol class="ms-timeline"><li v-for="(h, i) in cur.history" :key="i"><time>{{ new Date(h.at).toLocaleString("vi-VN") }}</time><div><b>{{ h.label }}</b> · {{ h.by || "Hệ thống" }}<small v-if="h.detail">{{ h.detail }}</small></div></li><li v-if="!cur.history.length" class="bi-muted">Chưa có.</li></ol>
       </template>
     </aside>
+    <BiDialog v-if="creating" title="Lập đối soát thành viên" sub="Chọn kỳ. Mỗi người có hoa hồng trong kỳ (cả phần quản lý hưởng từ cấp dưới) được lập một bản nháp: hoa hồng, Thuế TNCN 10% (người không trừ thuế 0%), Thực nhận. Bản đã chốt giữ nguyên. Không gửi mail nào." :busy="busy" @close="creating = false">
+      <div class="frm ms-new"><label>Kỳ đối soát *<BiSelect v-model="newPeriod" label="Kỳ đối soát" :options="months.map((m) => ({ value: m, label: monthLabel(m) }))" /></label></div>
+      <BiSkeleton v-if="newPreview.isPending.value" kind="table" />
+      <ul v-else class="ms-prev">
+        <li><span>Người có hoa hồng trong kỳ</span><b>{{ previewSum.people }}</b></li>
+        <li><span>Tổng hoa hồng</span><b>{{ full(previewSum.gross) }} đ</b></li>
+        <li><span>Sẽ lập mới</span><b>{{ previewSum.fresh }}</b></li>
+        <li><span>Nháp được cập nhật</span><b>{{ previewSum.drafts }}</b></li>
+        <li><span>Đã chốt, giữ nguyên</span><b>{{ previewSum.locked }}</b></li>
+      </ul>
+      <template #actions><button type="button" class="ghost-btn" :disabled="busy" @click="creating = false">Hủy</button><button type="button" class="pay-btn" :disabled="busy || !previewSum.people || (!previewSum.fresh && !previewSum.drafts)" @click="createPeriod">Lập đối soát {{ monthLabel(newPeriod) }}</button></template>
+    </BiDialog>
   </div>
 </template>
 
 <style scoped>
+.ms-new { grid-template-columns: 1fr !important; }
+.ms-prev { list-style: none; margin: 12px 0 0; padding: 0; border: 1px solid #e1dfdd; }
+.ms-prev li { display: flex; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid #f3f2f1; font-size: 13px; }
+.ms-prev li:last-child { border-bottom: 0; }
 .ms-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 8px 0; }
 .ms-filters input[type="search"] { width: 240px; height: 32px; padding: 0 10px; border: 1px solid #8a8886; border-radius: 2px; }
 .ms-bulk { display: flex; align-items: center; gap: 8px; margin-left: auto; padding: 4px 8px; background: #DEECF9; }

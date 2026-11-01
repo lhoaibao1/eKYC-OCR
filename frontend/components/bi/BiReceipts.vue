@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import BiDialog from './BiDialog.vue'
 import BiSkeleton from "./BiSkeleton.vue"
 import { useQuery, useQueryClient } from "@tanstack/vue-query"
-import { Paperclip, Trash2, Wand2 } from "lucide-vue-next"
+import { Paperclip, Plus, Trash2, Wand2 } from "lucide-vue-next"
 import BiSelect from "./BiSelect.vue"
 import BiPager from "./BiPager.vue"
 import { biMoney, vMoney } from "~/lib/biMoney"
@@ -153,7 +154,7 @@ const totals = computed(() => filtered.value.reduce((t, r) => ({ amount: t.amoun
 
 
     <section class="v">
-      <header class="v-h"><h4>Các khoản tiền về · {{ filtered.length }} khoản · {{ full(totals.amount) }} đ<template v-if="totals.left"> · chưa phân bổ {{ full(totals.left) }} đ</template></h4><button type="button" class="pay-btn" @click="showForm=!showForm">{{showForm?'Thu gọn biểu mẫu':'Ghi nhận tiền về'}}</button></header>
+      <header class="v-h"><h4>Các khoản tiền về · {{ filtered.length }} khoản · {{ full(totals.amount) }} đ<template v-if="totals.left"> · chưa phân bổ {{ full(totals.left) }} đ</template></h4><button type="button" class="pay-btn" @click="showForm=true"><Plus :size="14"/> Ghi nhận tiền về</button></header>
       <div class="bi-document-filters"><input v-model="search" type="search" aria-label="Tìm khoản tiền về" placeholder="Tìm đối tác, tham chiếu, ghi chú"/><BiSelect v-model="state" label="Phân bổ tiền về" placeholder="Mọi khoản tiền" clearable :options="[{value:'open',label:'Còn chưa phân bổ'},{value:'done',label:'Đã phân bổ hết'}]"/></div>
       <BiSkeleton v-if="receipts.isPending.value" /><p v-else-if="receipts.isError.value" role="alert" class="bi-notice is-error">{{(receipts.error.value as Error).message}}</p>
       <div v-else class="v-scroll" style="max-height: 420px">
@@ -189,8 +190,8 @@ const totals = computed(() => filtered.value.reduce((t, r) => ({ amount: t.amoun
       <p v-else-if="receiptHistory.data.value&&!receiptHistory.data.value.data.length" class="bi-muted">Khoản này ghi nhận trước khi có lịch sử; chưa có bước nào được ghi.</p>
       <ol v-else class="rh"><li v-for="(h,i) in receiptHistory.data.value?.data??[]" :key="i"><b>{{h.label}}</b><span class="bi-muted">{{stepWhen(h.at)}}<template v-if="h.by"> · {{h.by}}</template><template v-if="h.detail"> · {{h.detail}}</template></span></li></ol>
     </section>
-    <section v-if="showForm" class="v bi-receipt-form">
-      <header class="v-h"><h4>Ghi nhận tiền về (báo có)</h4><button type="button" class="link-btn" @click="showForm=false">Thu gọn</button></header>
+    <BiDialog v-if="showForm" wide title="Ghi nhận tiền về (báo có)" sub="Khoản đối tác chuyển vào tài khoản công ty, không qua biên bản: chọn đối tác, số tiền, ngày, mã giao dịch rồi phân bổ vào case." :busy="saving" @close="showForm=false">
+     <div class="bi-receipt-form">
       <div class="frm">
         <label>Đối tác<BiSelect v-model="form.partner" label="Đối tác tiền về" placeholder="Chọn đối tác" :options="(partners.data.value?.data||[]).map(p=>({value:p.id,label:p.name}))"/></label>
         <label>Số tiền về (đ)<input v-model="form.amount" v-money inputmode="numeric" placeholder="VD: 25.000.000" @blur="formatMoney('amount')" /></label>
@@ -223,7 +224,8 @@ const totals = computed(() => filtered.value.reduce((t, r) => ({ amount: t.amoun
         </table>
       </div>
       <p v-if="parsed.error" class="bi-notice is-error" role="alert">{{parsed.error}}</p><p v-if="draft.dirty.value" class="bi-muted">Khoản tiền đang nhập chưa được ghi nhận.</p><div class="frm-act"><button type="button" class="pay-btn" :disabled="saving || !form.partner || !amount || !!parsed.error || open.isFetching.value || open.isError.value" @click="save">Ghi nhận tiền về</button></div>
-    </section>
+     </div>
+    </BiDialog>
   </div>
 </template>
 
