@@ -41,6 +41,8 @@ backups/
 3rdvn-uat/
 release-validation/
 .DS_Store
+__pycache__/
+*.pyc
 
 rollback/
 .superdesign/tmp/

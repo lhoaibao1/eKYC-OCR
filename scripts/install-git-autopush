@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Install the repository's five-minute Git backup timer, reusing existing GitHub credentials."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument("--state-dir", type=Path, default=Path("/root/.local/share/3rdvn-git-autopush/v2"))
+    parser.add_argument("--gh", type=Path, default=Path("/root/.local/share/3rdvn-git-autopush/gh"))
+    parser.add_argument("--auth-dir", type=Path, default=Path("/root/.local/share/3rdvn-git-autopush/gh-config"))
+    args = parser.parse_args()
+    if os.geteuid() != 0:
+        parser.error("Run as root to install the timer")
+    source, state = args.source.resolve(), args.state_dir.resolve()
+    if not args.gh.is_file() or not args.auth_dir.is_dir():
+        parser.error("Existing GitHub credentials are missing; configure GitHub CLI first")
+    command = [str(source / "scripts/git-autopush"), "--source", str(source), "--state-dir", str(state),
+               "--gh", str(args.gh.resolve()), "--auth-dir", str(args.auth_dir.resolve())]
+    # Authentication, exclusions and the full snapshot are checked before replacing the old schedule.
+    subprocess.run([*command, "--dry-run"], check=True)
+    os.umask(0o077)
+    state.mkdir(parents=True, exist_ok=True, mode=0o700)
+    quote = lambda s: '"' + s.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%") + '"'
+    service = (source / "deploy/systemd/3rdvn-git-autopush.service").read_text().replace("@COMMAND@", " ".join(map(quote, command)))
+    units = Path("/etc/systemd/system")
+    (units / "3rdvn-git-autopush.service").write_text(service)
+    (units / "3rdvn-git-autopush.timer").write_text((source / "deploy/systemd/3rdvn-git-autopush.timer").read_text())
+    subprocess.run(["systemd-analyze", "verify", str(units / "3rdvn-git-autopush.service"), str(units / "3rdvn-git-autopush.timer")], check=True)
+    cron = subprocess.run(["crontab", "-l"], capture_output=True, text=True)
+    if cron.returncode not in (0, 1):
+        raise RuntimeError("Cannot inspect existing cron schedule")
+    # Verify the replacement actually works before disabling the previous schedule.
+    subprocess.run(["systemctl", "daemon-reload"], check=True)
+    subprocess.run(["systemctl", "start", "3rdvn-git-autopush.service"], check=True)
+    subprocess.run(["systemctl", "enable", "--now", "3rdvn-git-autopush.timer"], check=True)
+    # Remove this app's obsolete job only; preserve every other task and save the original.
+    kept = [line for line in cron.stdout.splitlines() if "/root/.local/share/3rdvn-git-autopush/sync.py" not in line]
+    if kept != cron.stdout.splitlines():
+        backup = state / "crontab-before-install.txt"
+        if not backup.exists():
+            backup.write_text(cron.stdout)
+        subprocess.run(["crontab", "-"], input="\n".join(kept) + "\n", text=True, check=True)
+    subprocess.run(["systemctl", "list-timers", "3rdvn-git-autopush.timer", "--no-pager"], check=True)
+    print("Git backup installed: every five minutes. Logs: journalctl -u 3rdvn-git-autopush.service")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

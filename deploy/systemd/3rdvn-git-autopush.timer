@@ -1,0 +1,12 @@
+[Unit]
+Description=Back up 3RDHub source every five minutes
+
+[Timer]
+OnCalendar=*-*-* *:0/5:00
+AccuracySec=1s
+RandomizedDelaySec=0
+Persistent=true
+Unit=3rdvn-git-autopush.service
+
+[Install]
+WantedBy=timers.target

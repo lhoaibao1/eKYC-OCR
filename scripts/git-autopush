@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+"""Publish a filtered source snapshot, without changing the source Git index or worktree."""
+import argparse
+import datetime as dt
+import fcntl
+import fnmatch
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shlex
+import stat
+import subprocess
+import sys
+import tempfile
+from urllib.parse import urlsplit
+
+EXCLUDED_DIRS = {
+    ".git", "data", "pgdata", "secrets", "node_modules", ".nuxt", ".output",
+    "dist", "bin", "tmp", "coverage", "artifacts", "backup", "backups",
+    "rollback", "3rdvn-uat", "release-validation", "techcombank", "__pycache__",
+}
+EXCLUDED_FILES = (
+    "*.zip", "*.tar", "*.tar.gz", "*.tgz", "*.dump", "*.sql.gz", "*.sqlite*",
+    "*.db", "*.db-*", "*.key", "*.pem", "*.p12", "*.pfx", "*.log", "*.pid",
+    "*.doc", "*.docx", "*.xls", "*.xlsx", "*.csv", "*.pdf", "*.pyc",
+    "id_rsa*", "id_ed25519*", "credentials*", "hosts.yml", ".ds_store",
+)
+SECRET_PATTERNS = [re.compile(p) for p in (
+    rb"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",
+    rb"gh[pousr]_[A-Za-z0-9]{30,}", rb"github_pat_[A-Za-z0-9_]{30,}",
+    rb"\bAKIA[A-Z0-9]{16}\b", rb"sk-(?:proj-)?[A-Za-z0-9_-]{32,}",
+)]
+MAX_FILE = 95 * 1024 * 1024
+MAX_SNAPSHOT = 256 * 1024 * 1024
+
+
+class SyncError(RuntimeError):
+    pass
+
+
+def excluded(name):
+    parts = PurePosixPath(name).parts
+    if not parts or any(p.lower() in EXCLUDED_DIRS for p in parts):
+        return True
+    leaf = parts[-1].lower()
+    if leaf.startswith(".env") and leaf != ".env.example":
+        return True
+    return any(fnmatch.fnmatch(leaf, pattern) for pattern in EXCLUDED_FILES)
+
+
+def load_config(path):
+    config = json.loads(path.read_text())
+    remote = config.get("remote", "")
+    url = urlsplit(remote)
+    if (url.scheme != "https" or url.netloc != "github.com" or url.query or url.fragment
+            or not re.fullmatch(r"/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\.git", url.path)):
+        raise SyncError("Remote must be a GitHub HTTPS repository URL without credentials")
+    for field in ("branch", "base_branch"):
+        branch = config.get(field, "")
+        if not branch or branch.startswith("-"):
+            raise SyncError("Missing or invalid branch configuration")
+        p = subprocess.run(["git", "check-ref-format", "--branch", branch], capture_output=True)
+        if p.returncode:
+            raise SyncError("Invalid branch configuration")
+    if config["branch"] == config["base_branch"]:
+        raise SyncError("The backup branch must be separate from the base branch")
+    return config
+
+
+def atomic_json(path, value):
+    fd, tmp = tempfile.mkstemp(prefix=".status-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as out:
+            json.dump(value, out, ensure_ascii=False, indent=2)
+            out.write("\n")
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+class Snapshot:
+    def __init__(self, source, state, config, gh=None, auth_dir=None):
+        self.source, self.state, self.config = source.resolve(), state.resolve(), config
+        if self.state == self.source or self.state.is_relative_to(self.source):
+            raise SyncError("Snapshot state must be outside the source repository")
+        self.repo = self.state / "repo"
+        self.env = dict(os.environ)
+        for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+            self.env.pop(key, None)
+        self.env.update(GIT_TERMINAL_PROMPT="0", GIT_AUTHOR_NAME=config["author_name"],
+                        GIT_AUTHOR_EMAIL=config["author_email"],
+                        GIT_COMMITTER_NAME=config["author_name"],
+                        GIT_COMMITTER_EMAIL=config["author_email"])
+        if auth_dir:
+            self.env["GH_CONFIG_DIR"] = str(auth_dir)
+        self.auth = []
+        if gh:
+            self.auth = ["-c", "credential.helper=", "-c",
+                         "credential.helper=!" + shlex.quote(str(gh)) + " auth git-credential"]
+
+    def git(self, root, *args, data=None, ok=(0,), env=None):
+        try:
+            p = subprocess.run(["git", *self.auth, "-C", str(root), *args], input=data,
+                               capture_output=True, env=env or self.env, timeout=120)
+        except subprocess.TimeoutExpired:
+            raise SyncError("Git operation timed out: " + args[0]) from None
+        if p.returncode not in ok:
+            # Git stderr can contain credentials from a helper; never write it to the journal.
+            raise SyncError("Git operation failed: " + args[0] + " (exit " + str(p.returncode) + ")")
+        return p.stdout
+
+    def sensitive_values(self):
+        values = []
+        envfile = self.source / ".env"
+        if envfile.is_file() and not envfile.is_symlink():
+            for line in envfile.read_text().splitlines():
+                key, sep, value = line.partition("=")
+                if sep and re.search(r"SECRET|TOKEN|PASSWORD|PRIVATE_KEY|DATABASE_URL", key, re.I):
+                    value = value.strip().strip("\"'")
+                    if len(value) >= 12:
+                        values.append(value.encode())
+        return values
+
+    def scan(self):
+        names = set(filter(None, self.git(self.source, "ls-files", "-co", "--exclude-standard", "-z").split(b"\0")))
+        raw = b"\0".join(sorted(names)) + b"\0"
+        ignored = set(self.git(self.source, "check-ignore", "--no-index", "-z", "--stdin",
+                               data=raw, ok=(0, 1)).split(b"\0"))
+        sensitive = self.sensitive_values()
+        files, observations, total = {}, {}, 0
+        for raw_name in sorted(names - ignored):
+            name = raw_name.decode("utf-8")
+            if excluded(name):
+                continue
+            p = self.source / name
+            if not p.parent.resolve().is_relative_to(self.source):
+                raise SyncError("Source parent directory escapes the repository: " + name)
+            try:
+                before = p.lstat()
+            except FileNotFoundError:
+                continue  # A tracked deletion is removed from the next snapshot.
+            if stat.S_ISLNK(before.st_mode):
+                target = os.readlink(p)
+                resolved = (p.parent / target).resolve()
+                if (os.path.isabs(target) or not resolved.is_relative_to(self.source)
+                        or excluded(resolved.relative_to(self.source).as_posix()) or not resolved.is_file()):
+                    raise SyncError("Unsafe source symlink: " + name)
+                content, mode = target.encode(), "120000"
+            elif stat.S_ISREG(before.st_mode):
+                if before.st_size > MAX_FILE:
+                    raise SyncError("Source file exceeds the size limit: " + name)
+                content = p.read_bytes()
+                mode = "100755" if before.st_mode & 0o111 else "100644"
+            else:
+                raise SyncError("Unsupported source path: " + name)
+            after = p.lstat()
+            stamp = lambda s: (s.st_size, s.st_mtime_ns, s.st_mode, s.st_ino)
+            if stamp(before) != stamp(after):
+                raise SyncError("Source changed while being read; retry next interval")
+            observations[name] = stamp(after)
+            if any(pattern.search(content) for pattern in SECRET_PATTERNS) or any(v in content for v in sensitive):
+                raise SyncError("Possible secret detected; snapshot stopped: " + name)
+            total += len(content)
+            if total > MAX_SNAPSHOT:
+                raise SyncError("Source snapshot exceeds the size limit")
+            sha = hashlib.sha1(b"blob " + str(len(content)).encode() + b"\0" + content).hexdigest()
+            files[name] = (mode, sha, content)
+        for name, stamp in observations.items():
+            try:
+                s = (self.source / name).lstat()
+            except FileNotFoundError:
+                raise SyncError("Source changed during snapshot; retry next interval") from None
+            if stamp != (s.st_size, s.st_mtime_ns, s.st_mode, s.st_ino):
+                raise SyncError("Source changed during snapshot; retry next interval")
+        if not {"go.mod", "frontend/package.json", "AGENTS.md"}.issubset(files):
+            raise SyncError("Incomplete source snapshot; push stopped")
+        return files, total
+
+    def initialize(self):
+        if not self.repo.exists():
+            self.repo.mkdir(parents=True, mode=0o700)
+            self.git(self.repo, "init", "--quiet")
+            self.git(self.repo, "remote", "add", "origin", self.config["remote"])
+        remote = self.git(self.repo, "remote", "get-url", "origin").decode().strip()
+        if remote != self.config["remote"]:
+            raise SyncError("Snapshot remote changed; stopped")
+
+    def sync(self, dry_run=False):
+        files, total = self.scan()  # Exclude private documents before reading or copying anything.
+        self.initialize()
+        branch = self.config["branch"]
+        remote_ref = "refs/heads/" + branch
+        advertised = self.git(self.repo, "ls-remote", "--heads", "origin", remote_ref).split()
+        base = branch if advertised else self.config["base_branch"]
+        tracking = "refs/remotes/origin/" + base
+        self.git(self.repo, "fetch", "--quiet", "--no-tags", "origin", "refs/heads/" + base + ":" + tracking)
+        remote_head = self.git(self.repo, "rev-parse", tracking).decode().strip()
+        local_ref = "refs/heads/" + branch
+        local = self.git(self.repo, "rev-parse", "--verify", local_ref, ok=(0, 128)).decode().strip()
+        parent = remote_head
+        if local and local != remote_head:
+            # Retry an earlier unpushed commit; never reset, rebase or force another writer's history.
+            ancestor = subprocess.run(["git", "-C", str(self.repo), "merge-base", "--is-ancestor", remote_head, local], env=self.env)
+            if ancestor.returncode == 0:
+                parent = local
+            else:
+                forward = subprocess.run(["git", "-C", str(self.repo), "merge-base", "--is-ancestor", local, remote_head], env=self.env)
+                if forward.returncode != 0:
+                    raise SyncError("Backup branch diverged; stopped without overwriting remote history")
+        existing = set()
+        for record in self.git(self.repo, "ls-tree", "-r", "-z", parent).split(b"\0"):
+            if record:
+                existing.add(record.split(b"\t", 1)[0].split()[2].decode())
+        for mode, sha, content in files.values():
+            if sha not in existing:
+                actual = self.git(self.repo, "hash-object", "-w", "--stdin", data=content).decode().strip()
+                if actual != sha:
+                    raise SyncError("Snapshot object verification failed")
+        fd, index = tempfile.mkstemp(prefix="index-", dir=self.state)
+        os.close(fd)
+        os.unlink(index)  # Git expects a missing or valid index, not an empty file.
+        env = {**self.env, "GIT_INDEX_FILE": index}
+        try:
+            self.git(self.repo, "read-tree", "--empty", env=env)
+            entries = b"".join(mode.encode() + b" " + sha.encode() + b"\t" + name.encode() + b"\0"
+                               for name, (mode, sha, _) in sorted(files.items()))
+            self.git(self.repo, "update-index", "-z", "--index-info", data=entries, env=env)
+            tree = self.git(self.repo, "write-tree", env=env).decode().strip()
+        finally:
+            if os.path.exists(index):
+                os.unlink(index)
+        old_tree = self.git(self.repo, "rev-parse", parent + "^{tree}").decode().strip()
+        changed = tree != old_tree
+        if dry_run:
+            return {"outcome": "dry-run", "files": len(files), "bytes": total,
+                    "would_commit": changed, "branch": branch, "tree": tree}
+        head = parent
+        if changed:
+            stamp = dt.datetime.now(dt.timezone(dt.timedelta(hours=7))).isoformat(timespec="seconds")
+            message = ("Auto snapshot " + stamp + "\n\nFiltered source backup; not a release.\n").encode()
+            head = self.git(self.repo, "commit-tree", tree, "-p", parent, data=message).decode().strip()
+        self.git(self.repo, "update-ref", local_ref, head, local or "0" * 40)
+        self.git(self.repo, "push", "--quiet", "origin", head + ":" + remote_ref)
+        actual = self.git(self.repo, "ls-remote", "--heads", "origin", remote_ref).split()
+        if not actual or actual[0].decode() != head:
+            raise SyncError("Remote commit verification failed")
+        return {"outcome": "committed and pushed" if changed else "up to date", "commit": head,
+                "files": len(files), "bytes": total, "branch": branch, "tree": tree}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument("--state-dir", type=Path, default=Path.home() / ".local/share/3rdvn-git-autopush/v2")
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--gh", type=Path, help="Existing GitHub CLI credential helper")
+    parser.add_argument("--auth-dir", type=Path, help="Existing private GitHub CLI config directory")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--status", action="store_true")
+    args = parser.parse_args()
+    os.umask(0o077)
+    args.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    status_file = args.state_dir / "status.json"
+    if args.status:
+        print(status_file.read_text() if status_file.exists() else '{"outcome":"not run yet"}')
+        return 0
+    with (args.state_dir / "sync.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("Another snapshot is running; skipped")
+            return 0
+        now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+        try:
+            config = load_config(args.config or args.source / "config/git-autopush.json")
+            result = Snapshot(args.source, args.state_dir, config, args.gh, args.auth_dir).sync(args.dry_run)
+            result["checked_at"] = now
+            if not args.dry_run:
+                result["last_success_at"] = now
+                atomic_json(status_file, result)
+            print(json.dumps(result, ensure_ascii=False))
+            return 0
+        except Exception as error:
+            # Only controlled messages are logged; arbitrary OS/credential errors can include private values.
+            message = str(error) if isinstance(error, SyncError) else type(error).__name__
+            previous = json.loads(status_file.read_text()) if status_file.exists() else {}
+            previous.update(outcome="error", error=message, checked_at=now)
+            atomic_json(status_file, previous)
+            print("ERROR: " + message, file=sys.stderr)
+            return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
