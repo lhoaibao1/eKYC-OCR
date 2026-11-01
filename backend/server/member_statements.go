@@ -44,6 +44,13 @@ func (s *Server) ensureMemberStatements(ctx context.Context) {
   statement_id uuid NOT NULL REFERENCES member_statements(id) ON DELETE CASCADE,
   conversion_id uuid NOT NULL REFERENCES conversions(id) ON DELETE CASCADE,
   amount bigint NOT NULL, kind text NOT NULL DEFAULT 'own', PRIMARY KEY (statement_id, conversion_id, kind))`,
+		// Sửa hoa hồng in the statement itself (owner, 2026-11-01: "cho phép sửa luôn trong bảng đối soát … set lại pdv
+		// hàng loạt cho chiến dịch đó"): a rate typed for a case wins over the HUB's figure and survives a refresh.
+		`CREATE TABLE IF NOT EXISTS member_statement_rates (
+  statement_id uuid NOT NULL REFERENCES member_statements(id) ON DELETE CASCADE,
+  conversion_id uuid NOT NULL REFERENCES conversions(id) ON DELETE CASCADE, kind text NOT NULL DEFAULT 'own',
+  mode text NOT NULL CHECK (mode IN ('percent','fixed')), value bigint NOT NULL CHECK (value >= 0), note text NOT NULL DEFAULT '',
+  set_by uuid, set_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (statement_id, conversion_id, kind))`,
 	} {
 		if _, err := s.pool.Exec(ctx, q); err != nil {
 			s.log.Warn("member statements schema", "err", err)
@@ -76,6 +83,10 @@ type memberCase struct {
 	Due1    *time.Time `json:"due1"`
 	Due2    *time.Time `json:"due2"`
 	Settled bool       `json:"settled"`
+	// Set by hand in the statement (Sửa hoa hồng): mode percent (basis points of the order value) or fixed (đồng).
+	RateMode  string `json:"rate_mode,omitempty"`
+	RateValue int64  `json:"rate_value,omitempty"`
+	RateNote  string `json:"rate_note,omitempty"`
 }
 
 func (s *Server) memberEarnings(ctx context.Context, tenant uuid.UUID, period string) (map[uuid.UUID][]memberCase, error) {
@@ -308,6 +319,9 @@ ON CONFLICT (statement_id, conversion_id, kind) DO UPDATE SET amount = member_st
 					return err
 				}
 			}
+			if gross, err = applyMemberRates(ctx, tx, id); err != nil {
+				return err
+			}
 			tax, net := memberTax(gross, bps)
 			_, err = tx.Exec(ctx, `UPDATE member_statements SET cases = $2, gross = $3, tax = $4, net = $5, updated_at = now() WHERE id = $1`, id, len(cases), gross, tax, net)
 			if err == nil {
@@ -336,8 +350,10 @@ FROM member_statements ms JOIN publishers p ON p.id = ms.publisher_id WHERE ms.t
 func (s *Server) memberStatementCases(ctx context.Context, id uuid.UUID) ([]memberCase, error) {
 	rows, err := s.pool.Query(ctx, `SELECT c.id, COALESCE(c.external_order_id,''), upper(cp.slug), c.approved_at, COALESCE(c.sale_amount,0)::bigint, i.kind, i.amount,
   COALESCE(sum(e.amount) FILTER (WHERE e.part = 1), 0)::bigint, COALESCE(sum(e.amount) FILTER (WHERE e.part >= 2), 0)::bigint,
-  min(e.due_on) FILTER (WHERE e.part = 1), min(e.due_on) FILTER (WHERE e.part >= 2), COALESCE(bool_or(e.status = 'settled'), false)
+  min(e.due_on) FILTER (WHERE e.part = 1), min(e.due_on) FILTER (WHERE e.part >= 2), COALESCE(bool_or(e.status = 'settled'), false),
+  COALESCE(max(o.mode), ''), COALESCE(max(o.value), 0), COALESCE(max(o.note), '')
 FROM member_statement_items i JOIN member_statements ms ON ms.id = i.statement_id
+LEFT JOIN member_statement_rates o ON o.statement_id = i.statement_id AND o.conversion_id = i.conversion_id AND o.kind = i.kind
 JOIN conversions c ON c.id = i.conversion_id JOIN campaigns cp ON cp.id = c.campaign_id
 LEFT JOIN earnings e ON e.conversion_id = c.id AND e.publisher_id = ms.publisher_id AND e.status <> 'reversed' AND ((i.kind = 'own') = (e.kind = 'own'))
 WHERE i.statement_id = $1 GROUP BY c.id, c.external_order_id, cp.slug, c.approved_at, c.sale_amount, i.kind, i.amount ORDER BY c.approved_at, c.id`, id)
@@ -348,7 +364,7 @@ WHERE i.statement_id = $1 GROUP BY c.id, c.external_order_id, cp.slug, c.approve
 	out := []memberCase{}
 	for rows.Next() {
 		var c memberCase
-		if err := rows.Scan(&c.ID, &c.Order, &c.Campaign, &c.Approved, &c.Sale, &c.Kind, &c.Amount, &c.Part1, &c.Part2, &c.Due1, &c.Due2, &c.Settled); err != nil {
+		if err := rows.Scan(&c.ID, &c.Order, &c.Campaign, &c.Approved, &c.Sale, &c.Kind, &c.Amount, &c.Part1, &c.Part2, &c.Due1, &c.Due2, &c.Settled, &c.RateMode, &c.RateValue, &c.RateNote); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -384,7 +400,7 @@ func (s *Server) getMemberStatement(w http.ResponseWriter, r *http.Request) {
 
 var memberStepLabel = map[string]string{
 	"finance.member.make": "Lập / cập nhật đối soát", "finance.member.update": "Sửa thuế / ghi chú", "finance.member.lock": "Chốt",
-	"finance.member.unlock": "Mở chốt", "finance.member.send": "Gửi mail", "finance.member.send_failed": "Gửi mail không được",
+	"finance.member.unlock": "Mở chốt", "finance.member.send": "Gửi mail", "finance.member.rate": "Sửa hoa hồng", "finance.member.send_failed": "Gửi mail không được",
 }
 
 func (s *Server) memberStatementHistory(ctx context.Context, tenant, id uuid.UUID) []orderStep {
@@ -420,6 +436,23 @@ WHERE a.tenant_id = $1 AND a.target = $2 AND a.action LIKE 'finance.member.%' OR
 			st.Detail = fmt.Sprintf("Thuế TNCN %v%%", m["tax_pct"])
 		case "finance.member.lock":
 			st.Detail = "Thực nhận " + num("net")
+		case "finance.member.rate":
+			what := fmt.Sprint(m["campaign"])
+			if what == "" {
+				what = "case đã chọn"
+			}
+			switch m["mode"] {
+			case "percent":
+				st.Detail = fmt.Sprintf("%s: %v%% giá trị đơn", what, m["value"].(float64)/100)
+			case "fixed":
+				st.Detail = fmt.Sprintf("%s: %s đ / case", what, groupThousands(int64(m["value"].(float64))))
+			default:
+				st.Detail = what + ": về theo HUB"
+			}
+			st.Detail += fmt.Sprintf(" · %v case", m["cases"])
+			if n, _ := m["note"].(string); n != "" {
+				st.Detail += " · " + n
+			}
 		case "finance.member.unlock":
 			st.Detail, _ = m["reason"].(string)
 		case "finance.member.send", "finance.member.send_failed":
@@ -687,3 +720,107 @@ func memberStatementMail(f mailFrame, m memberStatementRow, period string, cases
 	text := fmt.Sprintf("Đối soát hoa hồng tháng %s\nSố case: %d\nTổng hoa hồng: %s\nThuế TNCN: %s\nThực nhận: %s\n", month, m.Cases, money(m.Gross), money(m.Tax), money(m.Net))
 	return mailMessage{To: m.Email, Subject: subject, Text: text, HTML: b.String()}
 }
+
+// applyMemberRates puts the hand-set rates of a statement on its items and returns the new total.
+func applyMemberRates(ctx context.Context, tx pgx.Tx, id uuid.UUID) (int64, error) {
+	if _, err := tx.Exec(ctx, `UPDATE member_statement_items i SET amount = CASE o.mode WHEN 'percent' THEN (COALESCE(c.sale_amount,0) * o.value + 5000) / 10000 ELSE o.value END
+FROM member_statement_rates o, conversions c WHERE o.statement_id = i.statement_id AND o.conversion_id = i.conversion_id AND o.kind = i.kind
+  AND c.id = i.conversion_id AND i.statement_id = $1`, id); err != nil {
+		return 0, err
+	}
+	var gross int64
+	err := tx.QueryRow(ctx, `SELECT COALESCE(sum(amount), 0)::bigint FROM member_statement_items WHERE statement_id = $1`, id).Scan(&gross)
+	return gross, err
+}
+
+// POST /finance/member-statements/{id}/rates {campaign?, conversion_ids?, mode: percent|fixed|reset, value, note}
+// — Sửa hoa hồng for a whole campaign of the statement or the chosen cases, draft only. "reset" goes back to the
+// HUB's figures on the next Cập nhật case trong kỳ.
+func (s *Server) setMemberRates(w http.ResponseWriter, r *http.Request) {
+	if !s.financeGate(w, r) {
+		return
+	}
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var body struct {
+		Campaign string      `json:"campaign"`
+		Cases    []uuid.UUID `json:"conversion_ids"`
+		Mode     string      `json:"mode"`
+		Value    int64       `json:"value"`
+		Note     string      `json:"note"`
+	}
+	if err := platformhttp.Decode(r, &body); err != nil || (body.Campaign == "" && len(body.Cases) == 0) {
+		badRequest(w, r, "chọn chiến dịch hoặc case")
+		return
+	}
+	note := strings.TrimSpace(body.Note)
+	switch {
+	case body.Mode != "percent" && body.Mode != "fixed" && body.Mode != "reset":
+		badRequest(w, r, "chọn cách tính")
+		return
+	case body.Mode == "percent" && (body.Value < 0 || body.Value > 10000), body.Mode == "fixed" && (body.Value < 0 || body.Value > 1_000_000_000_000):
+		badRequest(w, r, "mức hoa hồng không hợp lệ")
+		return
+	case utf8.RuneCountInString(note) > 500:
+		badRequest(w, r, "lý do tối đa 500 ký tự")
+		return
+	}
+	ctx := r.Context()
+	tenant := s.tenantOf(r)
+	s.ensureMemberStatements(ctx)
+	actor, _ := platformhttp.UserID(ctx)
+	var touched int64
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var status string
+		var bps int
+		if err := tx.QueryRow(ctx, `SELECT status, tax_bps FROM member_statements WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, tenant, id).Scan(&status, &bps); err != nil {
+			return errMemberNotFound
+		}
+		if status != "draft" {
+			return errMemberLocked
+		}
+		target := `SELECT i.conversion_id, i.kind FROM member_statement_items i JOIN conversions c ON c.id = i.conversion_id JOIN campaigns cp ON cp.id = c.campaign_id
+WHERE i.statement_id = $1 AND (($2 <> '' AND upper(cp.slug) = upper($2)) OR i.conversion_id = ANY($3::uuid[]))`
+		var tag interface{ RowsAffected() int64 }
+		var err error
+		if body.Mode == "reset" {
+			tag, err = tx.Exec(ctx, `DELETE FROM member_statement_rates o USING (`+target+`) t WHERE o.statement_id = $1 AND o.conversion_id = t.conversion_id AND o.kind = t.kind`, id, body.Campaign, body.Cases)
+		} else {
+			tag, err = tx.Exec(ctx, `INSERT INTO member_statement_rates (statement_id, conversion_id, kind, mode, value, note, set_by)
+SELECT $1, t.conversion_id, t.kind, $4, $5, $6, $7 FROM (`+target+`) t
+ON CONFLICT (statement_id, conversion_id, kind) DO UPDATE SET mode = excluded.mode, value = excluded.value, note = excluded.note, set_by = excluded.set_by, set_at = now()`,
+				id, body.Campaign, body.Cases, body.Mode, body.Value, note, pgUUID(actor))
+		}
+		if err != nil {
+			return err
+		}
+		touched = tag.RowsAffected()
+		gross, err := applyMemberRates(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		tax, net := memberTax(gross, bps)
+		_, err = tx.Exec(ctx, `UPDATE member_statements SET gross = $2, tax = $3, net = $4, updated_at = now() WHERE id = $1`, id, gross, tax, net)
+		return err
+	})
+	switch {
+	case errors.Is(err, errMemberNotFound):
+		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", "không thấy đối soát")
+		return
+	case errors.Is(err, errMemberLocked):
+		badRequest(w, r, "đối soát đã chốt, mở chốt để sửa hoa hồng")
+		return
+	case err != nil:
+		writeInternal(w, r, err)
+		return
+	}
+	s.financeAudit(ctx, tenant, "finance.member.rate", id.String(), map[string]any{"campaign": body.Campaign, "cases": touched, "mode": body.Mode, "value": body.Value, "note": note})
+	platformhttp.WriteData(w, http.StatusOK, map[string]int64{"cases": touched})
+}
+
+var (
+	errMemberNotFound = errors.New("not found")
+	errMemberLocked   = errors.New("locked")
+)

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useQuery, useQueryClient } from "@tanstack/vue-query"
-import { ArrowLeft, Eye, Lock, LockOpen, Mail, Plus, RefreshCw } from "lucide-vue-next"
+import { ArrowLeft, Eye, Lock, LockOpen, Mail, Pencil, Plus, RefreshCw } from "lucide-vue-next"
 import BiSelect from "./BiSelect.vue"
 import BiPager from "./BiPager.vue"
 import BiSkeleton from "./BiSkeleton.vue"
@@ -15,7 +15,7 @@ import { day, full, monthLabel } from "~/lib/bi"
 // statement opens as a document with figures, tabs and the actions at the bottom: Chốt, Mở chốt, Gửi mail — mail goes
 // only when pressed. Backend member_statements.go.
 type Row = { id: string | null; publisher_id: string; name: string; code: string; email: string; no_tax: boolean; status: "none" | "draft" | "locked"; cases: number; gross: number; tax_bps: number; tax: number; net: number; note: string; locked_at: string | null; sent_at: string | null; sent_to: string; send_count: number; changed?: boolean; period?: string }
-type Case = { conversion_id: string; order: string; campaign_code: string; approved_at: string | null; sale_amount: number; kind: "own" | "share"; amount: number; part1: number; part2: number; due1: string | null; due2: string | null; settled: boolean }
+type Case = { conversion_id: string; order: string; campaign_code: string; approved_at: string | null; sale_amount: number; kind: "own" | "share"; amount: number; part1: number; part2: number; due1: string | null; due2: string | null; settled: boolean; rate_mode?: string; rate_value?: number; rate_note?: string }
 type Step = { at: string; label: string; by: string; detail: string }
 const KEY = "/api/v1/tenant/finance/member-statements"
 const client = useQueryClient()
@@ -102,6 +102,27 @@ watch(() => cur.value?.statement, (s) => { if (s) Object.assign(edit, { tax: Str
 const mailHtml = ref("")
 watch(openId, () => { mailHtml.value = ""; tab.value = "cases" })
 watch(tab, async (t) => { if (t === "mail" && !mailHtml.value && openId.value) { try { mailHtml.value = (await api<{ data: { html: string } }>(`${KEY}/${openId.value}/mail`)).data.html } catch (e) { toast({ tone: "error", title: errorMessage(e, "Không tải được mail") }) } } })
+// Sửa hoa hồng (owner, 2026-11-01: "cho phép sửa luôn trong bảng đối soát … set lại pdv hàng loạt cho chiến dịch đó"):
+// a whole campaign of the statement or the chosen cases, % of the order value or đồng per case, with a reason.
+const casePick = ref<string[]>([]), rating = ref(false)
+const rateForm = reactive({ scope: "campaign", campaign: "", mode: "percent", value: "", note: "" })
+watch(openId, () => { casePick.value = [] })
+const campaignsIn = computed(() => [...new Set((cur.value?.cases ?? []).map((c) => c.campaign_code))])
+const rateTargets = computed(() => (cur.value?.cases ?? []).filter((c) => (rateForm.scope === "campaign" ? c.campaign_code === rateForm.campaign : casePick.value.includes(c.conversion_id + c.kind))))
+const rateNum = computed(() => (rateForm.mode === "percent" ? Number(rateForm.value.replace(",", ".")) : Number(rateForm.value.replace(/\D/g, ""))) || 0)
+const rateAfter = computed(() => rateTargets.value.reduce((t, c) => t + (rateForm.mode === "percent" ? Math.round((c.sale_amount * rateNum.value) / 100) : rateForm.mode === "fixed" ? rateNum.value : c.amount), 0))
+const rateBefore = computed(() => rateTargets.value.reduce((t, c) => t + c.amount, 0))
+function startRate() { Object.assign(rateForm, { scope: casePick.value.length ? "picked" : "campaign", campaign: campaignsIn.value[0] || "", mode: "percent", value: "", note: "" }); rating.value = true }
+async function saveRate() {
+  const value = rateForm.mode === "percent" ? Math.round(rateNum.value * 100) : Math.round(rateNum.value)
+  if (rateForm.mode !== "reset" && !(value > 0)) return toast({ tone: "error", title: "Nhập mức hoa hồng" })
+  const ids = rateForm.scope === "picked" ? [...new Set(rateTargets.value.map((c) => c.conversion_id))] : []
+  await run(async () => {
+    const r = await api<{ data: { cases: number } }>(`${KEY}/${openId.value}/rates`, { method: "POST", body: { campaign: rateForm.scope === "campaign" ? rateForm.campaign : "", conversion_ids: ids, mode: rateForm.mode, value, note: rateForm.note.trim() } })
+    rating.value = false; casePick.value = []; mailHtml.value = ""; await reload()
+    toast({ tone: "success", title: `Đã sửa hoa hồng ${r.data.cases} case` })
+  })
+}
 async function saveTax() {
   const bps = Math.round(Number(edit.tax.replace(",", ".")) * 100)
   if (!(bps >= 0 && bps <= 10000)) return toast({ tone: "error", title: "Thuế TNCN từ 0 đến 100%" })
@@ -159,7 +180,7 @@ async function saveTax() {
         <div><button type="button" class="link-btn" @click="openId = ''"><ArrowLeft :size="14" /> Danh sách đối soát</button>
           <h2 class="ms-h2">{{ doc?.name || "…" }} <span class="bi-muted">/ {{ doc ? monthLabel(doc.period!) : "" }}</span></h2>
           <span v-if="doc" class="st" :class="STATUS[doc.status][1]">{{ STATUS[doc.status][0] }}</span> <small v-if="doc" class="bi-muted">{{ doc.code }} · {{ doc.email || "chưa có email" }}</small></div>
-        <div class="frm-inline"><button v-if="doc?.status === 'draft'" type="button" class="ghost-btn" :disabled="busy" @click="refreshDraft(doc!)"><RefreshCw :size="14" /> Cập nhật case trong kỳ</button><button type="button" class="link-btn" @click="tab = 'mail'"><Eye :size="14" /> Xem mail</button></div>
+        <div class="frm-inline"><button v-if="doc?.status === 'draft'" type="button" class="ghost-btn" :disabled="busy" @click="refreshDraft(doc!)"><RefreshCw :size="14" /> Cập nhật case trong kỳ</button><button v-if="doc?.status === 'draft'" type="button" class="pay-btn" :disabled="busy" @click="startRate"><Pencil :size="14" /> Sửa hoa hồng{{ casePick.length ? ` (${casePick.length} case)` : "" }}</button><button type="button" class="link-btn" @click="tab = 'mail'"><Eye :size="14" /> Xem mail</button></div>
       </header>
       <BiSkeleton v-if="detail.isPending.value" kind="report" />
       <template v-else-if="cur && doc">
@@ -172,10 +193,10 @@ async function saveTax() {
         </div>
         <nav class="bi-document-tabs"><button type="button" :class="{ 'is-on': tab === 'cases' }" @click="tab = 'cases'">Danh sách case <small>{{ cur.cases.length }}</small></button><button type="button" :class="{ 'is-on': tab === 'tax' }" @click="tab = 'tax'">Thuế & ghi chú</button><button type="button" :class="{ 'is-on': tab === 'mail' }" @click="tab = 'mail'">Mail gửi nhân sự</button><button type="button" :class="{ 'is-on': tab === 'history' }" @click="tab = 'history'">Lịch sử xử lý</button></nav>
         <div v-if="tab === 'cases'" class="v-scroll v-scroll--tall">
-          <table class="v-table v-table--sticky"><thead><tr><th>Mã đơn</th><th>Chiến dịch</th><th>Ngày duyệt</th><th>Loại</th><th class="n">Giá trị đơn</th><th class="n">Tỷ lệ nhận</th><th class="n">Kỳ 1 (tuần)</th><th class="n">Kỳ 2 (sau đối soát)</th><th class="n">Hoa hồng</th></tr></thead>
-            <tbody><tr v-for="c in cur.cases" :key="c.conversion_id + c.kind"><td>{{ c.order || c.conversion_id.slice(0, 8) }}<span v-if="c.settled" class="ms-paid">Đã chi</span></td><td>{{ c.campaign_code }}</td><td>{{ c.approved_at ? day(c.approved_at) : "—" }}</td><td>{{ c.kind === "share" ? "Quản lý" : "Của mình" }}</td><td class="n">{{ full(c.sale_amount) }}</td><td class="n">{{ rate(c.amount, c.sale_amount) }}</td><td class="n">{{ c.part1 ? full(c.part1) : "—" }}<small v-if="c.due1" class="ms-due">{{ due(c.due1) }}</small></td><td class="n">{{ c.part2 ? full(c.part2) : "—" }}<small v-if="c.part2 && c.due2" class="ms-due">{{ due(c.due2) }}</small></td><td class="n"><b>{{ full(c.amount) }}</b></td></tr>
-              <tr v-if="!cur.cases.length"><td colspan="9" class="v-empty">Không có case.</td></tr></tbody>
-            <tfoot><tr><td colspan="8">Tổng</td><td class="n">{{ full(doc.gross) }}</td></tr></tfoot></table>
+          <table class="v-table v-table--sticky"><thead><tr><th v-if="doc.status === 'draft'" /><th>Mã đơn</th><th>Chiến dịch</th><th>Ngày duyệt</th><th>Loại</th><th class="n">Giá trị đơn</th><th class="n">Tỷ lệ nhận</th><th class="n">Kỳ 1 (tuần)</th><th class="n">Kỳ 2 (sau đối soát)</th><th class="n">Hoa hồng</th></tr></thead>
+            <tbody><tr v-for="c in cur.cases" :key="c.conversion_id + c.kind"><td v-if="doc.status === 'draft'"><input v-model="casePick" type="checkbox" :value="c.conversion_id + c.kind" :aria-label="`Chọn ${c.order}`" /></td><td>{{ c.order || c.conversion_id.slice(0, 8) }}<span v-if="c.rate_mode" class="ms-hand" :title="c.rate_note || ''">Sửa tay</span><span v-else-if="c.settled" class="ms-paid">Đã chi</span></td><td>{{ c.campaign_code }}</td><td>{{ c.approved_at ? day(c.approved_at) : "—" }}</td><td>{{ c.kind === "share" ? "Quản lý" : "Của mình" }}</td><td class="n">{{ full(c.sale_amount) }}</td><td class="n">{{ rate(c.amount, c.sale_amount) }}</td><td class="n">{{ c.part1 ? full(c.part1) : "—" }}<small v-if="c.due1" class="ms-due">{{ due(c.due1) }}</small></td><td class="n">{{ c.part2 ? full(c.part2) : "—" }}<small v-if="c.part2 && c.due2" class="ms-due">{{ due(c.due2) }}</small></td><td class="n"><b>{{ full(c.amount) }}</b></td></tr>
+              <tr v-if="!cur.cases.length"><td colspan="10" class="v-empty">Không có case.</td></tr></tbody>
+            <tfoot><tr><td :colspan="doc.status === 'draft' ? 9 : 8">Tổng</td><td class="n">{{ full(doc.gross) }}</td></tr></tfoot></table>
         </div>
         <div v-else-if="tab === 'tax'" class="ms-tax">
           <fieldset :disabled="busy || doc.status !== 'draft'" class="frm"><label>Thuế TNCN (%)<input v-model="edit.tax" inputmode="decimal" /></label><label class="wide2">Ghi chú gửi kèm mail<input v-model="edit.note" maxlength="1000" placeholder="Hiện trong mail gửi nhân sự" /></label></fieldset>
@@ -193,6 +214,18 @@ async function saveTax() {
         </footer>
       </template>
     </section>
+
+    <BiDialog v-if="rating && doc" :title="`Sửa hoa hồng: ${doc.name} · ${monthLabel(doc.period!)}`" sub="Đặt lại mức hoa hồng ngay trong đối soát này (không phụ thuộc HUB hay trạng thái đã chi). Giữ nguyên khi bấm Cập nhật case trong kỳ; ghi vào Lịch sử xử lý." :busy="busy" @close="rating = false">
+      <div class="frm ms-rate">
+        <label>Áp dụng cho<BiSelect v-model="rateForm.scope" label="Áp dụng cho" :options="[{ value: 'campaign', label: 'Cả chiến dịch trong đối soát' }, ...(casePick.length ? [{ value: 'picked', label: `${casePick.length} case đã chọn` }] : [])]" /></label>
+        <label v-if="rateForm.scope === 'campaign'">Chiến dịch<BiSelect v-model="rateForm.campaign" label="Chiến dịch" :options="campaignsIn.map((c) => ({ value: c, label: c }))" /></label>
+        <label>Cách tính<BiSelect v-model="rateForm.mode" label="Cách tính" :options="[{ value: 'percent', label: '% giá trị đơn' }, { value: 'fixed', label: 'Số tiền mỗi case (đ)' }, { value: 'reset', label: 'Bỏ sửa tay, về theo HUB' }]" /></label>
+        <label v-if="rateForm.mode !== 'reset'">{{ rateForm.mode === "percent" ? "Mức (%)" : "Số tiền (đ)" }}<input v-model="rateForm.value" :inputmode="rateForm.mode === 'percent' ? 'decimal' : 'numeric'" :placeholder="rateForm.mode === 'percent' ? 'VD: 2,5' : 'VD: 220.000'" /></label>
+        <label class="wide">Lý do<input v-model="rateForm.note" maxlength="500" placeholder="VD: PDV SFINANCE tháng 8 theo khoán 2,5%" /></label>
+      </div>
+      <ul class="ms-prev"><li><span>Số case áp dụng</span><b>{{ rateTargets.length }}</b></li><li><span>Hoa hồng hiện tại</span><b>{{ full(rateBefore) }} đ</b></li><li v-if="rateForm.mode !== 'reset'"><span>Sau khi sửa</span><b>{{ full(rateAfter) }} đ</b></li></ul>
+      <template #actions><button type="button" class="ghost-btn" :disabled="busy" @click="rating = false">Hủy</button><button type="button" class="pay-btn" :disabled="busy || !rateTargets.length" @click="saveRate">{{ rateForm.mode === "reset" ? "Về theo HUB" : `Sửa ${rateTargets.length} case` }}</button></template>
+    </BiDialog>
 
     <BiDialog v-if="creating" wide title="Tạo đối soát nhân sự" sub="Chọn kỳ, rồi chọn người lập đối soát. Mỗi người một bản nháp: hoa hồng của mình và phần quản lý, Thuế TNCN 10% (người không trừ thuế 0%), Thực nhận. Chưa gửi mail nào." :busy="busy" @close="creating = false">
       <div class="frm ms-new"><label>Kỳ đối soát *<BiSelect v-model="newPeriod" label="Kỳ đối soát" :options="months.map((m) => ({ value: m, label: monthLabel(m) }))" /></label></div>
@@ -222,6 +255,9 @@ async function saveTax() {
 .ms-totals article { display: grid; gap: 8px; padding: 14px 16px; border: 1px solid #e1dfdd; }
 .ms-totals span { font-size: 11px; color: #605e5c; } .ms-totals b { font-size: 22px; font-weight: 600; } .ms-totals small { font-size: 11px; color: #605e5c; }
 .ms-due { display: block; color: #605e5c; font-size: 11px; }
+.ms-hand { margin-left: 6px; padding: 0 5px; border-radius: 2px; background: #FFF4CE; color: #8A6100; font-size: 11px; }
+.ms-rate { grid-template-columns: 1fr 1fr !important; } .ms-rate label.wide { grid-column: 1 / -1; }
+.ms-prev { list-style: none; margin: 12px 0 0; padding: 0; border: 1px solid #e1dfdd; } .ms-prev li { display: flex; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid #f3f2f1; font-size: 13px; } .ms-prev li:last-child { border-bottom: 0; }
 .ms-paid { margin-left: 6px; padding: 0 5px; border-radius: 2px; background: #DFF6DD; color: #107C10; font-size: 11px; }
 .ms-tax .frm { grid-template-columns: 200px 1fr !important; margin: 12px 0; }
 .ms-preview { width: 100%; height: 640px; border: 1px solid #e1dfdd; margin-top: 12px; }

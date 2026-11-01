@@ -304,6 +304,7 @@ func (s *Server) Handler() http.Handler {
 				r.Get("/finance/member-statements/{id}", s.getMemberStatement)
 				r.Put("/finance/member-statements/{id}", s.updateMemberStatement)
 				r.Get("/finance/member-statements/{id}/mail", s.previewMemberMail)
+				r.Post("/finance/member-statements/{id}/rates", s.setMemberRates)
 				r.Get("/finance/statements", s.listStatements)
 				r.Post("/finance/statements", s.createStatement)
 				r.Get("/finance/statements/{id}/items", s.statementItems)
