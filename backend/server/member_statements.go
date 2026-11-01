@@ -55,6 +55,15 @@ func (s *Server) ensureMemberStatements(ctx context.Context) {
   conversion_id uuid NOT NULL REFERENCES conversions(id) ON DELETE CASCADE, kind text NOT NULL DEFAULT 'own',
   mode text NOT NULL CHECK (mode IN ('percent','fixed')), value bigint NOT NULL CHECK (value >= 0), note text NOT NULL DEFAULT '',
   set_by uuid, set_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (statement_id, conversion_id, kind))`,
+		// Cách chi per case (owner, 2026-11-01: "được phép sửa tay từng case … chi đủ hay tuần"): '' = the payout plan's
+		// parts, full = all at once, split = kỳ 1 first_bps of the case's commission, the rest after the statement.
+		// mode keep = the commission stays as the price tables give it, only the way it is paid changes.
+		`ALTER TABLE member_statement_rates ADD COLUMN IF NOT EXISTS pay text NOT NULL DEFAULT ''`,
+		`ALTER TABLE member_statement_rates ADD COLUMN IF NOT EXISTS first_bps int NOT NULL DEFAULT 0`,
+		`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'member_statement_rates_mode_check' AND pg_get_constraintdef(oid) LIKE '%keep%') THEN
+  ALTER TABLE member_statement_rates DROP CONSTRAINT IF EXISTS member_statement_rates_mode_check;
+  ALTER TABLE member_statement_rates ADD CONSTRAINT member_statement_rates_mode_check CHECK (mode IN ('percent','fixed','keep'));
+END IF; END $$`,
 	} {
 		if _, err := s.pool.Exec(ctx, q); err != nil {
 			s.log.Warn("member statements schema", "err", err)
@@ -91,6 +100,8 @@ type memberCase struct {
 	RateMode  string `json:"rate_mode,omitempty"`
 	RateValue int64  `json:"rate_value,omitempty"`
 	RateNote  string `json:"rate_note,omitempty"`
+	Pay       string `json:"pay,omitempty"`
+	FirstBps  int64  `json:"first_bps,omitempty"`
 }
 
 // memberEarnings: what each person gets on each order of the month, worked out from the Khoán / Chia hoa hồng tables
@@ -420,9 +431,9 @@ FROM member_statements ms JOIN publishers p ON p.id = ms.publisher_id WHERE ms.t
 
 func (s *Server) memberStatementCases(ctx context.Context, id uuid.UUID) ([]memberCase, error) {
 	rows, err := s.pool.Query(ctx, `SELECT c.id, COALESCE(c.external_order_id,''), upper(cp.slug), c.approved_at, COALESCE(c.sale_amount,0)::bigint, i.kind, i.amount,
-  CASE WHEN o.mode IS NULL THEN i.part1 ELSE 0 END, CASE WHEN o.mode IS NULL THEN i.part2 ELSE 0 END, i.due1, i.due2,
+  i.part1, i.part2, i.due1, i.due2,
   EXISTS (SELECT 1 FROM earnings e WHERE e.conversion_id = c.id AND e.publisher_id = ms.publisher_id AND e.status = 'settled'),
-  COALESCE(o.mode, ''), COALESCE(o.value, 0), COALESCE(o.note, '')
+  COALESCE(o.mode, ''), COALESCE(o.value, 0), COALESCE(o.note, ''), COALESCE(o.pay, ''), COALESCE(o.first_bps, 0)
 FROM member_statement_items i JOIN member_statements ms ON ms.id = i.statement_id
 LEFT JOIN member_statement_rates o ON o.statement_id = i.statement_id AND o.conversion_id = i.conversion_id AND o.kind = i.kind
 JOIN conversions c ON c.id = i.conversion_id JOIN campaigns cp ON cp.id = c.campaign_id
@@ -434,7 +445,7 @@ WHERE i.statement_id = $1 ORDER BY c.approved_at, c.id`, id)
 	out := []memberCase{}
 	for rows.Next() {
 		var c memberCase
-		if err := rows.Scan(&c.ID, &c.Order, &c.Campaign, &c.Approved, &c.Sale, &c.Kind, &c.Amount, &c.Part1, &c.Part2, &c.Due1, &c.Due2, &c.Settled, &c.RateMode, &c.RateValue, &c.RateNote); err != nil {
+		if err := rows.Scan(&c.ID, &c.Order, &c.Campaign, &c.Approved, &c.Sale, &c.Kind, &c.Amount, &c.Part1, &c.Part2, &c.Due1, &c.Due2, &c.Settled, &c.RateMode, &c.RateValue, &c.RateNote, &c.Pay, &c.FirstBps); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -529,8 +540,16 @@ WHERE a.tenant_id = $1 AND a.target = $2 AND a.action LIKE 'finance.member.%' OR
 				st.Detail = fmt.Sprintf("%s: %v%% giá trị đơn", what, m["value"].(float64)/100)
 			case "fixed":
 				st.Detail = fmt.Sprintf("%s: %s đ / case", what, groupThousands(int64(m["value"].(float64))))
+			case "keep":
+				st.Detail = what + ": hoa hồng theo bảng Khoán"
 			default:
-				st.Detail = what + ": về theo HUB"
+				st.Detail = what + ": về theo bảng Khoán"
+			}
+			switch m["pay"] {
+			case "full":
+				st.Detail += " · chi đủ một lần"
+			case "split":
+				st.Detail += fmt.Sprintf(" · kỳ 1 %v%% hoa hồng, còn lại sau đối soát", m["first_bps"].(float64)/100)
 			}
 			st.Detail += fmt.Sprintf(" · %v case", m["cases"])
 			if n, _ := m["note"].(string); n != "" {
@@ -806,9 +825,16 @@ func memberStatementMail(f mailFrame, m memberStatementRow, period string, cases
 
 // applyMemberRates puts the hand-set rates of a statement on its items and returns the new total.
 func applyMemberRates(ctx context.Context, tx pgx.Tx, id uuid.UUID) (int64, error) {
-	if _, err := tx.Exec(ctx, `UPDATE member_statement_items i SET amount = CASE o.mode WHEN 'percent' THEN (COALESCE(c.sale_amount,0) * o.value + 5000) / 10000 ELSE o.value END
-FROM member_statement_rates o, conversions c WHERE o.statement_id = i.statement_id AND o.conversion_id = i.conversion_id AND o.kind = i.kind
-  AND c.id = i.conversion_id AND i.statement_id = $1`, id); err != nil {
+	// New amount first, then its two parts: all at once, kỳ 1 a share of it, or the plan's own split kept in proportion.
+	if _, err := tx.Exec(ctx, `UPDATE member_statement_items i SET amount = n.amount, part1 = n.p1, part2 = n.amount - n.p1
+FROM (SELECT i2.statement_id, i2.conversion_id, i2.kind, v.amount,
+    CASE o.pay WHEN 'full' THEN v.amount WHEN 'split' THEN (v.amount * o.first_bps + 5000) / 10000
+      ELSE CASE WHEN i2.amount > 0 THEN (v.amount * i2.part1 + i2.amount / 2) / i2.amount ELSE v.amount END END AS p1
+  FROM member_statement_items i2 JOIN member_statement_rates o ON o.statement_id = i2.statement_id AND o.conversion_id = i2.conversion_id AND o.kind = i2.kind
+  JOIN conversions c ON c.id = i2.conversion_id
+  CROSS JOIN LATERAL (SELECT CASE o.mode WHEN 'percent' THEN (COALESCE(c.sale_amount,0) * o.value + 5000) / 10000 WHEN 'fixed' THEN o.value ELSE i2.amount END AS amount) v
+  WHERE i2.statement_id = $1) n
+WHERE i.statement_id = n.statement_id AND i.conversion_id = n.conversion_id AND i.kind = n.kind`, id); err != nil {
 		return 0, err
 	}
 	var gross int64
@@ -830,8 +856,10 @@ func (s *Server) setMemberRates(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Campaign string      `json:"campaign"`
 		Cases    []uuid.UUID `json:"conversion_ids"`
-		Mode     string      `json:"mode"`
+		Mode     string      `json:"mode"` // percent | fixed | keep | reset
 		Value    int64       `json:"value"`
+		Pay      string      `json:"pay"`       // '' (lịch chi) | full | split
+		FirstBps int64       `json:"first_bps"` // split: kỳ 1 share of the case's commission
 		Note     string      `json:"note"`
 	}
 	if err := platformhttp.Decode(r, &body); err != nil || (body.Campaign == "" && len(body.Cases) == 0) {
@@ -840,8 +868,9 @@ func (s *Server) setMemberRates(w http.ResponseWriter, r *http.Request) {
 	}
 	note := strings.TrimSpace(body.Note)
 	switch {
-	case body.Mode != "percent" && body.Mode != "fixed" && body.Mode != "reset":
-		badRequest(w, r, "chọn cách tính")
+	case body.Mode != "percent" && body.Mode != "fixed" && body.Mode != "keep" && body.Mode != "reset",
+		body.Pay != "" && body.Pay != "full" && body.Pay != "split", body.Pay == "split" && (body.FirstBps < 0 || body.FirstBps > 10000):
+		badRequest(w, r, "chọn cách tính hoa hồng và cách chi")
 		return
 	case body.Mode == "percent" && (body.Value < 0 || body.Value > 10000), body.Mode == "fixed" && (body.Value < 0 || body.Value > 1_000_000_000_000):
 		badRequest(w, r, "mức hoa hồng không hợp lệ")
@@ -871,10 +900,10 @@ WHERE i.statement_id = $1 AND (($2 <> '' AND upper(cp.slug) = upper($2)) OR i.co
 		if body.Mode == "reset" {
 			tag, err = tx.Exec(ctx, `DELETE FROM member_statement_rates o USING (`+target+`) t WHERE o.statement_id = $1 AND o.conversion_id = t.conversion_id AND o.kind = t.kind`, id, body.Campaign, body.Cases)
 		} else {
-			tag, err = tx.Exec(ctx, `INSERT INTO member_statement_rates (statement_id, conversion_id, kind, mode, value, note, set_by)
-SELECT $1, t.conversion_id, t.kind, $4, $5, $6, $7 FROM (`+target+`) t
-ON CONFLICT (statement_id, conversion_id, kind) DO UPDATE SET mode = excluded.mode, value = excluded.value, note = excluded.note, set_by = excluded.set_by, set_at = now()`,
-				id, body.Campaign, body.Cases, body.Mode, body.Value, note, pgUUID(actor))
+			tag, err = tx.Exec(ctx, `INSERT INTO member_statement_rates (statement_id, conversion_id, kind, mode, value, note, set_by, pay, first_bps)
+SELECT $1, t.conversion_id, t.kind, $4, $5, $6, $7, $8, $9 FROM (`+target+`) t
+ON CONFLICT (statement_id, conversion_id, kind) DO UPDATE SET mode = excluded.mode, value = excluded.value, note = excluded.note, set_by = excluded.set_by, set_at = now(), pay = excluded.pay, first_bps = excluded.first_bps`,
+				id, body.Campaign, body.Cases, body.Mode, body.Value, note, pgUUID(actor), body.Pay, body.FirstBps)
 		}
 		if err != nil {
 			return err
@@ -899,7 +928,13 @@ ON CONFLICT (statement_id, conversion_id, kind) DO UPDATE SET mode = excluded.mo
 		writeInternal(w, r, err)
 		return
 	}
-	s.financeAudit(ctx, tenant, "finance.member.rate", id.String(), map[string]any{"campaign": body.Campaign, "cases": touched, "mode": body.Mode, "value": body.Value, "note": note})
+	// Worked out again from the price tables with every hand-set case on top, so "keep" and "reset" are exact at once.
+	{
+		if m, period, err := s.memberStatement(ctx, tenant, id); err == nil {
+			_, _ = s.buildMemberStatements(ctx, tenant, period, []uuid.UUID{m.Publisher}, actor, false)
+		}
+	}
+	s.financeAudit(ctx, tenant, "finance.member.rate", id.String(), map[string]any{"campaign": body.Campaign, "cases": touched, "mode": body.Mode, "value": body.Value, "pay": body.Pay, "first_bps": body.FirstBps, "note": note})
 	platformhttp.WriteData(w, http.StatusOK, map[string]int64{"cases": touched})
 }
 

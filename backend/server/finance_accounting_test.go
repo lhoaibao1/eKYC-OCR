@@ -658,6 +658,18 @@ func TestFinanceAccountingPaginationVATTaxAndPublisherAssignment(t *testing.T) {
 	if err := s.pool.QueryRow(ctx, `SELECT COALESCE(sum(CASE WHEN c.campaign_id=$2 THEN (COALESCE(c.sale_amount,0)*300+5000)/10000 ELSE i.amount END),0) FROM member_statement_items i JOIN conversions c ON c.id=i.conversion_id WHERE i.statement_id=$1`, *ms.ID, camp).Scan(&want); err != nil || rated.Gross != want || want == 0 {
 		t.Fatalf("hand-set rate not applied / kept: %d want %d (%v)", rated.Gross, want, err)
 	}
+	// One case by hand: kept at the price tables' amount, paid half in kỳ 1 and the rest after the statement.
+	var oneCase uuid.UUID
+	_ = s.pool.QueryRow(ctx, `SELECT conversion_id FROM member_statement_items WHERE statement_id=$1 LIMIT 1`, *ms.ID).Scan(&oneCase)
+	call(s.setMemberRates, request(admin, "POST", "/", map[string]any{"conversion_ids": []uuid.UUID{oneCase}, "mode": "fixed", "value": 1000, "pay": "split", "first_bps": 5000, "note": "chia đôi"}, *ms.ID), 200)
+	var a1, p1, p2 int64
+	if err := s.pool.QueryRow(ctx, `SELECT amount, part1, part2 FROM member_statement_items WHERE statement_id=$1 AND conversion_id=$2`, *ms.ID, oneCase).Scan(&a1, &p1, &p2); err != nil || a1 != 1000 || p1 != 500 || p2 != 500 {
+		t.Fatal("per-case split", a1, p1, p2, err)
+	}
+	call(s.setMemberRates, request(admin, "POST", "/", map[string]any{"conversion_ids": []uuid.UUID{oneCase}, "mode": "keep", "pay": "full"}, *ms.ID), 200)
+	if err := s.pool.QueryRow(ctx, `SELECT amount, part1, part2 FROM member_statement_items WHERE statement_id=$1 AND conversion_id=$2`, *ms.ID, oneCase).Scan(&a1, &p1, &p2); err != nil || p1 != a1 || p2 != 0 {
+		t.Fatal("per-case full", a1, p1, p2, err)
+	}
 	if d := call(s.getMemberStatement, request(admin, "GET", "/", nil, *ms.ID), 200).Body.String(); !strings.Contains(d, "Sửa hoa hồng") || !strings.Contains(d, `"rate_mode":"percent"`) {
 		t.Fatal("rate history", d)
 	}
