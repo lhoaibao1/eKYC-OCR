@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useQuery, useQueryClient } from "@tanstack/vue-query"
-import { ChevronDown, ChevronLeft, ChevronRight, Download, Filter, LogOut, Maximize2, MoreHorizontal, RefreshCw, RotateCcw, Search, Trash2, LayoutDashboard, FolderKanban, UserPlus, Table2, ArrowDownToLine, FileCheck2, Hourglass, ReceiptText, History as HistoryIcon, Banknote, ListTree, CalendarClock, Settings as SettingsIcon, UserCheck } from "lucide-vue-next"
+import { ChevronDown, ChevronLeft, ChevronRight, Download, Filter, LogOut, Maximize2, MoreHorizontal, RefreshCw, RotateCcw, Search, Trash2, LayoutDashboard, FolderKanban, UserPlus, Table2, ArrowDownToLine, FileCheck2, Hourglass, ReceiptText, History as HistoryIcon, Banknote, ListTree, CalendarClock, Settings as SettingsIcon, UserCheck, Percent } from "lucide-vue-next"
 import { statusColorHex } from "~/composables/useOrderStatuses"
 import { api } from "~/lib/api/client"
 import { errorMessage } from "~/lib/feedback"
@@ -20,6 +20,7 @@ import BiSkeleton from "~/components/bi/BiSkeleton.vue"
 import BiPayoutPlans from "~/components/bi/BiPayoutPlans.vue"
 import BiOrders from "~/components/bi/BiOrders.vue"
 import BiMemberStatements from "~/components/bi/BiMemberStatements.vue"
+import BiCommissionTable from "~/components/bi/BiCommissionTable.vue"
 import BiReceipts from "~/components/bi/BiReceipts.vue"
 import BiStatements from "~/components/bi/BiStatements.vue"
 import { exportReconciliation } from "~/lib/reconciliation"
@@ -80,7 +81,7 @@ const PAGES = computed(() => [
     { key: "lich-su", icon: HistoryIcon, label: "Lịch sử phân bổ" },
 
   ] : []),
-  ...(canManage.value?[{key:"doi-soat-tv",icon:UserCheck,label:"Đối soát thành viên",group:"Chi cho thành viên"}]:[]),
+  ...(canManage.value?[{key:"doi-soat-tv",icon:UserCheck,label:"Đối soát thành viên",group:"Chi cho thành viên"},{key:"bang-hoa-hong",icon:Percent,label:"Bảng hoa hồng"}]:[]),
   ...(feature("doi_soat_ketoan")&&(canManage.value||data.value?.can_make_orders||data.value?.can_approve_orders)?[{key:"lenh-chi",icon:Banknote,label:"Lệnh chi",...(canManage.value?{}:{group:"Chi cho thành viên"})}]:[]),
   ...(canManage.value?[{key:"lich-chi",icon:CalendarClock,label:"Lịch chi hoa hồng",...(feature("doi_soat_ketoan")&&(canManage.value||data.value?.can_make_orders||data.value?.can_approve_orders)?{}:{group:"Chi cho thành viên"})}]:[]),
   // Cài đặt of the app itself (owner, 2026-10-31: "k muốn liên quan gì đến cái HUB … cho thêm cài đặt này kia").
@@ -510,6 +511,7 @@ async function removePayment(p: Payment) {
           <BiStatements v-else-if="page === 'bien-ban'" />
           <BiAging v-else-if="page === 'cong-no'" />
           <BiMemberStatements v-else-if="page === 'doi-soat-tv'" />
+          <BiCommissionTable v-else-if="page === 'bang-hoa-hong'" />
           <BiOrders v-else-if="page === 'lenh-chi'" />
           <BiSettings v-else-if="page === 'cai-dat'" :can-appearance="canSettings" :can-orders="canManage && canSettings" />
           <BiConversions v-else-if="page === 'conversion'" :campaigns="(data?.campaigns ?? []).map((x) => ({ code: x.code, name: x.name }))" />

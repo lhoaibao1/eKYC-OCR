@@ -537,6 +537,7 @@ func (s *Server) putCommissionSplit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.recomputeAfterPricing(tenant, []uuid.UUID{campaign})
+	s.notifyPricingChanged(r, []uuid.UUID{campaign})
 	s.getCommissionSplit(w, r)
 }
 
@@ -580,6 +581,7 @@ func (s *Server) putCommissionSplitBulk(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	s.recomputeAfterPricing(tenant, []uuid.UUID{body.Campaign})
+	s.notifyPricingChanged(r, []uuid.UUID{body.Campaign})
 	if len(problems) > 0 {
 		platformhttp.WriteError(w, r, http.StatusUnprocessableEntity, "validation", "Chưa lưu được: "+strings.Join(problems, "; "))
 		return

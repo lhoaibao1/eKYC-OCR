@@ -275,6 +275,7 @@ func (s *Server) putMemberPricing(w http.ResponseWriter, r *http.Request) {
 		touched = append(touched, ch.Campaign)
 	}
 	s.recomputeAfterPricing(tenant, touched)
+	s.notifyPricingChanged(r, touched)
 	s.writeMemberPricing(w, r, member, problems)
 }
 
@@ -368,5 +369,6 @@ func (s *Server) putPricingBulk(w http.ResponseWriter, r *http.Request) {
 		touched = append(touched, ch.Campaign)
 	}
 	s.recomputeAfterPricing(tenant, touched)
+	s.notifyPricingChanged(r, touched)
 	platformhttp.WriteData(w, http.StatusOK, map[string]any{"members": len(body.Members), "problems": all})
 }

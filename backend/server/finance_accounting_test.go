@@ -604,6 +604,11 @@ func TestFinanceAccountingPaginationVATTaxAndPublisherAssignment(t *testing.T) {
 			t.Fatalf("member statement detail lacks %q: %s", want, d)
 		}
 	}
+	// Bảng hoa hồng: the HUB's campaign rates, read live, admin only.
+	if ct := call(s.commissionTable, request(admin, "GET", "/", nil, uuid.Nil), 200).Body.String(); !strings.Contains(ct, `"partner_rate":{"kind":"fixed","amount":1000}`) {
+		t.Fatal("commission table", ct)
+	}
+	call(s.commissionTable, request(viewer, "GET", "/", nil, uuid.Nil), 403)
 	if p := call(s.previewMemberMail, request(admin, "GET", "/", nil, *ms.ID), 200).Body.String(); !strings.Contains(p, "Thực nhận") || !strings.Contains(p, groupThousands(ms.Gross)+" đ") {
 		t.Fatal("mail preview", p)
 	}
