@@ -282,6 +282,7 @@ func (s *Server) Handler() http.Handler {
 				r.Post("/reconcile/assign", s.assignReconcilePublisher)
 				r.Get("/reconcile/payments", s.listPartnerPayments)
 				r.Get("/reconcile/cases/{id}/history", s.reconcileCaseHistory)
+				r.Get("/reconcile/cases/{id}/assignments", s.caseAssignments)
 				r.Get("/reconcile/conversions", s.reconcileConversions)
 				r.Post("/reconcile/conversions", s.createManualCase)
 				r.Post("/reconcile/payments", s.recordPartnerPayments)

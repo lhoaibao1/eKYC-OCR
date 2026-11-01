@@ -11,6 +11,11 @@ type Step = { at: string; source: "hub" | "partner"; status?: string; biz_status
 const props = defineProps<{ id: string; title: string; fields: { label: string; value: string }[] }>()
 const emit = defineEmits<{ close: [] }>()
 const hist = useQuery({ queryKey: computed(() => ["/api/v1/tenant/reconcile/cases", props.id, "history"]), queryFn: () => api<{ data: Step[] }>(`/api/v1/tenant/reconcile/cases/${props.id}/history`) })
+// Lịch sử gán Publisher (owner, 2026-11-01: "cũng không có lịch sử gán gì luôn à?"): each time the case was given or
+// moved to a Publisher, with who did it and why (GET /reconcile/cases/{id}/assignments).
+type Move = { at: string; from: string; from_code: string; to: string; to_code: string; reason: string; by: string }
+const moves = useQuery({ queryKey: computed(() => ["/api/v1/tenant/reconcile/cases", props.id, "assignments"]), queryFn: () => api<{ data: Move[] }>(`/api/v1/tenant/reconcile/cases/${props.id}/assignments`) })
+const movesDesc = computed(() => [...(moves.data.value?.data ?? [])].reverse())
 const statuses = useOrderStatuses()
 const steps = computed(() => [...(hist.data.value?.data ?? [])].sort((a, b) => b.at.localeCompare(a.at)))
 const when = (iso: string) => new Date(iso).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit", year: "numeric" })
@@ -26,6 +31,14 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey))
     <header class="cd__h"><div><small>Chi tiết case</small><h3>{{ title }}</h3></div><button type="button" class="cd__x" aria-label="Đóng" @click="emit('close')"><X :size="16" /></button></header>
     <div class="cd__body">
       <dl class="cd__f"><template v-for="f in fields" :key="f.label"><dt>{{ f.label }}</dt><dd>{{ f.value || "—" }}</dd></template></dl>
+      <h4>Lịch sử gán Publisher</h4>
+      <p v-if="moves.data.value && !movesDesc.length" class="bi-muted">Chưa gán / gán lại lần nào trên Đối soát.</p>
+      <ol v-else class="cd__tl">
+        <li v-for="(m, i) in movesDesc" :key="i" style="--tone: #118DFF">
+          <b>{{ m.from ? `${m.from} → ${m.to}` : `Gán cho ${m.to}` }}<small v-if="m.to_code" class="bi-muted"> {{ m.to_code }}</small></b>
+          <span class="bi-muted">{{ when(m.at) }} · {{ m.by || "—" }}<template v-if="m.reason"> · {{ m.reason }}</template></span>
+        </li>
+      </ol>
       <h4>Lịch sử xử lý</h4>
       <p v-if="hist.isError.value" class="bi-notice is-error" role="alert">{{ (hist.error.value as Error).message }}</p>
       <p v-else-if="hist.data.value && !steps.length" class="bi-muted">Chưa có bước xử lý nào được ghi.</p>

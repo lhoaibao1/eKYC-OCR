@@ -30,7 +30,9 @@ func statementVAT(amount int64, mode string, bps int64) vatAmounts {
 		v := proportional(bps, 10000)
 		return vatAmounts{amount, v, amount + v}
 	case "inclusive":
-		v := proportional(bps, 10000+bps)
+		// Số tiền đã gồm VAT (owner, 2026-11-01: "13tr đã bao VAT lấy 13tr*10% = 1.3tr rồi lấy 13tr − 1.3tr"): VAT is
+		// the rate of the amount itself, taken off it — not the amount ÷ (1 + rate).
+		v := proportional(bps, 10000)
 		return vatAmounts{amount - v, v, amount}
 	default:
 		return vatAmounts{amount, 0, amount}

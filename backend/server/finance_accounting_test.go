@@ -21,7 +21,7 @@ func TestStatementVATIntegerAmounts(t *testing.T) {
 		amount                 int64
 		mode                   string
 		rate, base, vat, total int64
-	}{{100000, "none", 0, 100000, 0, 100000}, {100000, "exclusive", 800, 100000, 8000, 108000}, {108000, "inclusive", 800, 100000, 8000, 108000}, {3, "exclusive", 5000, 3, 2, 5}, {9_000_000_000_000_000, "exclusive", 10000, 9_000_000_000_000_000, 9_000_000_000_000_000, 18_000_000_000_000_000}} {
+	}{{100000, "none", 0, 100000, 0, 100000}, {100000, "exclusive", 800, 100000, 8000, 108000}, {108000, "inclusive", 800, 99360, 8640, 108000}, {13000000, "inclusive", 1000, 11700000, 1300000, 13000000}, {13000000, "exclusive", 1000, 13000000, 1300000, 14300000}, {3, "exclusive", 5000, 3, 2, 5}, {9_000_000_000_000_000, "exclusive", 10000, 9_000_000_000_000_000, 9_000_000_000_000_000, 18_000_000_000_000_000}} {
 		got := statementVAT(tc.amount, tc.mode, tc.rate)
 		if got.Base != tc.base || got.VAT != tc.vat || got.Total != tc.total {
 			t.Fatal(tc, got)
@@ -275,10 +275,20 @@ func TestFinanceAccountingPaginationVATTaxAndPublisherAssignment(t *testing.T) {
 	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM earnings WHERE conversion_id=$1`, ids[0]).Scan(&earnings); err != nil || earnings != 1 {
 		t.Fatal("duplicate assignment credited twice", earnings, err)
 	}
-	call(s.assignReconcilePublisher, request(admin, "POST", "/", map[string]any{"publisher_id": admin.pub, "conversion_ids": []uuid.UUID{ids[1], ids[0]}}, uuid.Nil), 409)
+	// Moving a case that already has a Publisher needs a reason (owner, 2026-11-01); nothing is kept from a refused batch.
+	call(s.assignReconcilePublisher, request(admin, "POST", "/", map[string]any{"publisher_id": admin.pub, "conversion_ids": []uuid.UUID{ids[1], ids[0]}}, uuid.Nil), 400)
 	var null bool
 	if err := s.pool.QueryRow(ctx, `SELECT publisher_id IS NULL FROM conversions WHERE id=$1`, ids[1]).Scan(&null); err != nil || !null {
 		t.Fatal("failed bulk assignment partially committed", null, err)
+	}
+	call(s.assignReconcilePublisher, request(admin, "POST", "/", map[string]any{"publisher_id": admin.pub, "conversion_ids": ids[:1], "reason": "Gán nhầm người"}, uuid.Nil), 200)
+	var owner uuid.UUID
+	if err := s.pool.QueryRow(ctx, `SELECT publisher_id FROM earnings WHERE conversion_id=$1 AND kind='own'`, ids[0]).Scan(&owner); err != nil || owner != admin.pub {
+		t.Fatal("commission did not follow the new Publisher", owner, err)
+	}
+	call(s.assignReconcilePublisher, request(admin, "POST", "/", map[string]any{"publisher_id": viewer.pub, "conversion_ids": ids[:1], "reason": "Trả lại"}, uuid.Nil), 200)
+	if h := call(s.caseAssignments, request(admin, "GET", "/", nil, ids[0]), 200).Body.String(); !strings.Contains(h, "Gán nhầm người") || !strings.Contains(h, "Trả lại") || strings.Count(h, `"at"`) != 3 {
+		t.Fatal("assignment history", h)
 	}
 	exec(`INSERT INTO wallet_credits(tenant_id,publisher_id,period,gross,tax,amount,idempotency_key) VALUES($1,$2,$3,10000,1000,10000,$4)`, tenant, viewer.pub, month, uuid.NewString())
 	exec(`INSERT INTO withdrawals(tenant_id,publisher_id,amount,tax,status,bank_name,bank_account_number,bank_account_name,decided_at) VALUES($1,$2,3000,300,'paid','Bank','123','Test',$3)`, tenant, viewer.pub, at)
@@ -533,13 +543,13 @@ func TestFinanceAccountingPaginationVATTaxAndPublisherAssignment(t *testing.T) {
 		}
 	}
 	// A "đã giải ngân" (paid) case is not money from the partner, and a figure that includes VAT is received after
-	// its VAT: 3 300 đ VAT included (10 %) comes in as 3 000 đ, the paid case not taken off.
+	// its VAT: 3 300 đ VAT included (10 % of 3 300 = 330, owner 2026-11-01) comes in as 2 970 đ, the paid case not taken off.
 	stR, cPaid, cOpen := uuid.New(), uuid.New(), uuid.New()
 	exec(`INSERT INTO conversions(id,tenant_id,campaign_id,project_id,external_order_id,status,sale_amount,advertiser_payout,publisher_commission,network_revenue,approved_at,created_at) VALUES($1,$2,$3,$4,'RCV-PAID','paid',1,1000,0,0,$5,$5),($6,$2,$3,$4,'RCV-OPEN','approved',1,2000,0,0,$5,$5)`, cPaid, tenant, camp, project, prev, cOpen)
 	exec(`INSERT INTO finance_statements(id,tenant_id,advertiser_id,period,status,our_amount,partner_amount,vat_mode,vat_rate_bps) VALUES($1,$2,$3,'2001-01','confirmed',3000,3300,'inclusive',1000)`, stR, tenant, adv)
 	exec(`INSERT INTO finance_statement_items(statement_id,conversion_id,owed) VALUES($1,$2,1000),($1,$3,2000)`, stR, cPaid, cOpen)
 	rcv := call(s.receiveStatement, request(admin, "POST", "/", map[string]any{"bank_ref": "RCV-1"}, stR), 201)
-	if !strings.Contains(rcv.Body.String(), `"amount":3000`) || !strings.Contains(rcv.Body.String(), `"vat_amount":0`) {
+	if !strings.Contains(rcv.Body.String(), `"amount":2970`) || !strings.Contains(rcv.Body.String(), `"vat_amount":0`) {
 		t.Fatal("paid case counted as received", rcv.Body.String())
 	}
 	var rcvID struct {
