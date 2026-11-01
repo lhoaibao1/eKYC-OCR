@@ -329,17 +329,27 @@ func (s *Server) makeMemberStatements(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	s.ensureMemberStatements(ctx)
 	tenant := s.tenantOf(r)
-	live, err := s.memberEarnings(ctx, tenant, body.Period)
+	actor, _ := platformhttp.UserID(ctx)
+	made, err := s.buildMemberStatements(ctx, tenant, body.Period, body.Pubs, actor, true)
 	if err != nil {
 		writeInternal(w, r, err)
 		return
 	}
+	platformhttp.WriteData(w, http.StatusOK, map[string]int{"made": made})
+}
+
+// buildMemberStatements makes or brings up to date the drafts of a month from the Khoán / Chia tables (all people
+// with commission, or only pubs); locked ones stay as they are.
+func (s *Server) buildMemberStatements(ctx context.Context, tenant uuid.UUID, period string, pubs []uuid.UUID, actor uuid.UUID, audit bool) (int, error) {
+	live, err := s.memberEarnings(ctx, tenant, period)
+	if err != nil {
+		return 0, err
+	}
 	want := map[uuid.UUID]bool{}
-	for _, p := range body.Pubs {
+	for _, p := range pubs {
 		want[p] = true
 	}
 	noTax := s.lite.noTaxMembers(ctx, tenant)
-	actor, _ := platformhttp.UserID(ctx)
 	made := 0
 	for pub, cases := range live {
 		if len(want) > 0 && !want[pub] {
@@ -353,14 +363,14 @@ func (s *Server) makeMemberStatements(w http.ResponseWriter, r *http.Request) {
 			var id uuid.UUID
 			var status string
 			var bps int
-			err := tx.QueryRow(ctx, `SELECT id, status, tax_bps FROM member_statements WHERE tenant_id = $1 AND publisher_id = $2 AND period = $3 FOR UPDATE`, tenant, pub, body.Period).Scan(&id, &status, &bps)
+			err := tx.QueryRow(ctx, `SELECT id, status, tax_bps FROM member_statements WHERE tenant_id = $1 AND publisher_id = $2 AND period = $3 FOR UPDATE`, tenant, pub, period).Scan(&id, &status, &bps)
 			if errors.Is(err, pgx.ErrNoRows) {
 				bps = 1000
 				if noTax[pub] {
 					bps = 0
 				}
 				if err := tx.QueryRow(ctx, `INSERT INTO member_statements (tenant_id, publisher_id, period, tax_bps, created_by) VALUES ($1,$2,$3,$4,$5) RETURNING id, status`,
-					tenant, pub, body.Period, bps, pgUUID(actor)).Scan(&id, &status); err != nil {
+					tenant, pub, period, bps, pgUUID(actor)).Scan(&id, &status); err != nil {
 					return err
 				}
 			} else if err != nil {
@@ -386,16 +396,17 @@ ON CONFLICT (statement_id, conversion_id, kind) DO UPDATE SET amount = member_st
 			_, err = tx.Exec(ctx, `UPDATE member_statements SET cases = $2, gross = $3, tax = $4, net = $5, updated_at = now() WHERE id = $1`, id, len(cases), gross, tax, net)
 			if err == nil {
 				made++
-				s.financeAudit(ctx, tenant, "finance.member.make", id.String(), map[string]any{"period": body.Period, "cases": len(cases), "gross": gross})
+				if audit {
+					s.financeAudit(ctx, tenant, "finance.member.make", id.String(), map[string]any{"period": period, "cases": len(cases), "gross": gross})
+				}
 			}
 			return err
 		})
 		if err != nil {
-			writeInternal(w, r, err)
-			return
+			return made, err
 		}
 	}
-	platformhttp.WriteData(w, http.StatusOK, map[string]int{"made": made})
+	return made, nil
 }
 
 func (s *Server) memberStatement(ctx context.Context, tenant, id uuid.UUID) (memberStatementRow, string, error) {
@@ -447,6 +458,19 @@ func (s *Server) getMemberStatement(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", "không thấy đối soát")
 		return
+	}
+	// A draft always shows today's Khoán / Chia (owner, 2026-11-01: the Th8 draft made before a price change still
+	// showed the old rate): it is worked out again each time it is opened.
+	if m.Status == "draft" {
+		actor, _ := platformhttp.UserID(ctx)
+		if _, err := s.buildMemberStatements(ctx, tenant, period, []uuid.UUID{m.Publisher}, actor, false); err != nil {
+			writeInternal(w, r, err)
+			return
+		}
+		if m, period, err = s.memberStatement(ctx, tenant, id); err != nil {
+			writeInternal(w, r, err)
+			return
+		}
 	}
 	m.Code = s.memberCodes(ctx, tenant)[m.Publisher]
 	cases, err := s.memberStatementCases(ctx, id)

@@ -642,12 +642,20 @@ func TestFinanceAccountingPaginationVATTaxAndPublisherAssignment(t *testing.T) {
 	rateBody := map[string]any{"campaign": "ACCOUNT-" + camp.String(), "mode": "percent", "value": 300, "note": "PDV mới"}
 	call(s.setMemberRates, request(admin, "POST", "/", rateBody, *ms.ID), 400)
 	call(s.unlockMemberStatements, request(admin, "POST", "/", map[string]any{"ids": []uuid.UUID{*ms.ID}, "reason": "sửa PDV"}, uuid.Nil), 200)
+	// The person's own Khoán (2.5 % set above) is what the statement uses — not the campaign's 500 đ, not booked earnings.
+	call(s.makeMemberStatements, request(admin, "POST", "/", map[string]any{"period": month}, uuid.Nil), 200)
+	var byKhoan memberStatementRow
+	byKhoan, _, _ = s.memberStatement(ctx, tenant, *ms.ID)
+	var wantKhoan int64
+	if err := s.pool.QueryRow(ctx, `SELECT COALESCE(sum(CASE WHEN c.campaign_id=$2 THEN (COALESCE(c.sale_amount,0)*250+5000)/10000 ELSE i.amount END),0) FROM member_statement_items i JOIN conversions c ON c.id=i.conversion_id WHERE i.statement_id=$1`, *ms.ID, camp).Scan(&wantKhoan); err != nil || byKhoan.Gross != wantKhoan || wantKhoan == 0 {
+		t.Fatalf("statement not on the person's Khoán: %d want %d (%v)", byKhoan.Gross, wantKhoan, err)
+	}
 	call(s.setMemberRates, request(admin, "POST", "/", rateBody, *ms.ID), 200)
 	call(s.makeMemberStatements, request(admin, "POST", "/", map[string]any{"period": month}, uuid.Nil), 200)
 	var rated memberStatementRow
 	rated, _, _ = s.memberStatement(ctx, tenant, *ms.ID)
 	var want int64
-	if err := s.pool.QueryRow(ctx, `SELECT COALESCE(sum((COALESCE(c.sale_amount,0)*300+5000)/10000),0) FROM member_statement_items i JOIN conversions c ON c.id=i.conversion_id WHERE i.statement_id=$1`, *ms.ID).Scan(&want); err != nil || rated.Gross != want || want == 0 {
+	if err := s.pool.QueryRow(ctx, `SELECT COALESCE(sum(CASE WHEN c.campaign_id=$2 THEN (COALESCE(c.sale_amount,0)*300+5000)/10000 ELSE i.amount END),0) FROM member_statement_items i JOIN conversions c ON c.id=i.conversion_id WHERE i.statement_id=$1`, *ms.ID, camp).Scan(&want); err != nil || rated.Gross != want || want == 0 {
 		t.Fatalf("hand-set rate not applied / kept: %d want %d (%v)", rated.Gross, want, err)
 	}
 	if d := call(s.getMemberStatement, request(admin, "GET", "/", nil, *ms.ID), 200).Body.String(); !strings.Contains(d, "Sửa hoa hồng") || !strings.Contains(d, `"rate_mode":"percent"`) {
