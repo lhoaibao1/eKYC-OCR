@@ -76,6 +76,8 @@ phía dưới là ghi chú cũ, nhiều chỗ đã lỗi thời — chỉ phần
   diện thiết bị"): `backend/server/passkey.go` (go-webauthn, RP = doisoat.3rdvn.io.vn, khóa thiết bị + bắt buộc xác thực
   sinh trắc, thay cả mật khẩu lẫn 2FA), bật trong Cài đặt → Bảo mật & đăng nhập (nhập lại mật khẩu; nút ở trang đăng nhập chỉ hiện trên máy đã bật), tên/biểu tượng theo thiết bị ở
   `frontend/lib/passkey.ts` (MacBook = Touch ID, iPhone = Face ID trừ dòng có nút Home, Android = vân tay).
+- Đối soát thành viên (owner, 2026-11-01): Thuế TNCN mặc định **10%** (thành viên "Không trừ thuế" = 0%); lập → chốt →
+  chỉ gửi mail khi chủ sản phẩm bấm Gửi mail, không bao giờ tự gửi (`backend/server/member_statements.go`).
 - Biên bản đối soát — tên gọi (owner, 2026-11-01): **"Hệ thống ghi nhận"** (số hệ thống tự tính, chỉ tham khảo — không gọi
   "Phải thu") và **"Đối soát chốt"** (số hai bên chốt); tiền đã về gọi "Đã nhận", "Còn phải nhận" = thực nhận sau VAT − đã nhận.
 - Biên bản đối soát: **VAT tính trên số đối tác xác nhận**, không tính trên số hệ thống. Có đúng 3 kiểu: Không tính
