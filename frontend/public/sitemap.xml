@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Only public pages: everything under /app needs a sign-in. -->
+<!-- 3RDHub Vietnam: only the public pages; everything else needs a sign-in. -->
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://app.3rdvn.io.vn/auth/login</loc><changefreq>monthly</changefreq><priority>1.0</priority></url>
-  <url><loc>https://app.3rdvn.io.vn/privacy</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>
-  <url><loc>https://app.3rdvn.io.vn/terms</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>
+  <url><loc>https://app.3rdvn.io.vn/</loc><lastmod>2026-10-10</lastmod><changefreq>monthly</changefreq><priority>1.0</priority></url>
+  <url><loc>https://app.3rdvn.io.vn/privacy</loc><lastmod>2026-10-10</lastmod><changefreq>yearly</changefreq><priority>0.3</priority></url>
+  <url><loc>https://app.3rdvn.io.vn/terms</loc><lastmod>2026-10-10</lastmod><changefreq>yearly</changefreq><priority>0.3</priority></url>
 </urlset>

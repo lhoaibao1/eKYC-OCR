@@ -8,7 +8,7 @@
     "fields": {
       "external_order_id": "trans_id",
       "status": "new_status",
-      "sale_amount": "topup_amt|cash_amt"
+      "sale_amount": "topup_amt|offer_amt"
     }
   },
   "sync": {
@@ -95,6 +95,7 @@
     "customer_name": "full_name",
     "customer_phone": "phone_number",
     "customer_email": "email",
+    "product": "app_type",
     "id_number": "nid",
     "amount": "loan_amount",
     "partner_status": "status_label",

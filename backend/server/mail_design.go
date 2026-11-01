@@ -14,7 +14,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
@@ -299,7 +298,7 @@ func (s *Server) uploadMailLogo(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, r, err)
 		return
 	}
-	if err := os.WriteFile(filepath.Join(dir, file2), out.Bytes(), 0o640); err != nil {
+	if err := s.putFile(r.Context(), areaBrand, file2, out.Bytes(), 0o640); err != nil {
 		writeInternal(w, r, err)
 		return
 	}

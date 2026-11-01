@@ -48,7 +48,7 @@ const (
 	lockAfter    = 5
 	lockFor      = 10 * time.Minute
 	recoveryEach = 8
-	totpIssuer   = "3RDVN HUB"
+	totpIssuer   = "3RDHub Vietnam"
 )
 
 // twofaMode is the unit's switch (set in Settings → Security): off (default — nothing is asked and nobody is

@@ -1,5 +1,5 @@
 /* Sign-in, sign-up and email confirmation share this shell (components/auth/AuthShell.vue). Desktop first;
-   a phone layout comes later. Every selector starts at .login so nothing leaks into the app. */
+   the phone layout is at the end. Every selector starts at .login so nothing leaks into the app. */
 .login {
   --navy: #0d2a66;
   --navy-2: #081a45;
@@ -309,3 +309,117 @@ html .login .login__card .login__tabs [role="tab"][aria-selected="true"] { color
 .login__sso-note svg { flex: none; margin-top: 1px; }
 .login .login__control--locked { background: #eef1f8; }
 .login .login__control--locked input { color: var(--muted); cursor: default; }
+
+/* Phone (owner, 2026-10-08: "trang login chưa làm lại cho bản mobile à?"): app-style — the network backdrop stays
+   as a short navy header, the card becomes a full-width sheet from below. No backdrop-filter on phones (it traps
+   fixed children and is slow). Inputs at 16px so iOS does not zoom on focus. */
+@media (max-width: 640px) {
+  .login { display: flex; flex-direction: column; align-items: stretch; padding: calc(28px + var(--sat, env(safe-area-inset-top, 0px))) 0 0; }
+  .login__side, .login__halo { display: none; }
+  .login__panel { flex: 1 0 auto; display: flex; flex-direction: column; justify-content: flex-end; }
+  .login .login__card, .login .login__card--tabs {
+    width: 100%; min-height: calc(100dvh - 28px - var(--sat, env(safe-area-inset-top, 0px))); align-content: start; gap: 14px;
+    padding: 20px 18px calc(24px + env(safe-area-inset-bottom));
+    border-radius: 26px 26px 0 0; border: 0; backdrop-filter: none; background: #fff;
+    box-shadow: 0 -12px 40px -12px rgba(2, 8, 30, .55);
+  }
+  .login__logo { height: 76px; margin: -4px 0 -2px; }
+  .login__logo img { height: 116px; margin: -20px 0; max-width: 100%; }
+  .login__tabs button { height: 40px; font-size: .84rem; padding: 0 2px; white-space: nowrap; }
+  .login .login__card .login__head h1, .login .login__card .login__pane .login__head h1 { font-size: 1.3rem; }
+  .login__head p { font-size: .88rem; }
+  .login .login__row2 { grid-template-columns: minmax(0, 1fr); }
+  .login .login__control input, .login .login__control select { font-size: 16px; }
+  .login__sso { height: 46px; }
+}
+
+/* Desktop sign-in, "Đường đi của đồng tiền" (owner, 2026-10-30): night navy, the 3RDHub Vietnam lockup with orange
+   "Vietnam", Nunito, the link → order → approval → commission path drawn once in orange, the card on a raised navy
+   panel, the Bộ Công Thương notice in the corner. Phones keep the rules above (this block is desktop only). */
+@media (min-width: 641px) {
+  .login--night {
+    --navy: #ff5a1f; --navy-2: #e8470f; --ink: #f4f6ff; --muted: #95a2c6; --line: #2b3759; --field: #111829; --danger: #ff7a8a;
+    grid-template-columns: minmax(0, 1fr) minmax(480px, 560px); align-items: stretch; padding: 0;
+    background: #111829; color: #f4f6ff; font-family: "Nunito", "Be Vietnam Pro", system-ui, sans-serif;
+  }
+  .login--night::before { content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none; background:
+    radial-gradient(700px 420px at 40% 96%, rgba(255, 90, 31, .16), transparent 70%),
+    radial-gradient(600px 500px at 6% 0%, rgba(80, 110, 255, .14), transparent 70%); }
+  .login--night .login__net { display: none; }
+  .login--night .login__side { position: relative; z-index: 1; display: flex; flex-direction: column; padding: clamp(32px, 6vh, 56px) 0 28px clamp(40px, 6vw, 92px); overflow: hidden; }
+  .login--night .login__side::before { content: ""; position: absolute; inset: 0; z-index: -1; background-image: radial-gradient(rgba(255, 255, 255, .07) 1px, transparent 1.2px); background-size: 28px 28px; mask-image: linear-gradient(180deg, transparent 0%, #000 30%, #000 70%, transparent 100%); }
+  .login__lockup { display: flex; align-items: center; gap: 16px; font-size: 30px; font-weight: 900; letter-spacing: -.01em; color: #f4f6ff; }
+  .login__lockup svg { width: 62px; height: 42px; flex: none; }
+  .login__lockup b { font-weight: 900; color: #ff5a1f; }
+  .login .login__story { margin: clamp(32px, 10vh, 104px) 0 0; max-width: 690px; color: #f4f6ff !important; font-size: clamp(44px, 5vw, 74px); line-height: 1; font-weight: 900; letter-spacing: -.03em; text-wrap: balance; }
+  .login__story-sub { margin: 22px 0 0; max-width: 500px; font-size: 19px; line-height: 1.55; font-weight: 600; color: #95a2c6; }
+  .login__trail { margin: auto 40px 0 -28px; max-width: 820px; }
+  .login__trail svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .login__trail .t-road { fill: none; stroke: #2b3759; stroke-width: 3; stroke-dasharray: 2 11; stroke-linecap: round; }
+  .login__trail .t-ink { fill: none; stroke: #ff5a1f; stroke-width: 5; stroke-linecap: round; stroke-dasharray: 1300; stroke-dashoffset: 1300; filter: drop-shadow(0 0 10px rgba(255, 90, 31, .55)); animation: login-draw 2.4s .35s cubic-bezier(.6, .1, .3, 1) forwards; }
+  .login__trail .t-node { fill: #111829; stroke: #f4f6ff; stroke-width: 4; }
+  .login__trail .t-coin { fill: #ff5a1f; transform-origin: center; transform-box: fill-box; filter: drop-shadow(0 0 18px rgba(255, 90, 31, .7)); animation: login-pop .5s 2.6s cubic-bezier(.3, 1.6, .5, 1) both; }
+  .login__trail .t-coin-t { font: 900 30px "Nunito", sans-serif; fill: #111829; transform-origin: center; transform-box: fill-box; animation: login-pop .5s 2.6s cubic-bezier(.3, 1.6, .5, 1) both; }
+  .login__trail .t-rim { fill: #111829; stroke: #f4f6ff; stroke-width: 5; }
+  .login__trail .t-pupil { fill: #f4f6ff; }
+  .login__trail .t-wink { fill: none; stroke: #f4f6ff; stroke-width: 6; stroke-linecap: round; }
+  .login__trail .t-step { font: 800 15px "Nunito", sans-serif; fill: #ff8a5c; }
+  .login__trail .t-what { font: 800 19px "Nunito", sans-serif; fill: #f4f6ff; }
+  @keyframes login-draw { to { stroke-dashoffset: 0; } }
+  @keyframes login-pop { from { transform: scale(0); } to { transform: scale(1); } }
+  .login__foot { display: flex; align-items: center; gap: 22px; margin-top: 18px; font-size: 13px; font-weight: 600; color: #6a7699; }
+  .login__foot a:not(.login__bct) { color: #8592b8; text-decoration: none; }
+  .login__foot a:not(.login__bct):hover { color: #ff7a47; }
+  /* The policy links live in the footer beside the copyright (owner, 2026-10-30), not in the card. */
+  .login--night .login__legal { display: none; }
+  .login__bct { display: inline-flex; margin-left: auto; margin-right: 40px; border-radius: 6px; }
+  .login__bct img { height: 44px; width: auto; display: block; }
+  .login__bct:focus-visible { outline: 2px solid #ff7a47; outline-offset: 3px; }
+  @media (max-height: 720px) { .login__trail { display: none; } .login__foot { margin-top: auto; } }
+
+  .login--night .login__panel { margin: 22px 22px 22px 0; border-radius: 30px; background: #19223a; border: 1px solid #26314f; box-shadow: 0 30px 70px rgba(0, 0, 0, .35); overflow-y: auto; }
+  .login--night .login__card { width: min(440px, calc(100% - 64px)); padding: 32px 0; background: transparent; border: 0; box-shadow: none; backdrop-filter: none; color: #f4f6ff; animation: none; }
+  .login--night .login__card--tabs { width: min(440px, calc(100% - 64px)); }
+  .login--night .login__logo { display: none; }
+  .login--night .login__head { text-align: left; }
+  .login.login--night .login__card .login__head h1, .login.login--night .login__card .login__done h1 { color: #f4f6ff !important; font-size: 34px; font-weight: 900; letter-spacing: -.02em; }
+  .login--night .login__head p, .login--night .login__help, .login--night .login__hint, .login--night .login__switch { color: #95a2c6; font-weight: 600; }
+  .login--night .login__label { color: #d7ddf3; font-weight: 800; }
+  html .login.login--night .login__card .login__tabs[role="tablist"] { background: #111829 !important; border: 1px solid #2b3759 !important; }
+  html .login.login--night .login__card .login__tabs [role="tab"] { color: #8592b8 !important; font-weight: 800; }
+  html .login.login--night .login__card .login__tabs [role="tab"][aria-selected="true"] { color: #fff !important; }
+  .login--night .login__tab-ink { background: #ff5a1f; box-shadow: 0 6px 16px -6px rgba(255, 90, 31, .7); }
+  .login--night .login__sso { height: 50px; border: 1px solid #2b3759; background: #111829; color: #f4f6ff; box-shadow: none; font-weight: 800; }
+  .login--night .login__sso:hover:not(:disabled) { border-color: #ff5a1f; background: #111829; }
+  .login--night .login__or { color: #7381a8; }
+  .login--night .login__control { height: 54px; border: 1.5px solid #2b3759; background: #111829; }
+  .login--night .login__control:hover { border-color: #3a4870; }
+  .login--night .login__control:focus-within { border-color: #ff5a1f; background: #111829; box-shadow: 0 0 0 5px rgba(255, 90, 31, .16); }
+  .login--night .login__control:focus-within .login__icon { color: #ff7a47; }
+  .login.login--night .login__control input { color: #f4f6ff !important; font-weight: 700; }
+  .login--night .login__control input::placeholder { color: #5f6c93; }
+  .login--night .login__control--locked { background: #1d2742; }
+  .login--night .login__eye:hover { background: #222c48; color: #f4f6ff; }
+  .login--night .login__submit { height: 56px; border-radius: 16px; background: #ff5a1f; box-shadow: 0 12px 28px rgba(255, 90, 31, .35); font-weight: 900; font-size: 17px; }
+  .login--night .login__submit:hover:not(:disabled) { background: #ff6d37; filter: none; box-shadow: 0 14px 30px rgba(255, 90, 31, .45); }
+  .login--night .login__submit-shine { display: none; }
+  .login.login--night .login__forgot, .login--night .login__switch a, .login--night .login__linkbtn { color: #ff7a47; }
+  .login--night .login__alert { border-color: rgba(255, 122, 138, .35); background: rgba(255, 122, 138, .1); color: #ffb3bd; }
+  .login--night .login__alert--info { border-color: rgba(255, 255, 255, .14); background: rgba(255, 255, 255, .05); color: #d7ddf3; }
+  .login--night .login__steps { background: #111829; border-color: #2b3759; color: #95a2c6; }
+  .login--night .login__steps b { background: #ff5a1f; }
+  .login.login--night .login__done strong { color: #fff; }
+  .login.login--night .login__legal a { color: #6a7699; }
+  .login.login--night .login__legal a:hover { color: #ff7a47; }
+  .login--night .login__card :is(select, textarea) { background: #111829; color: #f4f6ff; border-color: #2b3759; }
+  /* The browser paints saved email / password in pale blue (owner, 2026-10-30): keep the night field. */
+  html .login.login--night .login__control input:is(:-webkit-autofill, :-webkit-autofill:hover, :-webkit-autofill:focus, :autofill) {
+    -webkit-text-fill-color: #f4f6ff !important; caret-color: #f4f6ff;
+    -webkit-box-shadow: 0 0 0 1000px #111829 inset !important; box-shadow: 0 0 0 1000px #111829 inset !important;
+    transition: background-color 600000s 0s, color 600000s 0s;
+  }
+}
+@media (min-width: 641px) and (prefers-reduced-motion: reduce) {
+  .login__trail .t-ink { animation: none; stroke-dashoffset: 0; }
+  .login__trail .t-coin, .login__trail .t-coin-t { animation: none; }
+}

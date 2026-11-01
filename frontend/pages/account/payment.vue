@@ -11,6 +11,7 @@ const tenant = useTenantStore()
 const route = useRoute()
 const required = computed(() => route.query.required === "1")
 const busy = ref(false)
+const phone = usePhone() // concept M3 (2026-10-11)
 onMounted(async () => {
   try {
     await load()
@@ -42,22 +43,28 @@ async function submit() {
 }
 </script>
 <template>
-  <div class="grid gap-4">
-    <PageHeader eyebrow="Tài khoản" title="Thông tin thanh toán" description="Tài khoản nhận hoa hồng và mã số thuế cá nhân." />
-    <p v-if="required" class="nova-card pay-required"><b>Bước 2/2:</b> định danh xong rồi, giờ bổ sung tài khoản ngân hàng nhận hoa hồng và mã số thuế cá nhân.</p>
-    <AccountNav v-else />
+  <div :class="phone ? 'mx-page mx-page--bar' : 'grid gap-4'">
+    <MxHero v-if="phone" title="Tài khoản ngân hàng" sub="Nhận hoa hồng và mã số thuế" fallback="/account" />
+    <PageHeader v-else eyebrow="Tài khoản" title="Thông tin thanh toán" description="Tài khoản nhận hoa hồng và mã số thuế cá nhân." />
+    <div :class="phone ? 'mx-body' : 'contents'">
+    <p v-if="required" :class="phone ? 'mx-alert' : 'nova-card pay-required'"><b>Bước 2/2:</b> định danh xong rồi, giờ bổ sung tài khoản ngân hàng nhận hoa hồng và mã số thuế cá nhân.</p>
+    <AccountNav v-else-if="!phone" />
     <LoadingState v-if="pending" />
-    <form v-else class="nova-card nova-form" @submit.prevent="submit">
+    <form v-else :class="phone ? 'mx-card mx-form' : 'nova-card nova-form'" @submit.prevent="submit">
       <Field label="Ngân hàng"><BankSelect v-model="form.bank_name" /></Field>
       <Field label="Số tài khoản"><Input v-model="form.bank_account_number" inputmode="numeric" maxlength="20" /></Field>
       <Field label="Chủ tài khoản"><Input v-model="form.bank_account_name" placeholder="VIẾT HOA KHÔNG DẤU" @blur="form.bank_account_name = form.bank_account_name.toUpperCase()" /></Field>
       <Field label="Mã số thuế cá nhân"><Input v-model="form.tax_code" inputmode="numeric" maxlength="13" /></Field>
       <p class="pay-note">Từ 01/07/2025, mã số thuế cá nhân là số CCCD 12 số; hệ thống đã điền sẵn từ thẻ của bạn. Nếu bạn có mã số thuế 10 số cũ, có thể nhập mã đó.</p>
-      <button class="btn btn--primary settings-save" type="submit" :disabled="busy">{{ required ? "Lưu và vào hệ thống" : "Lưu" }}</button>
+      <div v-if="phone" class="mx-actionbar"><button class="mx-btn" type="submit" :disabled="busy">{{ required ? "Lưu và vào hệ thống" : "Lưu thay đổi" }}</button></div>
+      <button v-else class="btn btn--primary settings-save" type="submit" :disabled="busy">{{ required ? "Lưu và vào hệ thống" : "Lưu" }}</button>
     </form>
+    <p v-if="phone && !pending" class="mx-alert">Đổi tài khoản nhận tiền khi đang có yêu cầu rút chờ chuyển: yêu cầu đó vẫn chuyển về tài khoản cũ.</p>
+    </div>
   </div>
 </template>
 <style scoped>
+.contents { display: contents; }
 .settings-save { align-self: flex-start; width: auto; }
 .pay-required { margin: 0; padding: 12px 16px; border-left: 4px solid #d97706; font-size: .92rem; }
 .pay-note { margin: 0; font-size: .8rem; color: var(--hub-muted, var(--color-body-subtle)); }

@@ -220,10 +220,8 @@ func (s *Server) makeTrackingLink(r *http.Request, body linkInput) (int, string,
 	if active >= maxLinksPerCampaign {
 		return http.StatusConflict, "Mỗi chiến dịch tối đa 4 link đang chạy. Tắt bớt một link cũ rồi tạo lại.", t
 	}
+	// No made-up "Link 1, Link 2…" names (owner, 2026-10-11).
 	name := strings.TrimSpace(body.Name)
-	if name == "" {
-		name = "Link " + string(rune('1'+active))
-	}
 	if len([]rune(name)) > 60 {
 		return http.StatusBadRequest, "Tên link tối đa 60 ký tự", t
 	}

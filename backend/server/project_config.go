@@ -48,8 +48,13 @@ type projectConfig struct {
 	// ApprovedTime: where the partner says when it approved an order, so "Duyệt lúc" is the partner's date and not
 	// the moment the HUB recorded it (owner, 2026-10-07).
 	ApprovedTime *approvedTimeConfig `json:"approved_time,omitempty"`
+	// OrderDate: the partner sends no real update or approval time (owner, 2026-10-24: "ngày update tinvay là ngày
+	// phát sinh đơn luôn"), so Ngày cập nhật, Ngày duyệt and the period an approved order counts in are its order date.
+	OrderDate bool `json:"order_date,omitempty"`
 	// PayoutPlan: the project pays members in two parts (FE Credit: 3 % weekly, the rest on the 20th next month).
 	PayoutPlan *payoutPlan `json:"payout_plan,omitempty"`
+	// Intake: an internal project — members type customers in, no partner link (intake_leads.go).
+	Intake *intakeConfig `json:"intake,omitempty"`
 
 	file string
 	err  error

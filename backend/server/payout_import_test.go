@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -56,7 +57,14 @@ func TestWalletFromOwnerFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := payoutTemplateXLSX(members)
+	var pubOf uuid.UUID
+	for _, m := range members {
+		if m.code == code {
+			pubOf = m.pub
+		}
+	}
+	rates := rateSheet{columns: []string{"VPBank · NTB"}, rates: map[uuid.UUID][]string{pubOf: {"3 %"}}}
+	data, err := payoutTemplateXLSX(members, rates)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,20 +74,21 @@ func TestWalletFromOwnerFile(t *testing.T) {
 	}
 	col := map[string]int{}
 	for c, v := range sheet[0] {
-		for _, pc := range payoutCols {
+		for _, pc := range payoutCols[:payoutTemplateCols] {
 			if v.Text == pc.title {
 				col[pc.key] = c
 			}
 		}
 	}
-	if len(col) != len(payoutCols) {
+	if len(sheet[0]) != payoutTemplateCols || len(col) != payoutTemplateCols {
 		t.Fatalf("template header %v", sheet[0])
 	}
 	found := false
 	for _, row := range sheet[1:] {
 		if row[col["code"]].Text == code {
 			found = true
-			if _, has := row[col["amount"]]; has {
+			// The owner works the amounts out (owner, 2026-10-11): nothing prefilled.
+			if _, has := row[col["gross"]]; has {
 				t.Fatal("the template must leave the amount for the owner")
 			}
 		}
@@ -87,17 +96,33 @@ func TestWalletFromOwnerFile(t *testing.T) {
 	if !found {
 		t.Fatalf("member %s not in the template", code)
 	}
+	rateRows, err := readXLSX(data, "Mức hoa hồng")
+	if err != nil || len(rateRows) < 2 || rateRows[0][3].Text != "VPBank · NTB" {
+		t.Fatalf("rate sheet %v %v", rateRows, err)
+	}
+	seenRate := false
+	for _, row := range rateRows[1:] {
+		if row[0].Text == code && row[3].Text == "3 %" {
+			seenRate = true
+		}
+	}
+	if !seenRate {
+		t.Fatal("member's rate missing from the rate sheet")
+	}
 
-	fill := func(rows ...map[string]xlsxCell) []byte {
-		head := make([]xlsxCell, len(payoutCols))
-		for i, pc := range payoutCols {
-			head[i] = xlsxCell{Text: pc.title}
+	// The file as the owner fills it (2026-10-19): Hoa hồng and, for whoever is taxed, Thuế TNCN.
+	titles := []string{"Mã NV", "Họ tên", "Kỳ *", "Hoa hồng *", "Thuế TNCN", "Ghi chú"}
+	keys := []string{"code", "name", "period", "gross", "tax", "note"}
+	fileOf := func(titles, keys []string, rows ...map[string]xlsxCell) []byte {
+		head := make([]xlsxCell, len(titles))
+		for i, h := range titles {
+			head[i] = xlsxCell{Text: h}
 		}
 		out := [][]xlsxCell{head}
 		for _, r := range rows {
-			line := make([]xlsxCell, len(payoutCols))
-			for k, v := range r {
-				line[col[k]] = v
+			line := make([]xlsxCell, len(keys))
+			for i, k := range keys {
+				line[i] = r[k]
 			}
 			out = append(out, line)
 		}
@@ -107,6 +132,7 @@ func TestWalletFromOwnerFile(t *testing.T) {
 		}
 		return f
 	}
+	fill := func(rows ...map[string]xlsxCell) []byte { return fileOf(titles, keys, rows...) }
 	check := func(file []byte) []payoutImportRow {
 		sh, err := readXLSX(file, payoutSheet)
 		if err != nil {
@@ -118,21 +144,58 @@ func TestWalletFromOwnerFile(t *testing.T) {
 		}
 		return rows
 	}
-	good := map[string]xlsxCell{"code": {Text: code}, "period": {Text: "T10/2026"}, "gross": {Text: "1.100.000"}, "tax": {Num: 100000, IsNum: true}, "amount": {Num: 1000000, IsNum: true}}
-	bad := map[string]xlsxCell{"code": {Text: code}, "period": {Text: "T9/2026"}, "gross": {Num: 500000, IsNum: true}, "amount": {Num: 400000, IsNum: true}}
-	again := map[string]xlsxCell{"code": {Text: code}, "period": {Text: "t10/2026"}, "amount": {Num: 5, IsNum: true}}
+	good := map[string]xlsxCell{"code": {Text: code}, "period": {Text: "T10/2026"}, "gross": {Text: "1.000.000"}, "tax": {Text: "10%"}}
+	bad := map[string]xlsxCell{"code": {Text: code}, "period": {Text: "T9/2026"}, "gross": {Num: 500000, IsNum: true}, "tax": {Num: 600000, IsNum: true}}
+	again := map[string]xlsxCell{"code": {Text: code}, "period": {Text: "t10/2026"}, "gross": {Num: 5, IsNum: true}}
 	empty := map[string]xlsxCell{"code": {Text: code}}
-	unknown := map[string]xlsxCell{"code": {Text: "RD00000000"}, "period": {Text: "x"}, "amount": {Num: 1, IsNum: true}}
+	unknown := map[string]xlsxCell{"code": {Text: "RD00000000"}, "period": {Text: "x"}, "gross": {Num: 1, IsNum: true}}
 	rows := check(fill(good, bad, again, empty, unknown))
-	if len(rows) != 4 || rows[0].Status != "ok" || rows[0].Amount != 1000000 ||
-		rows[1].Status != "error" || !strings.Contains(rows[1].Error, "khả dụng") ||
+	if len(rows) != 4 || rows[0].Status != "ok" || rows[0].Amount != 1000000 || rows[0].Gross != 1000000 || rows[0].Tax != 100000 || rows[0].TaxRate != 10 ||
+		rows[1].Status != "error" || !strings.Contains(rows[1].Error, "không nhỏ hơn") ||
 		rows[2].Status != "error" || !strings.Contains(rows[2].Error, "trùng") ||
 		rows[3].Status != "error" || !strings.Contains(rows[3].Error, "thành viên") {
 		t.Fatalf("checked rows %+v", rows)
 	}
+	// No tax for this member: the template says so, a tax amount is refused, the template's own text passes.
+	if err := s.lite.setNoTax(ctx, tenant, pub, true); err != nil {
+		t.Fatal(err)
+	}
+	if members, _ := s.payoutMembers(ctx, req); true {
+		data, _ := payoutTemplateXLSX(members, rateSheet{})
+		sh, _ := readXLSX(data, payoutSheet)
+		ok := false
+		for _, row := range sh[1:] {
+			ok = ok || (row[0].Text == code && row[4].Text == noTaxText)
+		}
+		if !ok {
+			t.Fatal("template does not mark the member as not taxed")
+		}
+	}
+	if rows := check(fill(good)); rows[0].Status != "error" || !strings.Contains(rows[0].Error, "không trừ thuế") {
+		t.Fatalf("tax for a no-tax member %+v", rows)
+	}
+	noTaxRow := map[string]xlsxCell{"code": {Text: code}, "period": {Text: "T8/2026"}, "gross": {Num: 300000, IsNum: true}, "tax": {Text: noTaxText}}
+	if rows := check(fill(noTaxRow)); rows[0].Status != "ok" || rows[0].Amount != 300000 || rows[0].Tax != 0 {
+		t.Fatalf("no-tax row %+v", rows)
+	}
+	if err := s.lite.setNoTax(ctx, tenant, pub, false); err != nil {
+		t.Fatal(err)
+	}
+	// Rows typed on the web (importPayoutRows builds this sheet): same check as the file.
+	web := []map[int]xlsxValue{{0: {Text: "Mã NV"}, 1: {Text: "Kỳ *"}, 2: {Text: "Hoa hồng *"}, 3: {Text: "Thuế TNCN"}, 4: {Text: "Ghi chú"}},
+		{0: {Text: code}, 1: {Text: "T6/2026"}, 2: {Text: "2.500.000"}, 3: {Text: "10%"}, 4: {Text: "web"}}}
+	if rows, problem := s.checkPayoutRows(ctx, req, tenant, web); problem != "" || len(rows) != 1 || rows[0].Status != "ok" || rows[0].Amount != 2500000 || rows[0].Tax != 250000 || rows[0].Note != "web" {
+		t.Fatalf("web rows %+v %q", rows, problem)
+	}
+	// A file made before (Số tiền khả dụng) still reads.
+	old := fileOf([]string{"Mã NV", "Kỳ *", "Số tiền khả dụng *"}, []string{"code", "period", "amount"},
+		map[string]xlsxCell{"code": {Text: code}, "period": {Text: "T7/2026"}, "amount": {Num: 250000, IsNum: true}})
+	if rows := check(old); len(rows) != 1 || rows[0].Status != "ok" || rows[0].Amount != 250000 {
+		t.Fatalf("old file %+v", rows)
+	}
 
 	actor := uuid.Nil
-	added, err := s.recordPayoutRows(ctx, tenant, actor, check(fill(good)))
+	added, err := s.recordPayoutRows(ctx, tenant, actor, check(fill(good)), nil)
 	if err != nil || len(added) != 1 {
 		t.Fatalf("record %v %v", added, err)
 	}
@@ -144,7 +207,7 @@ func TestWalletFromOwnerFile(t *testing.T) {
 	if rows := check(fill(good)); rows[0].Status != "duplicate" {
 		t.Fatalf("re-upload %+v", rows)
 	}
-	changed := map[string]xlsxCell{"code": {Text: code}, "period": {Text: "T10/2026"}, "amount": {Num: 900000, IsNum: true}}
+	changed := map[string]xlsxCell{"code": {Text: code}, "period": {Text: "T10/2026"}, "gross": {Num: 900000, IsNum: true}}
 	if rows := check(fill(changed)); rows[0].Status != "error" || !strings.Contains(rows[0].Error, "đã nạp") {
 		t.Fatalf("changed amount %+v", rows)
 	}
@@ -175,6 +238,25 @@ ON CONFLICT (publisher_id) DO UPDATE SET bank_name = excluded.bank_name, bank_ac
 	if bal, _ = walletBalanceOf(ctx, s.pool, tenant, pub); bal.Available != 400000 || bal.Pending != 600000 {
 		t.Fatalf("after request %+v", bal)
 	}
+	// Số dư tạm: a credit held until a later day counts in the balance but cannot be withdrawn before then.
+	later := time.Now().Add(72 * time.Hour)
+	heldRows := check(fill(map[string]xlsxCell{"code": {Text: code}, "period": {Text: "T11/2026"}, "gross": {Num: 300000, IsNum: true}}))
+	if added, err := s.recordPayoutRows(ctx, tenant, actor, heldRows, &later); err != nil || len(added) != 1 {
+		t.Fatalf("record held %v %v", added, err)
+	}
+	if bal, _ = walletBalanceOf(ctx, s.pool, tenant, pub); bal.Held != 300000 || bal.Available != 400000 || bal.Credited != 1300000 || bal.NextRelease == nil {
+		t.Fatalf("held %+v", bal)
+	}
+	refused(400001, "chỉ còn")
+	if _, err := s.pool.Exec(ctx, `UPDATE wallet_credits SET release_at = NULL WHERE tenant_id = $1 AND publisher_id = $2 AND period = 'T11/2026'`, tenant, pub); err != nil {
+		t.Fatal(err)
+	}
+	if bal, _ = walletBalanceOf(ctx, s.pool, tenant, pub); bal.Held != 0 || bal.Available != 700000 {
+		t.Fatalf("released %+v", bal)
+	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM wallet_credits WHERE tenant_id = $1 AND publisher_id = $2 AND period = 'T11/2026'`, tenant, pub); err != nil {
+		t.Fatal(err)
+	}
 	// Refused by the admin: the money is back.
 	if _, err := s.pool.Exec(ctx, `UPDATE withdrawals SET status = 'rejected' WHERE id = $1`, w1); err != nil {
 		t.Fatal(err)
@@ -192,5 +274,20 @@ ON CONFLICT (publisher_id) DO UPDATE SET bank_name = excluded.bank_name, bank_ac
 	if bal, _ = walletBalanceOf(ctx, s.pool, tenant, pub); bal.Available != 0 || bal.Withdrawn != 1000000 {
 		t.Fatalf("after paid %+v", bal)
 	}
+	// The balance held the whole Hoa hồng; its 10 % Thuế TNCN is kept back on the withdrawal.
+	if bal.TaxWithheld != 100000 || bal.Received != 900000 {
+		t.Fatalf("tax on withdrawal %+v", bal)
+	}
 	refused(1, "chỉ còn")
+}
+
+func TestWithholding(t *testing.T) {
+	if withholding(1000000, 1000) != 100000 || withholding(155555, 1000) != 15556 || withholding(500000, 0) != 0 {
+		t.Fatal("withholding")
+	}
+	// Tax comes from the commission file since 2026-10-19: withdrawals withhold nothing, whatever the old setting.
+	ten := int64(1000)
+	if (payoutSettings{}).taxBps() != 0 || (payoutSettings{TaxBps: &ten}).taxBps() != 0 {
+		t.Fatal("withdrawals must not withhold tax any more")
+	}
 }

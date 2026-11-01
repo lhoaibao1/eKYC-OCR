@@ -6,7 +6,7 @@ import type { ResolvedEntry } from "~/composables/useNavLayout"
 
 const props = defineProps<{ groups: NavGroup[]; menu?: ResolvedEntry[]; collapsed?: boolean; plane: "tenant" | "control"; open?: boolean }>()
 const look = useAppearance()
-const brandName = computed(() => look.data.value?.data.sidebar_title || look.data.value?.data.product_name || "3RDVN HUB")
+const brandName = computed(() => look.data.value?.data.sidebar_title || look.data.value?.data.product_name || "3RDHub Vietnam")
 // Dark mode uses the dark variant when one was uploaded, otherwise the normal logo.
 const mine = useLook() // personal light/dark and interface win over the unit default
 const dark = computed(() => (mine.value?.color_mode || "dark") === "dark")
@@ -137,12 +137,12 @@ function keepWheel(event: WheelEvent) {
   if ((down && atBottom) || (!down && atTop)) event.preventDefault()
 }
 
-const title = computed(() => (props.plane === "control" ? "Điều hành" : tenant.context?.tenant?.name || "3RDVN HUB"))
+const title = computed(() => (props.plane === "control" ? "Điều hành" : tenant.context?.tenant?.name || "3RDHub Vietnam"))
 const meta = computed(() => session.user?.email || "")
 const initial = computed(() => (session.user?.display_name || session.user?.email || "H").slice(0, 1).toUpperCase())
 </script>
 <template>
-  <aside v-if="plane === 'tenant'" id="hub-sidebar" class="nova-sidebar" :class="{ 'nova-sidebar--open': open }" aria-label="Điều hướng 3RDVN HUB" @wheel="keepWheel">
+  <aside v-if="plane === 'tenant'" id="hub-sidebar" class="nova-sidebar" :class="{ 'nova-sidebar--open': open }" aria-label="Điều hướng 3RDHub Vietnam" @wheel="keepWheel">
     <div class="nova-sidebar__brand">
       <img v-if="!collapsed && wideLogo" :src="wideLogo" alt="" class="nova-sidebar__mark" />
       <img v-else-if="collapsed && markLogo" :src="markLogo" alt="" class="nova-sidebar__mark nova-sidebar__mark--mini" />

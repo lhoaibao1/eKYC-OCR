@@ -1,0 +1,29 @@
+[Unit]
+Description=Ember Vietnamese voice (private TLS)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ember-voice
+Group=ember-voice
+WorkingDirectory=/opt/ember-voice
+ExecStart=/opt/ember-voice/venv/bin/python /opt/ember-voice/server.py --models /opt/ember-voice/models
+Environment=OMP_NUM_THREADS=2
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=10
+MemoryHigh=650M
+MemoryMax=800M
+MemorySwapMax=256M
+CPUQuota=150%
+TasksMax=48
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/opt/ember-voice /etc/ember-voice
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

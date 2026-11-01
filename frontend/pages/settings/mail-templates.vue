@@ -8,7 +8,7 @@ import { toast } from "~/stores/toast"
 
 definePageMeta({ layout: "tenant", middleware: ["tenant"] })
 type Tpl = { subject: string; heading: string; body: string; button: string; footer: string }
-type Kind = "verify" | "reset" | "exists" | "invite" | "email_change" | "welcome"
+type Kind = "verify" | "reset" | "exists" | "invite" | "email_change" | "welcome" | "contract_otp" | "contract_request"
 type Design = {
   logo_mode: "brand" | "custom" | "none"
   logo_url: string
@@ -48,6 +48,8 @@ const kinds: { key: Kind; label: string; hint: string; icon: typeof MailCheck }[
   { key: "invite", label: "Thư mời thành viên", hint: "Khi thêm thành viên không đặt mật khẩu", icon: UserPlus },
   { key: "email_change", label: "Đổi email", hint: "Khi ai đó đổi email đăng nhập", icon: AtSign },
   { key: "welcome", label: "Tài khoản đã khởi tạo", hint: "Thành viên chuyển từ hệ thống cũ (giữ mã NV): tên đăng nhập + mật khẩu", icon: UserPlus },
+  { key: "contract_request", label: "Yêu cầu ký hợp đồng", hint: "Khi admin bấm Yêu cầu ký / Nhắc lại / Tạo lại HĐ", icon: PenLine },
+  { key: "contract_otp", label: "Mã ký hợp đồng", hint: "Khi thành viên bấm Ký hợp đồng: mã OTP 6 số", icon: PenLine },
 ]
 const vars = [
   { key: "ten", label: "Họ tên" },
@@ -57,14 +59,16 @@ const vars = [
   { key: "email_cu", label: "Email cũ (thư đổi email)" },
   { key: "ma_nv", label: "Mã NV (thư khởi tạo)" },
   { key: "mat_khau", label: "Mật khẩu ban đầu (thư khởi tạo)" },
+  { key: "ma", label: "Mã OTP (thư ký hợp đồng)" },
+  { key: "so_hop_dong", label: "Số hợp đồng (thư ký hợp đồng)" },
 ]
 const active = ref<Kind>("verify")
 const blankTpl = (): Tpl => ({ subject: "", heading: "", body: "", button: "", footer: "" })
-const drafts = reactive<Record<Kind, Tpl>>({ verify: blankTpl(), reset: blankTpl(), exists: blankTpl(), invite: blankTpl(), email_change: blankTpl(), welcome: blankTpl() })
+const drafts = reactive<Record<Kind, Tpl>>({ verify: blankTpl(), reset: blankTpl(), exists: blankTpl(), invite: blankTpl(), email_change: blankTpl(), welcome: blankTpl(), contract_otp: blankTpl(), contract_request: blankTpl() })
 const tplPristine = ref("")
 watch(() => tplQuery.data.value?.data, (d) => {
   if (!d) return
-  for (const k of ["verify", "reset", "exists", "invite", "email_change", "welcome"] as const) if (d.templates[k]) Object.assign(drafts[k], d.templates[k])
+  for (const k of ["verify", "reset", "exists", "invite", "email_change", "welcome", "contract_otp", "contract_request"] as const) if (d.templates[k]) Object.assign(drafts[k], d.templates[k])
   tplPristine.value = JSON.stringify(drafts)
 }, { immediate: true })
 const draft = computed(() => drafts[active.value])
@@ -203,13 +207,14 @@ const logoPreview = computed(() => (design.logo_mode === "custom" ? design.logo_
 </script>
 <template>
   <div class="mt-page">
+    <PhoneHead title="Email" />
     <div class="mt-top">
       <div>
         <NuxtLink to="/setting" class="mt-back">← Cài đặt</NuxtLink>
         <h1>Email</h1>
         <p>Nội dung từng thư, người gửi, logo, màu sắc và chữ ký. Mọi thay đổi hiện ngay ở bản xem trước.</p>
       </div>
-      <Button type="button" :disabled="!manage || saving || !dirty" @click="save"><Save :size="15" /> {{ saving ? "Đang lưu…" : "Lưu" }}</Button>
+      <Button type="button" :disabled="!manage || saving || !dirty" @click="save"><Save :size="15" /> {{ "Lưu" }}</Button>
     </div>
 
     <LoadingState v-if="tplQuery.isPending.value || designQuery.isPending.value" />
@@ -253,7 +258,7 @@ const logoPreview = computed(() => (design.logo_mode === "custom" ? design.logo_
           <section class="nova-card mt-card">
             <h2 class="mt-h2">Người gửi</h2>
             <div class="mt-pair mt-pair--even">
-              <Field label="Tên người gửi"><Input v-model="sender.from_name" maxlength="80" placeholder="3RDVN HUB" :disabled="!manage" /></Field>
+              <Field label="Tên người gửi"><Input v-model="sender.from_name" maxlength="80" placeholder="3RDHub Vietnam" :disabled="!manage" /></Field>
               <Field label="Email gửi"><Input v-model="sender.from_email" spellcheck="false" placeholder="no-reply@3rdvn.io.vn" :disabled="!manage" /></Field>
             </div>
             <Field label="Trả lời về (Reply-To)"><Input v-model="sender.reply_to" spellcheck="false" placeholder="Để trống nếu không cần, ví dụ hotro@3rdvn.io.vn" :disabled="!manage" /></Field>
@@ -274,7 +279,7 @@ const logoPreview = computed(() => (design.logo_mode === "custom" ? design.logo_
                   <button type="button" :aria-pressed="design.logo_mode === 'none'" :disabled="!manage" @click="design.logo_mode = 'none'">Không</button>
                 </div>
                 <label class="mt-upload">
-                  <ImageUp :size="15" /> {{ uploading ? "Đang tải…" : "Tải logo riêng cho email" }}
+                  <ImageUp :size="15" /> {{ "Tải logo riêng cho email" }}
                   <input type="file" accept="image/*,.heic,.heif" :disabled="!manage || uploading" @change="uploadLogo" />
                 </label>
                 <label class="mt-range">
@@ -337,7 +342,7 @@ const logoPreview = computed(() => (design.logo_mode === "custom" ? design.logo_
         <iframe class="mt-frame" :srcdoc="preview.html" title="Xem trước thư" sandbox="" />
         <div class="mt-test">
           <Input v-model="testTo" placeholder="Email nhận thư thử" spellcheck="false" aria-label="Email nhận thư thử" :disabled="!manage" />
-          <Button type="button" variant="outline" :disabled="!manage || testing || !testTo" @click="sendTest"><Send :size="15" /> {{ testing ? "Đang gửi…" : "Gửi thử" }}</Button>
+          <Button type="button" variant="outline" :disabled="!manage || testing || !testTo" @click="sendTest"><Send :size="15" /> {{ "Gửi thử" }}</Button>
         </div>
         <p class="mt-hint">Xem trước với dữ liệu mẫu (Nguyễn Văn A) và đường dẫn thật của trang.</p>
       </aside>

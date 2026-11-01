@@ -39,7 +39,7 @@ async function send(parent = "") {
   }
 }
 async function remove(c: Comment) {
-  if (!window.confirm(c.parent_id ? "Xóa trả lời này?" : "Xóa bình luận này (cả các trả lời)?")) return
+  if (!(await askConfirm({ kind: "delete", title: c.parent_id ? "Xóa trả lời này?" : "Xóa bình luận này (cả các trả lời)?" }))) return
   try {
     client.setQueryData(key.value, await api<{ data: Data }>(`/api/v1/campaigns/${props.campaignId}/comments/${c.id}`, { method: "DELETE" }))
   } catch (err) {

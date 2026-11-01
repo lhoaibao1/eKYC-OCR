@@ -9,13 +9,12 @@ const tables = [
   { label: "Thành viên", to: "/user_manager/members", module: "publishers", permission: "publishers.read" },
   { label: "Đơn hàng", to: "/report/orders", module: "conversions", permission: "conversions.read" },
   { label: "Click", to: "/report/clicks", module: "clicks", permission: "clicks.read" },
-  { label: "Lead", to: "/report/leads", module: "leads", permission: "leads.read" },
+  { label: "Lead", to: "/report/leads", module: "leads", permission: "leads.manage" },
   { label: "Báo mất đơn", to: "/report/lost-orders", module: "lost_orders" },
   { label: "Link theo dõi", to: "/tracking", module: "tracking" },
   { label: "Hoa hồng", to: "/payment/commission", module: "finance", permission: "finance.read" },
-  { label: "Thanh toán", to: "/payment/payouts", module: "payments", permission: "payments.manage" },
+  { label: "Duyệt rút tiền", to: "/payment/payouts", module: "payments", permission: "payments.manage" },
   { label: "Advertiser", to: "/partner/advertisers", module: "advertisers", permission: "advertisers.read" },
-  { label: "Dự án", to: "/partner/projects", module: "projects", permission: "projects.read" },
   { label: "Thông báo", to: "/notifications", module: "notifications", permission: "notifications.read" },
 ]
 const shown = computed(() => tables.filter((t) => visibility(t) !== "hide"))

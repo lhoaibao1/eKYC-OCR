@@ -50,13 +50,14 @@ function restore() {
 </script>
 <template>
   <div class="lg-page">
+    <PhoneHead title="Chính sách và điều khoản" />
     <div class="lg-top">
       <div>
         <NuxtLink to="/setting" class="lg-back">← Cài đặt</NuxtLink>
         <h1>Chính sách và điều khoản</h1>
         <p>Hai trang công khai, dùng để điền vào Google (Branding → Privacy policy / Terms of Service). Hãy đọc lại và sửa cho đúng với công ty.</p>
       </div>
-      <Button type="button" :disabled="!manage || saving || !dirty" @click="save"><Save :size="15" /> {{ saving ? "Đang lưu…" : "Lưu" }}</Button>
+      <Button type="button" :disabled="!manage || saving || !dirty" @click="save"><Save :size="15" /> {{ "Lưu" }}</Button>
     </div>
     <LoadingState v-if="query.isPending.value" />
     <section v-else class="nova-card lg-card">

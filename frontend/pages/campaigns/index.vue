@@ -3,7 +3,10 @@ import CampaignSetupDialog from "~/components/campaign/CampaignSetupDialog.vue"
 import "~/assets/offer-catalog.css"
 import { normalizeImage } from "~/lib/image/normalize"
 import { useQuery, useQueryClient } from "@tanstack/vue-query"
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ImageOff, ImagePlus, LayoutGrid, Plus, Settings2, Star, Trash2, UserRound, X } from "lucide-vue-next"
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, ImageOff, ImagePlus, LayoutGrid, Plus, Settings2, Star, Trash2, UserRound, X, Zap } from "lucide-vue-next"
+import { byCatalogOrder, cardTags } from "~/lib/affiliate/catalogTags"
+import CardEffect from "~/components/campaign/CardEffect.vue"
+import CampaignTags from "~/components/campaign/CampaignTags.vue"
 import { api, ApiError } from "~/lib/api/client"
 import { localizeMessage } from "~/lib/copy"
 import { errorMessage } from "~/lib/feedback"
@@ -12,7 +15,8 @@ import { toast } from "~/stores/toast"
 import BannerCropper from "~/components/campaign/BannerCropper.vue"
 
 definePageMeta({ layout: "tenant", middleware: ["tenant"] })
-type Row = Record<string, unknown> & { rating?: { avg: number; count: number }; offer?: { banner_url?: string; thumb_url?: string; category?: string; commission_rates?: OfferRate[] } }
+const phone = usePhone()
+type Row = Record<string, unknown> & { id: string; rating?: { avg: number; count: number }; offer?: { banner_url?: string; thumb_url?: string; category?: string; badge?: string; commission_rates?: OfferRate[] } }
 type Banner = { id: string; image_url: string; link_url: string }
 
 const client = useQueryClient()
@@ -42,9 +46,10 @@ function pickCategory(name: string) {
   category.value = category.value === name ? "" : name
 }
 
-type SortMode = "new" | "people" | "rating"
-const sortMode = ref<SortMode>("new")
+type SortMode = "order" | "new" | "people" | "rating"
+const sortMode = ref<SortMode>("order")
 const sorts: { id: SortMode; label: string }[] = [
+  { id: "order", label: "Mặc định" },
   { id: "new", label: "Mới nhất" },
   { id: "people", label: "Nhiều người tham gia nhất" },
   { id: "rating", label: "Đánh giá cao nhất" },
@@ -55,8 +60,44 @@ const visible = computed(() => {
   const newest = (a: Row, b: Row) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? ""))
   // Real stars from members who joined; campaigns without any keep the newest-first order after the rated ones.
   if (sortMode.value === "rating") return [...list].sort((a, b) => (b.rating?.avg ?? 0) - (a.rating?.avg ?? 0) || (b.rating?.count ?? 0) - (a.rating?.count ?? 0) || newest(a, b))
+  if (sortMode.value === "order") return [...list].sort(byCatalogOrder)
   return [...list].sort(newest)
 })
+
+// Tags and the effect of each card: chosen by the admin per campaign in "Sửa nội dung" (lib/affiliate/catalogTags.ts).
+const tags = (row: Row) => cardTags(row)
+
+// Sắp xếp (owner, 2026-10-10: "kéo thả dự án theo số thứ tự"): the admin drags cards into the default order.
+const arranging = ref(false)
+const orderIds = ref<string[]>([])
+const dragId = ref("")
+const savingOrder = ref(false)
+const arranged = computed(() => orderIds.value.map((id) => rows.value.find((r) => r.id === id)).filter((r): r is Row => Boolean(r)))
+const shown = computed(() => (arranging.value ? arranged.value : visible.value))
+function startArrange() {
+  orderIds.value = [...rows.value].sort(byCatalogOrder).map((r) => r.id)
+  arranging.value = true
+}
+function dragOver(row: Row) {
+  if (!dragId.value || dragId.value === row.id) return
+  const list = orderIds.value.filter((id) => id !== dragId.value)
+  list.splice(list.indexOf(row.id) + (orderIds.value.indexOf(dragId.value) < orderIds.value.indexOf(row.id) ? 1 : 0), 0, dragId.value)
+  orderIds.value = list
+}
+async function saveArrange() {
+  savingOrder.value = true
+  try {
+    await api("/api/v1/campaign-order", { method: "PUT", body: { ids: orderIds.value } })
+    await client.invalidateQueries({ queryKey: ["/api/v1/campaigns"] })
+    arranging.value = false
+    sortMode.value = "order"
+    toast({ tone: "success", title: "Đã lưu thứ tự chiến dịch" })
+  } catch (err) {
+    toast({ tone: "error", title: errorMessage(err, "Không lưu được thứ tự") })
+  } finally {
+    savingOrder.value = false
+  }
+}
 
 // Category rail scrolling
 const rail = ref<HTMLElement | null>(null)
@@ -263,7 +304,8 @@ function banner(row: Row) {
 }
 </script>
 <template>
-  <div class="offer-catalog">
+  <MobileCampaigns v-if="phone" />
+  <div v-else class="offer-catalog">
     <section v-if="slides.length" class="offer-promo" :style="promoStyle" @mouseenter="pause" @mouseleave="restart">
       <div class="offer-promo__track" :style="{ transform: `translateX(-${slide * 100}%)` }">
         <template v-for="(b, i) in slides" :key="b.id">
@@ -305,11 +347,21 @@ function banner(row: Row) {
     <div class="offer-catalog__head">
       <h1>Chiến dịch</h1>
       <button v-if="category" type="button" class="offer-chip" @click="category = ''">{{ category }} <X :size="14" /></button>
-      <CampaignSetupDialog v-if="manage" v-model:open="createOpen">
+      <span class="offer-catalog__grow" />
+      <template v-if="manage">
+        <button v-if="!arranging" type="button" class="offer-arrange" @click="startArrange"><ArrowUpDown :size="16" /> Sắp xếp</button>
+        <template v-else>
+          <span class="offer-arrange__hint">Kéo thả thẻ để đổi thứ tự</span>
+          <button type="button" class="offer-arrange" @click="arranging = false">Hủy</button>
+          <button type="button" class="offer-create" :disabled="savingOrder" @click="saveArrange">Lưu thứ tự</button>
+        </template>
+      </template>
+      <NuxtLink v-if="manage && !arranging && can('projects.manage')" to="/partner/projects/tools" class="offer-arrange">Kiểm tra nguồn đơn</NuxtLink>
+      <CampaignSetupDialog v-if="manage && !arranging" v-model:open="createOpen">
         <template #trigger><button type="button" class="offer-create"><Plus :size="16" /> Tạo chiến dịch</button></template>
       </CampaignSetupDialog>
     </div>
-    <div class="offer-sort" role="group" aria-label="Sắp xếp chiến dịch">
+    <div v-if="!arranging" class="offer-sort" role="group" aria-label="Sắp xếp chiến dịch">
       <button
         v-for="item in sorts"
         :key="item.id"
@@ -325,20 +377,42 @@ function banner(row: Row) {
 
     <LoadingState v-if="campaigns.isPending.value" />
     <ErrorState v-else-if="error" :title="error" body="Thử tải lại trang." />
-    <section v-else-if="visible.length" class="offer-grid">
-      <NuxtLink v-for="row in visible" :key="String(row.id)" class="offer-card" :to="campaignPath(row)">
+    <section v-else-if="shown.length" class="offer-grid" :class="{ 'offer-grid--arrange': arranging }">
+      <NuxtLink
+        v-for="(row, i) in shown"
+        :key="String(row.id)"
+        class="offer-card"
+        :class="{ 'offer-card--feat': !arranging && tags(row).glow, 'offer-card--drag': dragId === row.id }"
+        :to="campaignPath(row)"
+        :draggable="arranging ? 'true' : undefined"
+        @click="arranging && $event.preventDefault()"
+        @dragstart="dragId = row.id"
+        @dragover.prevent="dragOver(row)"
+        @dragend="dragId = ''"
+      >
         <div class="offer-card__art">
-          <img v-if="banner(row)" :src="banner(row)" :alt="String(row.name)" loading="lazy" />
+          <img v-if="banner(row)" :src="banner(row)" :alt="String(row.name)" loading="lazy" draggable="false" />
           <span v-else class="offer-card__empty"><ImageOff :size="26" />Chưa có ảnh</span>
+          <span v-if="arranging" class="offer-card__num">{{ i + 1 }}</span>
+          <template v-else>
+            <CardEffect v-if="tags(row).effect" :kind="tags(row).effect" />
+            <span v-if="tags(row).fresh" class="offer-flag offer-flag--new"><i />MỚI</span>
+            <span v-if="tags(row).hot" class="offer-flag offer-flag--hot"><span class="offer-flame">🔥</span>HOT</span>
+            <span v-else-if="tags(row).featured" class="offer-flag offer-flag--star">⭐ NỔI BẬT</span>
+          </template>
           <span v-if="row.status && row.status !== 'active'" class="offer-card__paused">Tạm dừng</span>
         </div>
+        <p v-if="tags(row).chips.some((c) => !['hot', 'new'].includes(c.key) && !(c.key === 'featured' && !tags(row).hot)) || row.offer?.badge" class="offer-card__tags">
+          <CampaignTags :chips="tags(row).chips" :skip="tags(row).hot ? ['hot', 'new'] : ['hot', 'new', 'featured']" small />
+          <span v-if="row.offer?.badge" class="offer-speed"><Zap :size="13" /> {{ row.offer.badge }}</span>
+        </p>
         <h2 class="offer-card__name">{{ row.name }}</h2>
         <p class="offer-card__meta">
           <span v-if="row.rating?.count" class="offer-card__rated"><Star :size="14" /> {{ new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 1 }).format(row.rating.avg) }} ({{ row.rating.count }})</span>
           <span v-else><Star :size="14" /> Chưa có đánh giá</span>
           <span><UserRound :size="14" /> {{ formatCount(row.participants) }}</span>
         </p>
-        <p class="offer-card__pay">Hoa hồng <strong>{{ myRates.headline(row.id, row.commission, row.offer?.commission_rates).text }}</strong></p>
+        <p class="offer-card__pay" :class="{ 'offer-card__pay--gold': !arranging && tags(row).topPay }">Hoa hồng <strong>{{ myRates.headline(row.id, row.commission, row.offer?.commission_rates).text }}</strong></p>
       </NuxtLink>
     </section>
     <EmptyState v-else :title="category ? 'Không có chiến dịch trong danh mục này' : 'Chưa có chiến dịch'" :body="category ? 'Chọn danh mục khác hoặc bỏ lọc.' : 'Chiến dịch được thêm qua API sẽ hiện ở đây.'" />
@@ -395,7 +469,7 @@ function banner(row: Row) {
               <Field label="Mỗi banner hiện (giây, 0 = không tự chuyển)"><Input v-model.number="styleForm.interval" type="number" min="0" max="60" /></Field>
             </div>
             <div class="offer-bstyle__preview" :style="{ aspectRatio: String(formRatio) }"><span>Khung {{ styleForm.ratio_w }}:{{ styleForm.ratio_h }} · ảnh nên làm 3840 × {{ Math.round(3840 / formRatio) }} px (tối thiểu 2400 px ngang để nét trên màn Retina)</span></div>
-            <div><Button type="button" :disabled="styleBusy" @click="saveStyle">{{ styleBusy ? "Đang lưu…" : "Lưu khung" }}</Button></div>
+            <div><Button type="button" :disabled="styleBusy" @click="saveStyle">{{ "Lưu khung" }}</Button></div>
           </fieldset>
           <div v-for="b in slides" :key="b.id" class="offer-banners__item">
             <img :src="b.image_url" alt="" :style="{ aspectRatio: String(promoRatio) }" />

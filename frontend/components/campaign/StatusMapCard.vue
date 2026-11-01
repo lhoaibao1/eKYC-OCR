@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/vue-query"
 import { ListChecks, Plus, RefreshCw, Save, Settings2, Trash2 } from "lucide-vue-next"
 import { api } from "~/lib/api/client"
 import { errorMessage } from "~/lib/feedback"
+import { statusApplicationMessage, type StatusApplication } from "~/lib/statusApplication"
 import { toast } from "~/stores/toast"
 
 // Trạng thái (project tab, owner 2026-10-01): the one place mapping the partner's status values to the unit's order
@@ -70,6 +71,7 @@ const partnerValues = computed(() => {
 })
 const unassigned = computed(() => rows.value.filter((r) => r.from.trim() && !r.to).length)
 
+const application=ref<StatusApplication>()
 const saving = ref(false)
 async function save() {
   const map: Record<string, string> = {}
@@ -83,9 +85,11 @@ async function save() {
   }
   saving.value = true
   try {
-    await api(`/api/v1/projects/${props.projectId}/status-map`, { method: "PUT", body: { group_field: groupField.value.trim(), map } })
+    const result=await api<{data:{application:StatusApplication}}>(`/api/v1/projects/${props.projectId}/status-map`, { method: "PUT", body: { group_field: groupField.value.trim(), map } })
     await client.invalidateQueries({ queryKey: key.value })
-    toast({ tone: "success", title: "Đã lưu map trạng thái" })
+    application.value=result.data.application
+    await client.invalidateQueries({predicate:q=>['/api/v1/tenant/reconcile','/api/v1/conversions','/api/v1/leads'].includes(String(q.queryKey[0]))})
+    toast({ tone: application.value?.failed||application.value?.blocked?'error':'success', title: statusApplicationMessage(application.value) })
   } catch (err) {
     toast({ tone: "error", title: errorMessage(err, "Không lưu được") })
   } finally {
@@ -103,9 +107,10 @@ async function save() {
       </div>
     </header>
 
+    <p v-if="application" class="smc__hint" role="status">{{statusApplicationMessage(application)}}<span v-for="detail in application.details" :key="detail" style="display:block">{{detail}}</span></p>
     <p v-if="fileMode" class="smc__hint">Danh sách trạng thái đối tác lấy từ file <code>{{ query.data.value?.data.file }}</code>{{ groupField ? ` (nhóm theo “${groupField}”)` : "" }}. Ở đây chỉ chọn trạng thái bên mình cho từng dòng; dòng để trống thì đơn về là “chờ xử lý”.</p>
     <div v-else class="smc__bar">
-      <Button type="button" variant="outline" :disabled="fetching" @click="fetchFromPartner"><RefreshCw :size="14" /> {{ fetching ? "Đang đọc…" : "Lấy danh sách trạng thái từ đối tác" }}</Button>
+      <Button type="button" variant="outline" :disabled="fetching" @click="fetchFromPartner"><RefreshCw :size="14" /> {{ "Lấy danh sách trạng thái từ đối tác" }}</Button>
       <Field label="Trường nhóm (không bắt buộc)" class="smc__group">
         <Input v-model="groupField" placeholder="VD FE Credit: eligibility" spellcheck="false" />
       </Field>
@@ -137,7 +142,7 @@ async function save() {
         <NuxtLink to="/setting/order-statuses" class="smc__a"><Settings2 :size="14" /> Sửa danh sách trạng thái bên mình</NuxtLink>
       </div>
       <span v-if="unassigned" class="smc__warn">{{ unassigned }} dòng chưa chọn{{ fileMode ? " (về là chờ xử lý)" : "" }}</span>
-      <Button type="button" :disabled="!dirty || saving" @click="save"><Save :size="15" /> {{ saving ? "Đang lưu…" : "Lưu" }}</Button>
+      <Button type="button" :disabled="!dirty || saving" @click="save"><Save :size="15" /> {{saving?"Đang lưu và áp dụng…":"Lưu"}}</Button>
     </footer>
   </section>
 </template>

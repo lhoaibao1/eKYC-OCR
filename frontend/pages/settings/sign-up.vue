@@ -61,13 +61,14 @@ const statusLine = computed(() => {
 </script>
 <template>
   <div class="su-page">
+    <PhoneHead title="Đăng ký tài khoản" />
     <div class="su-top">
       <div>
         <NuxtLink to="/setting" class="su-back">← Cài đặt</NuxtLink>
         <h1>Đăng ký tài khoản</h1>
         <p>Người lạ tự tạo tài khoản ở trang đăng nhập. Họ phải bấm link xác nhận gửi tới email thì tài khoản mới được tạo.</p>
       </div>
-      <Button type="button" :disabled="!manage || saving" @click="save"><Save :size="15" /> {{ saving ? "Đang lưu…" : "Lưu" }}</Button>
+      <Button type="button" :disabled="!manage || saving" @click="save"><Save :size="15" /> {{ "Lưu" }}</Button>
     </div>
 
     <LoadingState v-if="query.isPending.value" />

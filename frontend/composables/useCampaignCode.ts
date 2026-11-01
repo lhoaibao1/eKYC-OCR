@@ -26,7 +26,8 @@ export function campaignPath(c: object | undefined) {
   const r = (c ?? {}) as { id?: unknown; slug?: unknown }
   return `/campaigns/${encodeURIComponent(String(r.slug || r.id || ""))}`
 }
+// A project is its campaign now (owner, 2026-10-27): its address is the campaign's configuration tab.
 export function projectPath(projectId: unknown, campaigns: { project_id?: unknown; slug?: unknown }[] | undefined) {
   const own = (campaigns ?? []).filter((c) => c.project_id === projectId)
-  return `/partner/projects/${encodeURIComponent(String(own.length === 1 && own[0]?.slug ? own[0].slug : projectId))}`
+  return `/campaigns/${encodeURIComponent(String(own.length === 1 && own[0]?.slug ? own[0].slug : projectId))}?tab=settings`
 }

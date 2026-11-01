@@ -96,7 +96,7 @@ async function confirm() {
       <button type="submit" class="login__submit" :disabled="busy">
         <span class="login__submit-shine" aria-hidden="true" />
         <LoaderCircle v-if="busy" :size="18" class="login__spin" />
-        <span>{{ busy ? "Đang kích hoạt…" : "Kích hoạt tài khoản" }}</span>
+        <span>{{ "Kích hoạt tài khoản" }}</span>
         <ArrowRight v-if="!busy" :size="18" class="login__arrow" />
       </button>
       <p class="login__hint" style="display: flex; gap: 8px; align-items: flex-start">

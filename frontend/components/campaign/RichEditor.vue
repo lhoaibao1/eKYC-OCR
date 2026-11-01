@@ -37,9 +37,9 @@ const on = (name: string, attrs?: Record<string, unknown>) => editor.value?.isAc
 const aligned = (value: string) => editor.value?.isActive({ textAlign: value }) ?? false
 const chain = () => editor.value!.chain().focus()
 
-function setLink() {
+async function setLink() {
   const prev = String(editor.value?.getAttributes("link").href ?? "")
-  const url = window.prompt("Dán đường dẫn (https://… hoặc /campaigns/…)", prev || "https://")
+  const url = await askText({ kind: "info", title: "Gắn liên kết", body: "Để trống để bỏ liên kết.", ok: "Gắn", input: { label: "Đường dẫn (https://… hoặc /campaigns/…)", value: prev || "https://" } })
   if (url === null) return
   const clean = url.trim()
   if (!clean || clean === "https://") {

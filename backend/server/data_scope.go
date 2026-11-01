@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -74,6 +75,11 @@ func (s *Server) dataScope(r *http.Request) dataScope {
 	if !ok || member == uuid.Nil {
 		return dataScope{}
 	}
+	return s.dataScopeFor(ctx, tenant, member)
+}
+
+// dataScopeFor: what one member's roles let them see — also used for a Partner's API key (partner_api.go).
+func (s *Server) dataScopeFor(ctx context.Context, tenant, member uuid.UUID) dataScope {
 	scopes, err := s.lite.Scopes(ctx, member)
 	if err != nil {
 		return dataScope{}
@@ -98,6 +104,21 @@ func (s *Server) dataScope(r *http.Request) dataScope {
 	codes := []string{}
 	if widest != "SELF" {
 		s.addReports(ctx, tenant, member, d.Members)
+		// The heads of the groups inside the ones this person runs come in with their own people (owner, 2026-10-24:
+		// "user do AM quản lý mà HOD k xem được" — the AMs run regions under the HOD's channel but report to nobody).
+		for round := 0; round < 4; round++ {
+			heads := s.lite.groupHeadsUnder(ctx, tenant, d.Members)
+			grew := false
+			for _, h := range heads {
+				if !d.Members[h] {
+					d.Members[h], grew = true, true
+					s.addReports(ctx, tenant, h, d.Members)
+				}
+			}
+			if !grew {
+				break
+			}
+		}
 		codes = s.lite.groupCodesRunBy(ctx, tenant, d.Members)
 	}
 	s.addPublishers(ctx, tenant, d, codes)
@@ -259,4 +280,45 @@ func (s *Server) advertiserScope(ctx context.Context, tenant, member uuid.UUID) 
 		}
 	}
 	return d
+}
+
+// groupHeadsUnder: the heads of every group inside the groups run by the members (not those groups' own heads).
+func (l *liteDB) groupHeadsUnder(ctx context.Context, tenant uuid.UUID, members map[uuid.UUID]bool) []uuid.UUID {
+	groups, err := l.Groups(ctx, tenant)
+	if err != nil {
+		return nil
+	}
+	in := map[string]bool{}
+	for changed := true; changed; {
+		changed = false
+		for _, g := range groups {
+			if in[g.ID] {
+				continue
+			}
+			id, err := uuid.Parse(g.ManagerID)
+			if (err == nil && members[id]) || (g.ParentID != "" && in[g.ParentID]) {
+				in[g.ID], changed = true, true
+			}
+		}
+	}
+	var out []uuid.UUID
+	for _, g := range groups {
+		if id, err := uuid.Parse(g.ManagerID); err == nil && in[g.ID] && !members[id] {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// ScopeReport (CLI scope-report <tenant_user_id>): how many members and member records one person sees.
+func (s *Server) ScopeReport(ctx context.Context, member uuid.UUID) (string, error) {
+	var tenant uuid.UUID
+	if err := s.pool.QueryRow(ctx, `SELECT tenant_id FROM tenant_users WHERE id = $1`, member).Scan(&tenant); err != nil {
+		return "", err
+	}
+	d := s.dataScopeFor(ctx, tenant, member)
+	if d.All {
+		return "sees everything", nil
+	}
+	return fmt.Sprintf("members %d · member records %d", len(d.Members), len(d.Publishers)), nil
 }

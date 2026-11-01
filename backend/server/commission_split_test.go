@@ -84,6 +84,7 @@ func TestSplitAmountsPercentAndCap(t *testing.T) {
 // An approved order under AM → TeamLead → member pays all three, and cancelling it takes all three back.
 func TestSplitEarningsOnApproval(t *testing.T) {
 	s, _, tenant := bootSignupServer(t)
+	withAutoEarnings(t, s, tenant)
 	ctx := context.Background()
 	if err := s.lite.ensureFixedRoles(ctx, tenant); err != nil {
 		t.Fatal(err)
@@ -248,6 +249,29 @@ func TestSplitEarningsOnApproval(t *testing.T) {
 	if m := money("REJ-" + tag); m != "0/0/0" {
 		t.Fatalf("rejected order money %s, want 0/0/0", m)
 	}
+	// Two pay parts (Lịch chi): a manager passes nobody more than they get in either part.
+	if err := s.lite.SaveTenantSetting(ctx, tenant, payoutPlanKey(project), `{"first_bps":300,"first":"weekly","rest":"statement"}`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = s.lite.db.ExecContext(ctx, `DELETE FROM tenant_setting WHERE key = ?`, payoutPlanKey(project))
+	})
+	if _, err := s.lite.db.ExecContext(ctx, `UPDATE member_price SET first_amount = 70000 WHERE campaign_id = ? AND tenant_user_id = ?`, camp.String(), amM.String()); err != nil {
+		t.Fatal(err)
+	}
+	f := func(v int64) *int64 { return &v }
+	for _, c := range []struct {
+		first int64
+		ok    bool
+	}{{75000, false}, {40000, false}, {50000, true}} {
+		err := s.setMemberRate(ctx, tenant, camp, "", amM, tlM, amM, false, &splitRate{Kind: "fixed", Amount: 80000, First: f(c.first)})
+		if (err == nil) != c.ok {
+			t.Fatalf("TL kỳ 1 %d: %v", c.first, err)
+		}
+	}
+	if r := s.lite.memberRates(ctx, tenant, camp, "")[tlM]; r.First == nil || *r.First != 50000 {
+		t.Fatalf("kỳ 1 not stored: %+v", r)
+	}
 }
 
 // Khoán hoa hồng by person: own price, a split under a priced manager (0 until set), or the campaign price.
@@ -277,6 +301,7 @@ func TestPricingFor(t *testing.T) {
 // A level's own price wins over the price for every level (TinVay High / Medium / Low).
 func TestSplitLevels(t *testing.T) {
 	s, _, tenant := bootSignupServer(t)
+	withAutoEarnings(t, s, tenant)
 	ctx := context.Background()
 	camp, member := uuid.New(), uuid.New()
 	t.Cleanup(func() {
@@ -305,6 +330,7 @@ func TestSplitLevels(t *testing.T) {
 // every approved order, whenever it was approved), and the ledger records each change.
 func TestRepriceApprovedOrders(t *testing.T) {
 	s, _, tenant := bootSignupServer(t)
+	withAutoEarnings(t, s, tenant)
 	ctx := context.Background()
 	if err := s.lite.ensureFixedRoles(ctx, tenant); err != nil {
 		t.Fatal(err)
@@ -472,5 +498,34 @@ func TestPayoutPlanParts(t *testing.T) {
 	}
 	if nextMonday(time.Date(2026, 10, 12, 9, 0, 0, 0, vnZone)).Format("2006-01-02") != "2026-10-19" {
 		t.Fatal("a Monday approval waits for the next week")
+	}
+}
+
+// Kỳ 1 / kỳ 2 chosen per person (owner, 2026-10-31): the AM gets 3 % + 0.7 %, passes the TeamLead 2.8 % + 0.5 %;
+// the AM keeps 0.2 % in each part, and the TeamLead's member at 3 % flat follows the plan's own cap.
+func TestPayoutPartsChosenPerPerson(t *testing.T) {
+	am, tl := uuid.New(), uuid.New()
+	f := func(v int64) *int64 { return &v }
+	sc := splitContext{
+		managers: map[uuid.UUID]uuid.UUID{tl: am},
+		prices:   map[uuid.UUID]splitRate{am: {Kind: "percent", Amount: 370, First: f(300)}},
+		members:  map[uuid.UUID]splitRate{tl: {Kind: "percent", Amount: 330, First: f(280)}},
+	}
+	line := splitLine(sc.managers, tl)
+	const sale = 100_000_000
+	own, shares := sc.amounts(line, sale)
+	own1, shares1 := sc.capped(300).amounts(line, sale)
+	if *own != 3_300_000 || *own1 != 2_800_000 || len(shares) != 1 || shares[0].Amount != 400_000 || len(shares1) != 1 || shares1[0].Amount != 200_000 {
+		t.Fatalf("own %d / %d, shares %v / %v", *own, *own1, shares, shares1)
+	}
+	// Kỳ 2 of each: TL 3.3 − 2.8 = 0.5 %, AM 0.4 − 0.2 = 0.2 %.
+	if *own-*own1 != 500_000 || shares[0].Amount-shares1[0].Amount != 200_000 {
+		t.Fatal("kỳ 2 wrong")
+	}
+	if (splitRate{Kind: "percent", Amount: 300, First: f(310)}).valid() {
+		t.Fatal("a kỳ 1 above the whole rate must be refused")
+	}
+	if got := (splitRate{Kind: "percent", Amount: 350}).firstPart(300); got != 300 {
+		t.Fatal("no own kỳ 1: the plan's cap", got)
 	}
 }

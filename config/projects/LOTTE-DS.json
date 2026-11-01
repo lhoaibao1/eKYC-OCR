@@ -3,8 +3,12 @@
   "name": "Lotte Finance - Direct Sale",
   "partner": "htfn",
   "document": "Cấu hình postback cũ của hệ thống trước (/opt/3rdvn-hub-demo/campaigns/upl-lotte.js): đối tác bắn postback, không kéo API",
-  "note": "Trạng thái đối tác gửi về sẽ tự hiện ở tab Trạng thái để chọn trạng thái bên mình.",
+  "note": "Dự án nội bộ (owner, 2026-10-09): thành viên đã tham gia nhập thông tin khách, mỗi khách là một lead mã LF-… (trang Lead). Trạng thái đối tác gửi về sẽ tự hiện ở tab Trạng thái để chọn trạng thái bên mình.",
   "report": "orders",
+  "intake": {
+    "prefix": "LF",
+    "color": "#E2003C"
+  },
   "postback": {
     "fields": {
       "external_order_id": "order_id",

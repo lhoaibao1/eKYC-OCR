@@ -114,7 +114,7 @@ async function submit() {
       <button type="submit" class="login__submit" :disabled="busy">
         <span class="login__submit-shine" aria-hidden="true" />
         <LoaderCircle v-if="busy" :size="18" class="login__spin" />
-        <span>{{ busy ? "Đang lưu…" : "Lưu mật khẩu mới" }}</span>
+        <span>{{ "Lưu mật khẩu mới" }}</span>
         <ArrowRight v-if="!busy" :size="18" class="login__arrow" />
       </button>
     </form>

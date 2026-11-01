@@ -109,6 +109,7 @@ func TestPartnerSyncCalendarRange(t *testing.T) {
 }
 func TestPartnerImportIdempotentAndConfirmedEarnings(t *testing.T) {
 	s, _, tenant := bootSignupServer(t)
+	withAutoEarnings(t, s, tenant)
 	ctx := context.Background()
 	adv, project, camp, pub := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	exec := func(sql string, args ...any) {
@@ -191,7 +192,8 @@ func TestPartnerImportIdempotentAndConfirmedEarnings(t *testing.T) {
 	viewer := platformhttp.WithTenant(ctx, tenant, member)
 	req := httptest.NewRequest(http.MethodGet, "/advertisers", nil).WithContext(platformhttp.WithPlatformRole(viewer, "owner"))
 	totals, err := s.advertiserTotals(req)
-	if err != nil || totals[adv].Orders != 202 || totals[adv].Sale != 10002010 {
+	// Doanh số counts approved orders only (2026-10-23): these are pending or cancelled.
+	if err != nil || totals[adv].Orders != 202 || totals[adv].Sale != 0 {
 		t.Fatalf("all-order totals: %+v %v", totals[adv], err)
 	}
 	totals, err = s.advertiserTotals(req.WithContext(viewer))
@@ -301,6 +303,7 @@ func TestApplyRewrites(t *testing.T) {
 // arrives, with its commission priced again; a rejected order takes a corrected value too.
 func TestPartnerImportLateAmount(t *testing.T) {
 	s, _, tenant := bootSignupServer(t)
+	withAutoEarnings(t, s, tenant)
 	ctx := context.Background()
 	adv, project, camp, pub := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	exec := func(sql string, args ...any) {

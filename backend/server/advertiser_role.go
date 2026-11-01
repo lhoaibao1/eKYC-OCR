@@ -20,17 +20,20 @@ import (
 
 // Permissions added with the role. Admin gets them automatically (it holds every permission).
 var extraPermissionKeys = []string{
+	"reconcile.read", "reconcile.assign", // Xem Đối soát: approved leads and commission payment state, within the caller's scope
 	"leads.manage",       // Xử lý lead: set a lead's status (unit order statuses)
 	"lost_orders.manage", // Xử lý báo mất đơn: ADV xác nhận / từ chối
 	"commission.pricing", // Khoán hoa hồng: each person's price per campaign (owner, 2026-10-07)
 	"commission.split",   // Chia hoa hồng: pass part of one's own rate to the people directly under
 	"wallet.withdraw",    // Rút tiền: see one's own balance (from the owner's file) and withdraw it (owner, 2026-10-08)
+	"fe_leads.read",      // Lead FE Credit: the deeplink partners' leads, own / own branch only (owner, 2026-10-09)
 }
 
 // Roles that get a permission the first time it appears (an admin can untick it on Phân quyền afterwards).
 var extraPermissionDefaults = map[string][]string{
 	"commission.split": {"hod", "am", "team_lead"},
 	"wallet.withdraw":  {"hod", "am", "team_lead", "publisher", "dsa", "tsa", "sale_admin"},
+	"fe_leads.read":    {"hod", "am", "team_lead", "publisher", "dsa", "tsa", "sale_admin"},
 }
 
 func (l *liteDB) ensureExtraPermissions(ctx context.Context) error {

@@ -140,6 +140,7 @@ func (s *Server) listAdvertisers(w http.ResponseWriter, r *http.Request) {
 		if p, ok := profiles[row.ID.String()]; ok { // profile fields for the list (never the API key itself)
 			item["company_name"], item["tax_code"], item["address"], item["website"] = p.CompanyName, p.TaxCode, p.Address, p.Website
 			item["am_name"], item["am_phone"], item["am_email"], item["am_zalo"] = p.AMName, p.AMPhone, p.AMEmail, p.AMZalo
+			item["ams"] = p.AMs
 			item["logo_url"], item["note"] = p.LogoURL, p.Note
 			if manage {
 				item["api_url"], item["api_pub_id"], item["api_auth"] = p.APIURL, p.APIPubID, p.APIAuth
@@ -373,6 +374,7 @@ func (s *Server) listCampaigns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ratings := s.lite.campaignRatings(r.Context(), tenantID)
+	position := s.catalogOrder(r.Context(), tenantID)
 	people, err := s.participantCounts(r.Context(), tenantID)
 	if err != nil {
 		writeInternal(w, r, err)
@@ -397,13 +399,14 @@ func (s *Server) listCampaigns(w http.ResponseWriter, r *http.Request) {
 		}
 		item["content"] = c.Body
 		item["participants"] = people[row.ID]
+		item["position"] = position[row.ID]
 		if rt, ok := ratings[row.ID]; ok {
 			item["rating"] = rt
 		}
 		item["created_at"] = stamp(row.CreatedAt)
 		item["starts_at"] = stamp(row.StartsAt)
 		item["ends_at"] = stamp(row.EndsAt)
-		item["offer"] = map[string]any{"banner_url": offer.BannerURL, "category": offer.Category, "badge": offer.Badge, "commission_rates": offer.CommissionRates}
+		item["offer"] = map[string]any{"banner_url": offer.BannerURL, "thumb_url": offer.ThumbURL, "category": offer.Category, "badge": offer.Badge, "commission_rates": offer.CommissionRates, "highlights": offer.Highlights, "effect": offer.Effect}
 		if c.Name != "" {
 			item["name"] = c.Name
 			item["destination_url"] = c.Destination
@@ -517,6 +520,9 @@ func (s *Server) updateCampaign(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, r, err)
 		return
 	}
+	// A new Publisher price applies to the campaign's unpaid orders at once (owner, 2026-10-27: TNEX set to 1.4 %, a
+	// member without an AM line still showed 0 on an approved order).
+	s.recomputeAfterPricing(tenantID, []uuid.UUID{row.ID})
 	out := campaignJSON(row.ID, row.TenantID, row.ProjectID, row.Name, row.Slug, row.Status, row.DestinationUrl, row.Eligibility, row.Commission, row.ConversionCap)
 	out["content"] = strings.TrimSpace(body.Content)
 	platformhttp.WriteData(w, http.StatusOK, out)
@@ -622,6 +628,11 @@ func (s *Server) createPublisher(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, r, msg)
 		return
 	}
+	if manager == "" {
+		if d := s.defaultManager(r, tenantID, roleCode, group); d != uuid.Nil {
+			manager = d.String()
+		}
+	}
 	body.GroupCode = group.Code
 	if body.Password != "" && (len(body.Password) < 8 || len(body.Password) > 200) {
 		badRequest(w, r, "password must be 8 to 200 characters")
@@ -684,7 +695,6 @@ func (s *Server) createPublisher(w http.ResponseWriter, r *http.Request) {
 	if account["created"] {
 		s.notifyMemberCreated(ctx, tenantID, row.Email, row.Name, roleID)
 	}
-	s.applyGroupLine(ctx, tenantID, group)
 	out := publisherJSON(row)
 	applyProfile(out, body.memberProfile)
 	out["account"] = account
@@ -929,7 +939,6 @@ func (s *Server) updatePublisher(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, r, err)
 		return
 	}
-	s.applyGroupLine(r.Context(), tenantID, group)
 	out["account"] = s.publisherAccount(r.Context(), tenantID, row.ID, row.Email)
 	platformhttp.WriteData(w, http.StatusOK, out)
 }
@@ -1025,7 +1034,6 @@ func (s *Server) setLeadGroups(r *http.Request, tenant uuid.UUID, row dbgen.Publ
 				return http.StatusInternalServerError, "could not save the group"
 			}
 			g.ManagerID = me
-			s.applyGroupLine(ctx, tenant, g)
 		case !wantSet[g.ID] && isHead:
 			if !s.mayManageGroup(r, tenant, g) {
 				return http.StatusForbidden, "you can only manage groups inside the ones you run"
@@ -1086,6 +1094,11 @@ func (s *Server) updatePublisherAccount(r *http.Request, tenant uuid.UUID, row d
 		if roleIn == nil {
 			return http.StatusBadRequest, "role is required"
 		}
+		if manager == "" {
+			if d := s.defaultManager(r, tenant, roleCode, memberGroup{}); d != uuid.Nil {
+				manager = d.String()
+			}
+		}
 		account, err := s.createPublisherAccount(ctx, tenant, row.Name, row.Email, "", roleID, manager, p)
 		if err != nil {
 			return http.StatusInternalServerError, "could not create the login"
@@ -1102,6 +1115,11 @@ func (s *Server) updatePublisherAccount(r *http.Request, tenant uuid.UUID, row d
 		if err := s.lite.AssignRole(ctx, member, roleID); err != nil {
 			return http.StatusInternalServerError, "could not change the role"
 		}
+	}
+	// Only an Admin takes someone out of their line; a TeamLead / AM saving a form whose manager list came back
+	// empty must not leave the member with nobody (owner, 2026-10-28: "mất luôn TL lẫn AM").
+	if managerIn != nil && manager == "" && !s.can(r, "members.manage") {
+		managerIn = nil
 	}
 	switch {
 	case managerIn != nil && manager == "":

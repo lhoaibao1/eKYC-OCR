@@ -1,0 +1,33 @@
+[Unit]
+Description=Ember owner web console without root privileges
+After=network-online.target
+[Service]
+User=ember-console
+Group=ember-studio
+WorkingDirectory=/var/lib/ember-console/workspace
+ExecStart=/usr/bin/python3 /opt/ember-studio/console_worker.py
+Environment=PYTHONUNBUFFERED=1
+RuntimeDirectory=ember-console
+RuntimeDirectoryMode=0750
+Restart=on-failure
+RestartSec=5
+MemoryHigh=256M
+MemoryMax=384M
+MemorySwapMax=512M
+CPUQuota=50%
+Nice=15
+TasksMax=48
+KillMode=control-group
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ember-console /run/ember-console
+InaccessiblePaths=/etc/ember-studio /var/lib/ember-studio
+RestrictSUIDSGID=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+[Install]
+WantedBy=multi-user.target

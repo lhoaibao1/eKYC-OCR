@@ -1,0 +1,33 @@
+Mode: Built-in image_gen.imagegen
+Final asset: ember-ai-light.png
+
+Use case: product introduction advertisement / high-fidelity UI compositing.
+Create the LIGHT version of a matching light-and-dark pair for Ember AI. One finished premium LANDSCAPE 3:2 product-launch graphic, high resolution, with desktop and mobile.
+
+INPUT ROLES:
+Image 1 is the latest rough LIGHT composition to improve: /root/.codex/generated_images/01a0f642-4b8b-7211-88df-a3bf59fc49f8/exec-286172fc-530d-45c4-bd42-00b41e0a7e61.png.
+Image 2 /tmp/3rdvn-browser/ember-real-hub-desktop.png is the real desktop app identity/layout reference.
+Image 3 /tmp/3rdvn-browser/ember-real-hub-mobile-chat.png is the real mobile app identity/layout reference.
+Image 4 /opt/3rdvn-affiliate-saas/frontend/public/ember/ember-avatar-v2.png is the existing Ember avatar. Keep the recognizable white/cyan winking 3-shaped robot, distinct from the 3RDVN system logo.
+
+CRITICAL USER CORRECTION: REMOVE EVERY orange UAT badge and EVERY occurrence of the text "UAT" from both desktop and mobile screens. These badges must be cleanly erased and their surrounding UI backgrounds reconstructed seamlessly. Do not replace them with DEMO, BETA, TEST, PREVIEW or another badge. Remove personal account names, notification counts and developer/testing clutter as well. This is an introduction to the PRODUCT, not a screenshot of the testing environment. Do not alter the real site's code or branding: the changes are inside this artwork only.
+
+Creative direction: art-directed, expensive modern software product introduction, not a screenshot dump or an old-fashioned laptop advert. Warm porcelain-white background, beautifully restrained lavender tint, near-black navy typography, precise violet accents, generous whitespace, sophisticated typography and clean visual hierarchy. No metallic gradient type, no clipart feature icons, no badges or stickers, no giant mascot, no 3D laptop/keyboard, no neon swooshes.
+Layout: restrained top headline block; below it, ONE large elegant nearly-front-facing desktop APP WINDOW and ONE slim mobile device overlapping its right edge. The main hero is the actual Ember assistant card, made legible within the recognizable 3RDHub desktop shell. Preserve the real 3RDVN logo and recognizable left navigation/campaign cards as context. De-emphasize the enormous green marketing banner by cropping that part of the app content; do not let another banner become the hero. Keep the real app identity obvious. Product screens need breathing room, subtle realistic shadows and clean edges. Both views fully fit the canvas. The interface should take about 65–70 percent of the visual.
+
+Poster copy, exact accents, maximum these four text blocks:
+"Ember AI"
+"Trợ lý thông minh trong 3RDHub Vietnam"
+"Trò chuyện · Báo cáo · Tạo link · Tra cứu web"
+"app.3rdvn.io.vn"
+
+Inside the desktop Ember window: preserve the real "Trợ lý Ember" header, existing avatar, purple mode controls, rounded UI, composer and microphone. Show a restrained readable representative product conversation instead of an empty welcome panel:
+User: "Tổng hợp báo cáo team giúp tôi."
+Ember: "Giao đây. Ember sẽ tổng hợp theo quyền của bạn."
+Action chip: "Tải báo cáo Excel"
+A small second suggestion chip: "Tạo link chiến dịch".
+No numerical financial result, fake completed report or fabricated tracking URL.
+
+Mobile: keep the actual dark Ember interface and a little visible actual mobile navigation so it belongs to the same HUB. Present the voice state elegantly with the existing Ember avatar, a modest violet waveform, text "Ember đang nghe" and microphone control. Do not invent a model-picker or system-settings page.
+
+Constraints: complete desktop+mobile product introduction, faithful real system identity, no UAT anywhere, no invented numbers/ratings/campaigns, no altered system logo, no fake testimonials/ROI, no extra slogans, no watermark. Make the layout and typography feel professionally designed, with fewer and larger elements rather than dozens of tiny UI details.

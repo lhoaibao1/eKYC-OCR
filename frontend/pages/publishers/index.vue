@@ -15,6 +15,7 @@ import { toast } from "~/stores/toast"
 import { cellText, kycLabels, memberColumns } from "~/lib/memberColumns"
 
 definePageMeta({ layout: "tenant", middleware: ["tenant"] })
+const phoneLayout = usePhone()
 const client = useQueryClient()
 const { can } = useAccess()
 const createOpen = ref(false)
@@ -130,7 +131,8 @@ const create = created.handleSubmit(async (values) => {
 })
 </script>
 <template>
-  <RecordPage title="Thành viên" module="publishers" path="/api/v1/publishers" :columns="columns" description="Hồ sơ định danh để ký hợp đồng và trả hoa hồng." search :status-options="publisherStatuses" date-field="created_at" :extra-filter="extraFilter" :extra-active="extraActive" table-key="members" @clear-filters="clearExtra">
+  <MobileTeam v-if="phoneLayout" />
+  <RecordPage v-else title="Thành viên" module="publishers" path="/api/v1/publishers" :columns="columns" description="Hồ sơ định danh để ký hợp đồng và trả hoa hồng." search :status-options="publisherStatuses" date-field="created_at" :extra-filter="extraFilter" :extra-active="extraActive" table-key="members" @clear-filters="clearExtra">
     <template #filters>
       <Field label="Vai trò"><Select v-model="extra.role" :options="optionsOf('role', 'Mọi vai trò')" placeholder="Mọi vai trò" /></Field>
       <Field label="Định danh"><Select v-model="extra.kyc" :options="kycOptions" placeholder="Mọi trạng thái" /></Field>

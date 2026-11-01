@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { rememberedRef } from "~/lib/inviteRef"
 import { useQuery } from "@tanstack/vue-query"
 import { ArrowRight, BadgeCheck, CircleAlert, LoaderCircle, Mail, Phone, Ticket, User } from "lucide-vue-next"
 import { errorMessage } from "~/lib/feedback"
@@ -17,7 +18,7 @@ const pending = useQuery({
 const providerName = computed(() => (pending.data.value?.data.provider === "microsoft" ? "Microsoft" : "Google"))
 const name = ref("")
 const phone = ref("")
-const referral = ref(String(route.query.ref || ""))
+const referral = ref(String(route.query.ref || rememberedRef()))
 watch(() => pending.data.value?.data.name, (v) => {
   if (v && !name.value) name.value = v
 }, { immediate: true })
@@ -125,7 +126,7 @@ async function cancel() {
     <button type="submit" class="login__submit" :disabled="busy">
       <span class="login__submit-shine" aria-hidden="true" />
       <LoaderCircle v-if="busy" :size="18" class="login__spin" />
-      <span>{{ busy ? "Đang tạo tài khoản…" : "Hoàn tất và vào hệ thống" }}</span>
+      <span>{{ "Hoàn tất và vào hệ thống" }}</span>
       <ArrowRight v-if="!busy" :size="18" class="login__arrow" />
     </button>
     <p class="login__switch"><button type="button" class="login__linkbtn" @click="cancel">Không phải tôi, dùng cách khác</button></p>

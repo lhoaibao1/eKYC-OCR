@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
 	"github.com/3rdvn/affiliate-saas/backend/internal/integration"
@@ -21,7 +22,12 @@ import (
 
 // PUT /leads/{id}/status {status, note}
 func (s *Server) processLead(w http.ResponseWriter, r *http.Request) {
-	if !s.can(r, "leads.manage") {
+	// The person the admin assigned an internal lead to may process it (intake_leads.go).
+	assigned := false
+	if raw, err := uuid.Parse(chi.URLParam(r, "id")); err == nil {
+		assigned = s.intakeAssignee(r.Context(), s.tenantOf(r), raw)
+	}
+	if !s.can(r, "leads.manage") && !assigned {
 		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "missing permission")
 		return
 	}
@@ -43,7 +49,17 @@ func (s *Server) processLead(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	tenant, _ := platformhttp.TenantID(ctx)
 	who, _ := platformhttp.UserID(ctx)
-	code, msg, out := s.setLeadStatus(ctx, tenant, s.dataScope(r), who, id, body.Status, body.Note)
+	scope := s.dataScope(r)
+	// Internal leads (Lotte DS, SFinance TSA): the admin, or the person the lead is assigned to — nobody else, whatever
+	// their reach (owner, 2026-10-10: "lead chưa phân mà thấy hết lead").
+	if s.intakeProjects(ctx, tenant)[s.campaignProjectOfOrder(ctx, tenant, id)] != "" {
+		if !assigned && !s.isUnitAdmin(r) {
+			platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "Lead này chưa được phân cho bạn")
+			return
+		}
+		scope = dataScope{All: true}
+	}
+	code, msg, out := s.setLeadStatus(ctx, tenant, scope, who, id, body.Status, body.Note)
 	switch {
 	case code == http.StatusInternalServerError:
 		writeInternal(w, r, errors.New(msg))
@@ -117,4 +133,11 @@ FROM campaigns WHERE tenant_id = $1 AND id = $2`, tenant, campaign).Scan(
 		&c.ID, &c.TenantID, &c.ProjectID, &c.Name, &c.Slug, &c.Status, &c.DestinationUrl, &c.Attribution, &c.Eligibility, &c.Commission,
 		&c.StartsAt, &c.EndsAt, &c.ConversionCap, &c.CreatedAt, &c.UpdatedAt)
 	return c, err
+}
+
+// campaignProjectOfOrder: the project an order belongs to.
+func (s *Server) campaignProjectOfOrder(ctx context.Context, tenant, id uuid.UUID) uuid.UUID {
+	var project uuid.UUID
+	_ = s.pool.QueryRow(ctx, `SELECT project_id FROM conversions WHERE tenant_id = $1 AND id = $2`, tenant, id).Scan(&project)
+	return project
 }

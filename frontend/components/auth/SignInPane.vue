@@ -8,7 +8,7 @@ import { loginSchema } from "~/schemas/auth"
 import { errorMessage } from "~/lib/feedback"
 import { api, ApiError } from "~/lib/api/client"
 
-const props = defineProps<{ email?: string; resetEnabled: boolean }>()
+const props = withDefaults(defineProps<{ email?: string; resetEnabled: boolean; redirectTo?: string; hideEmail?: boolean; hideSocial?: boolean; quiet?: boolean }>(),{redirectTo:'/dashboard'})
 const emit = defineEmits<{ forgot: [email: string] }>()
 const session = useSessionStore()
 const route = useRoute()
@@ -61,14 +61,15 @@ const submit = handleSubmit(async (values) => {
       return
     }
     formError.value = errorMessage(err, "Không đăng nhập được")
-    await stage.flash({ mood: "error", title: "Chưa đăng nhập được", text: formError.value }, 2200)
+    if(!props.quiet)await stage.flash({ mood: "error", title: "Chưa đăng nhập được", text: formError.value }, 2200)
   }
 })
 async function welcome(shown: Promise<unknown>) {
   session.loaded = false
   await session.load(true)
   await shown
-  await navigateTo("/dashboard")
+  if(props.redirectTo==='/bi')useTenantStore().reset()
+  await navigateTo(props.redirectTo)
 }
 
 // Second step: the 6-digit code from the authenticator app, or a recovery code.
@@ -114,8 +115,8 @@ async function resend() {
 }
 </script>
 <template>
-  <form v-if="ticket" class="login__pane" novalidate @submit.prevent="verify">
-    <p class="login__help">Mở ứng dụng xác thực (Google Authenticator, Microsoft Authenticator, Authy…) và nhập mã 6 số của <b>3RDVN HUB</b>. Mất điện thoại? Nhập một mã khôi phục.</p>
+  <form v-if="ticket" class="login__pane" novalidate :aria-busy="checking" @submit.prevent="verify">
+    <p class="login__help">Mở ứng dụng xác thực (Google Authenticator, Microsoft Authenticator, Authy…) và nhập mã 6 số của <b>3RDHub Vietnam</b>. Mất điện thoại? Nhập một mã khôi phục.</p>
     <label class="login__field">
       <span class="login__label">Mã xác thực</span>
       <span class="login__control">
@@ -129,15 +130,15 @@ async function resend() {
     <button type="submit" class="login__submit" :disabled="checking || !code.trim()">
       <span class="login__submit-shine" aria-hidden="true" />
       <LoaderCircle v-if="checking" :size="18" class="login__spin" />
-      <span>{{ checking ? "Đang kiểm tra…" : "Xác nhận" }}</span>
+      <span>{{ "Xác nhận" }}</span>
       <ArrowRight v-if="!checking" :size="18" class="login__arrow" />
     </button>
     <button type="button" class="login__forgot login__linkbtn" @click="backToPassword">Quay lại</button>
   </form>
-  <form v-else class="login__pane" novalidate @submit="submit">
-    <SocialButtons />
+  <form v-else class="login__pane" novalidate :aria-busy="isSubmitting" @submit="submit">
+    <SocialButtons v-if="!hideSocial" />
 
-    <label class="login__field" :class="{ 'is-error': errors.email }">
+    <label v-if="!hideEmail" class="login__field" :class="{ 'is-error': errors.email }">
       <span class="login__label">Email</span>
       <span class="login__control">
         <Mail :size="18" class="login__icon" />
@@ -167,7 +168,7 @@ async function resend() {
         <template v-if="resent"> Đã gửi lại thư.</template>
         <template v-else>
           Không thấy thư?
-          <button type="button" class="login__linkbtn" :disabled="resending" @click="resend">{{ resending ? "Đang gửi…" : "Gửi lại" }}</button>
+          <button type="button" class="login__linkbtn" :disabled="resending" @click="resend">{{ "Gửi lại" }}</button>
         </template>
       </div>
       <div v-else-if="formError" class="login__alert" role="alert">{{ formError }}</div>
@@ -176,7 +177,7 @@ async function resend() {
     <button type="submit" class="login__submit" :disabled="isSubmitting">
       <span class="login__submit-shine" aria-hidden="true" />
       <LoaderCircle v-if="isSubmitting" :size="18" class="login__spin" />
-      <span>{{ isSubmitting ? "Đang đăng nhập…" : "Đăng nhập" }}</span>
+      <span>{{ "Đăng nhập" }}</span>
       <ArrowRight v-if="!isSubmitting" :size="18" class="login__arrow" />
     </button>
     <p v-if="!resetEnabled" class="login__help">Quên mật khẩu? Liên hệ quản trị viên để được cấp lại.</p>

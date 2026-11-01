@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -888,6 +889,14 @@ func (s *Server) importTransaction(ctx context.Context, tenant, campID uuid.UUID
 		if existing.PublisherID.Valid && existing.Status == "approved" && status == "approved" && existing.AdvertiserPayout != payout {
 			return "", false, errors.New("Hoa hồng đơn đã chốt thay đổi; cần kiểm tra đối soát")
 		}
+		// Nothing new from the partner: leave the order alone (owner, 2026-10-23: every sync round re-applied it, which
+		// moved Ngày cập nhật and put the commission back to the campaign's default until the next repricing).
+		if before == after && existing.PublisherID.Valid && metadata == existing.Metadata {
+			if err := tx.Commit(ctx); err != nil {
+				return "", false, err
+			}
+			return "unchanged", true, nil
+		}
 		p := payout
 		in := integration.Normalized{ExternalOrderID: orderID, Status: status, SaleAmount: sale, AdvertiserPayout: &p, ClickID: clickID, Params: params}
 		if clickID == "" {
@@ -982,44 +991,55 @@ func (s *Server) RunPartnerSyncLoop(ctx context.Context) {
 			return
 		case <-timer.C:
 		}
-		wait = 5 * time.Minute // owner, 2026-10-08: new orders must show without anyone watching; a round takes ~5 min
+		// owner, 2026-10-18: "đơn ghi nhận chậm… web cũ có từ 2h15": one project after another with 30 s between
+		// them made a round ~15 min. Each partner now runs on its own, side by side; projects of the same partner
+		// still go one at a time with the gap (four ACCESSTRADE merchants back to back hit its rate limit), and the
+		// next round starts 2 minutes after this one ends.
+		wait = 2 * time.Minute
 		// Every project: its sync is on in its config file, or (no file yet) in its SQLite setting.
-		rows, err := s.pool.Query(ctx, `SELECT DISTINCT tenant_id, project_id FROM campaigns`)
+		rows, err := s.pool.Query(ctx, `SELECT DISTINCT c.tenant_id, c.project_id, p.advertiser_id FROM campaigns c JOIN projects p ON p.id = c.project_id`)
 		if err != nil {
 			continue
 		}
 		type job struct{ tenant, project uuid.UUID }
-		var jobs []job
+		groups := map[uuid.UUID][]job{}
 		for rows.Next() {
 			var j job
-			if rows.Scan(&j.tenant, &j.project) == nil {
-				jobs = append(jobs, j)
+			var adv uuid.UUID
+			if rows.Scan(&j.tenant, &j.project, &adv) == nil {
+				groups[adv] = append(groups[adv], j)
 			}
 		}
 		rows.Close()
-		ran := false
-		for _, j := range jobs {
-			jctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-			if config, _ := s.partnerSyncView(jctx, j.tenant, j.project); !config.Enabled {
-				cancel()
-				continue
-			}
-			// Several projects on one partner (four ACCESSTRADE merchants) back to back hit its rate limit: the last
-			// one (TinVay) got HTTP 429 on every round. A pause between projects keeps each round under it.
-			if ran {
-				select {
-				case <-ctx.Done():
+		var wg sync.WaitGroup
+		for _, jobs := range groups {
+			wg.Add(1)
+			go func(jobs []job) {
+				defer wg.Done()
+				ran := false
+				for _, j := range jobs {
+					jctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+					if config, _ := s.partnerSyncView(jctx, j.tenant, j.project); !config.Enabled {
+						cancel()
+						continue
+					}
+					if ran {
+						select {
+						case <-ctx.Done():
+							cancel()
+							return
+						case <-time.After(partnerSyncGap):
+						}
+					}
+					ran = true
+					if _, err := s.syncProject(jctx, j.tenant, j.project); err != nil {
+						slog.Warn("partner sync", "project", j.project, "err", err.Error())
+					}
 					cancel()
-					return
-				case <-time.After(partnerSyncGap):
 				}
-			}
-			ran = true
-			if _, err := s.syncProject(jctx, j.tenant, j.project); err != nil {
-				slog.Warn("partner sync", "project", j.project, "err", err.Error())
-			}
-			cancel()
+			}(jobs)
 		}
+		wg.Wait()
 	}
 }
 
@@ -1038,6 +1058,16 @@ func applyProjectStatuses(rows []atTransaction, m map[string]string, bases map[s
 		base, ok := bases[v]
 		if !ok {
 			continue
+		}
+		// Preserve partner values before translating the money state. Offline remapping needs the original status.
+		params, exists := t["_params"].(map[string]string)
+		if !exists {
+			params = flatParams(t)
+			t["_params"] = params
+		}
+		params["_biz_status"] = ""
+		if !baseStatuses[v] {
+			params["_biz_status"] = v
 		}
 		switch base {
 		case "pending":

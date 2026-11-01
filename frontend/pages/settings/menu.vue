@@ -95,6 +95,7 @@ async function save(reset = false) {
 </script>
 <template>
   <div class="menu-page">
+    <PhoneHead title="Menu bên trái" />
     <div class="menu-top">
       <div>
         <NuxtLink to="/setting" class="menu-back">← Cài đặt</NuxtLink>
@@ -102,7 +103,7 @@ async function save(reset = false) {
       </div>
       <div class="menu-actions">
         <Button variant="ghost" type="button" :disabled="!manage || saving" @click="save(true)"><RotateCcw :size="15" /> Mặc định</Button>
-        <Button type="button" :disabled="!manage || !dirty || saving" @click="save()"><Save :size="15" /> {{ saving ? "Đang lưu…" : "Lưu menu" }}</Button>
+        <Button type="button" :disabled="!manage || !dirty || saving" @click="save()"><Save :size="15" /> {{ "Lưu menu" }}</Button>
       </div>
     </div>
     <LoadingState v-if="query.isPending.value" />

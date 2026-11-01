@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ZaloIcon from "~/components/ui/ZaloIcon.vue"
 import { useQuery, useQueryClient } from "@tanstack/vue-query"
 import { Bot, CheckCircle2, Copy, ExternalLink, Search } from "lucide-vue-next"
 import BrandQR from "~/components/ekyc/BrandQR.vue"
@@ -51,7 +52,7 @@ async function copy(text = code.value, what = "mã") {
   try { await navigator.clipboard.writeText(text); toast({ tone: "success", title: `Đã chép ${what}` }) } catch { /* shown on screen anyway */ }
 }
 async function unlink() {
-  if (!window.confirm("Hủy liên kết Zalo? Bạn sẽ không nhận thông báo qua Zalo nữa.")) return
+  if (!(await askConfirm({ kind: "danger", title: "Hủy liên kết Zalo? Bạn sẽ không nhận thông báo qua Zalo nữa.", ok: "Hủy liên kết" }))) return
   client.setQueryData(key, await api<{ data: View }>("/api/v1/tenant/account/zalo", { method: "DELETE" }))
 }
 const testing = ref(false)
@@ -66,13 +67,21 @@ async function test() {
     testing.value = false
   }
 }
+const phone = usePhone() // concept M5 (2026-10-11)
 const mmss = computed(() => `${Math.floor(left.value / 60)}:${String(left.value % 60).padStart(2, "0")}`)
 </script>
 <template>
-  <div class="grid gap-4">
-    <PageHeader eyebrow="Tài khoản" title="Thông báo Zalo" description="Liên kết Zalo để nhận thông báo của hệ thống qua bot." />
-    <AccountNav />
-    <section class="nova-card zl">
+  <div :class="phone ? 'mx-page' : 'grid gap-4'">
+    <MxHero v-if="phone" title="Thông báo Zalo" sub="Nhận thông báo qua bot Zalo" fallback="/account" />
+    <template v-else>
+      <PageHeader eyebrow="Tài khoản" title="Thông báo Zalo" description="Liên kết Zalo để nhận thông báo của hệ thống qua bot." />
+      <AccountNav />
+    </template>
+    <div :class="phone ? 'mx-body' : 'contents'">
+    <section v-if="phone && v && v.enabled" class="mx-card">
+      <div class="mx-status"><span class="zl__logo"><ZaloIcon :size="46" /></span><div><b>{{ v.linked ? "Đã liên kết" : "Chưa liên kết" }}</b><small>{{ v.linked ? `Zalo ${v.zalo_name || "của bạn"}` : "Làm 3 bước dưới, khoảng 1 phút" }}</small></div></div>
+    </section>
+    <section :class="phone ? 'mx-card zl' : 'nova-card zl'">
       <p v-if="!v" class="zl__muted" />
       <p v-else-if="!v.enabled" class="zl__muted">Hệ thống chưa bật Zalo Bot. Liên hệ quản trị viên.</p>
       <template v-else-if="v.linked">
@@ -90,7 +99,7 @@ const mmss = computed(() => `${Math.floor(left.value / 60)}:${String(left.value 
             <b>Mở bot “{{ v.bot_name || "của hệ thống" }}” trên Zalo</b>
             <div v-if="v.bot_link" class="zl__open">
               <a :href="v.bot_link" target="_blank" rel="noopener" class="zl__btn"><Bot :size="16" /> Mở bot trên Zalo <ExternalLink :size="14" /></a>
-              <div class="zl__qr">
+              <div v-if="!phone" class="zl__qr">
                 <BrandQR :text="v.bot_link" :size="150" />
                 <small>Đang dùng máy tính? Mở Zalo trên điện thoại, bấm biểu tượng quét QR ở góc trên rồi quét mã này.</small>
               </div>
@@ -120,10 +129,13 @@ const mmss = computed(() => `${Math.floor(left.value / 60)}:${String(left.value 
         <p class="zl__muted zl__small">Zalo chỉ cho bot nhắn tới người đã nhắn bot trước, nên bạn cần nhắn bot một lần.</p>
       </template>
     </section>
+    </div>
   </div>
 </template>
 <style scoped>
 .zl { display: grid; gap: 14px; }
+.contents { display: contents; }
+.zl__logo { background: none !important; }
 .zl h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 1.05rem; color: inherit; }
 .zl :deep(svg) { display: inline-block !important; }
 .zl__muted { margin: 0; color: var(--hub-muted, var(--color-body-subtle)); }

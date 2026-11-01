@@ -17,12 +17,14 @@ import (
 // A small .xlsx reader and writer (no dependency): enough for the payout file the owner fills in by hand —
 // plain cells, one header row, text / number / date cells.
 
-// xlsxCell is one cell to write: Text, or Num when IsNum, with a style (see xlsxStyles).
+// xlsxCell is one cell to write: Text, or Num when IsNum, with a style (see xlsxStyles). A Formula (without "=")
+// is written with Num as its value until the spreadsheet recalculates.
 type xlsxCell struct {
-	Text  string
-	Num   float64
-	IsNum bool
-	Style int
+	Text    string
+	Num     float64
+	IsNum   bool
+	Style   int
+	Formula string
 }
 
 type xlsxSheet struct {
@@ -107,6 +109,8 @@ func writeXLSX(sheets []xlsxSheet) ([]byte, error) {
 					style = fmt.Sprintf(` s="%d"`, cell.Style)
 				}
 				switch {
+				case cell.Formula != "":
+					fmt.Fprintf(&s, `<c r="%s"%s><f>%s</f><v>%s</v></c>`, ref, style, xlsxEscape(cell.Formula), strconv.FormatFloat(cell.Num, 'f', -1, 64))
 				case cell.IsNum:
 					fmt.Fprintf(&s, `<c r="%s"%s><v>%s</v></c>`, ref, style, strconv.FormatFloat(cell.Num, 'f', -1, 64))
 				case cell.Text != "":
@@ -123,7 +127,7 @@ func writeXLSX(sheets []xlsxSheet) ([]byte, error) {
 		}
 	}
 	ct.WriteString("</Types>")
-	wb.WriteString("</sheets></workbook>")
+	wb.WriteString(`</sheets><calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>`)
 	rels.WriteString(`<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`)
 	for name, body := range map[string]string{
 		"[Content_Types].xml":        ct.String(),

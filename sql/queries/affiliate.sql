@@ -199,7 +199,7 @@ RETURNING id, tenant_id, kind, publisher_amount, idempotency_key, created_at;
 
 -- name: ListLedger :many
 SELECT id, tenant_id, publisher_id, conversion_id, payout_id, kind, advertiser_amount, publisher_amount, network_amount, idempotency_key, created_at
-FROM ledger_entries WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 200;
+FROM ledger_entries WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 20000;
 
 -- name: InsertEarning :one
 INSERT INTO earnings (tenant_id, conversion_id, publisher_id, amount, status)
@@ -222,7 +222,7 @@ UPDATE earnings SET status = $3 WHERE id = $1 AND tenant_id = $2 AND status = $4
 
 -- name: ListEarnings :many
 SELECT id, tenant_id, conversion_id, publisher_id, amount, status, created_at
-FROM earnings WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 200;
+FROM earnings WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 20000;
 
 -- name: InsertPayout :one
 INSERT INTO payouts (tenant_id, publisher_id, status, amount, idempotency_key)
@@ -235,7 +235,7 @@ FROM payouts WHERE tenant_id = $1 AND idempotency_key = $2;
 
 -- name: ListPayouts :many
 SELECT id, tenant_id, publisher_id, status, amount, idempotency_key, created_at
-FROM payouts WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 200;
+FROM payouts WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 20000;
 
 -- name: InsertPayoutLine :exec
 INSERT INTO payout_lines (tenant_id, payout_id, earning_id, amount)
@@ -285,7 +285,7 @@ FROM ledger_entries WHERE tenant_id = $1 AND publisher_id = $2;
 
 -- name: ListClicks :many
 SELECT id, public_id, tenant_id, tracking_link_id, publisher_id, campaign_id, project_id, occurred_at, destination
-FROM clicks WHERE tenant_id = $1 ORDER BY occurred_at DESC LIMIT 200;
+FROM clicks WHERE tenant_id = $1 ORDER BY occurred_at DESC LIMIT 20000;
 
 -- name: SetTrackingLinkStatus :one
 UPDATE tracking_links SET status = $3

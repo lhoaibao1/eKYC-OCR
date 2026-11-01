@@ -4,10 +4,13 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"github.com/google/uuid"
+	"io"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -19,6 +22,12 @@ import (
 )
 
 func main() {
+	// Bảng phát hành UAT → Prod (backend/server/release_console.go): its own small service, no database.
+	if len(os.Args) > 1 && os.Args[1] == "release-console" {
+		addr := "127.0.0.1:3430"
+		log.Printf("release console on %s", addr)
+		log.Fatal((&http.Server{Addr: addr, Handler: server.ReleaseConsoleHandler(), ReadHeaderTimeout: 5 * time.Second}).ListenAndServe())
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		log.Fatal(err)
@@ -45,6 +54,41 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if len(os.Args) > 1 && os.Args[1] == "ember-studio-connect" {
+		fs := flag.NewFlagSet("ember-studio-connect", flag.ContinueOnError)
+		endpoint := fs.String("endpoint", "", "Studio HTTPS origin")
+		if fs.Parse(os.Args[2:]) != nil {
+			os.Exit(2)
+		}
+		token, err := io.ReadAll(io.LimitReader(os.Stdin, 4096))
+		if err == nil {
+			err = srv.ConnectEmberStudio(ctx, *endpoint, strings.TrimSpace(string(token)))
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "ember-studio-connect:", err)
+			os.Exit(1)
+		}
+		fmt.Println("Ember Studio connected over verified TLS")
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "ember-voice-connect" {
+		fs := flag.NewFlagSet("ember-voice-connect", flag.ContinueOnError)
+		endpoint := fs.String("endpoint", "", "voice HTTPS origin")
+		ca := fs.String("ca", "", "pinned certificate file")
+		if fs.Parse(os.Args[2:]) != nil {
+			os.Exit(2)
+		}
+		token, err := io.ReadAll(io.LimitReader(os.Stdin, 4096))
+		if err == nil {
+			err = srv.ConnectEmberVoice(ctx, *endpoint, *ca, strings.TrimSpace(string(token)))
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "ember-voice-connect:", err)
+			os.Exit(1)
+		}
+		fmt.Println("Ember voice connected over verified TLS")
+		return
+	}
 	// bin/api member-create …: an operator command; it does its work and exits without serving.
 	if len(os.Args) > 1 && os.Args[1] == "member-create" {
 		os.Exit(memberCreate(ctx, srv, os.Args[2:]))
@@ -55,20 +99,255 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "member-announce" {
 		os.Exit(memberAnnounce(ctx, srv, os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "campaign-create" {
+		fs := flag.NewFlagSet("campaign-create", flag.ContinueOnError)
+		var in server.CampaignInput
+		fs.StringVar(&in.Tenant, "tenant", "", "unit slug")
+		fs.StringVar(&in.Advertiser, "advertiser", "", "advertiser name")
+		fs.StringVar(&in.Name, "name", "", "campaign name")
+		fs.StringVar(&in.Code, "code", "", "campaign code")
+		fs.StringVar(&in.Link, "link", "", "partner link with macros")
+		fs.StringVar(&in.Status, "status", "paused", "active | paused")
+		fs.StringVar(&in.Eligibility, "eligibility", "open", "open | approval")
+		fs.StringVar(&in.Category, "category", "", "catalog industry")
+		if err := fs.Parse(os.Args[2:]); err != nil {
+			os.Exit(2)
+		}
+		id, err := srv.CreateCampaign(ctx, in)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "campaign-create:", err)
+			os.Exit(1)
+		}
+		fmt.Println("created campaign", id)
+		os.Exit(0)
+	}
+	// Backups to RustFS (server/backup.go): one now, or open the newest one the way a restore would.
+	if len(os.Args) > 1 && os.Args[1] == "backup-now" {
+		if err := srv.BackupNow(ctx); err != nil {
+			fmt.Fprintln(os.Stderr, "backup-now:", err)
+			os.Exit(1)
+		}
+		fmt.Println("backup done")
+		os.Exit(0)
+	}
+	// Files on RustFS (server/filestore.go): copy what is missing (and compare every file), or a write/read round.
+	if len(os.Args) > 1 && (os.Args[1] == "files-sync" || os.Args[1] == "files-verify") {
+		reps, err := srv.SyncFiles(ctx, os.Args[1] == "files-verify")
+		bad := false
+		for _, r := range reps {
+			fmt.Printf("%-13s local=%d uploaded=%d verified=%d missing=%d mismatched=%d\n", r.Area, r.Local, r.Uploaded, r.Verified, len(r.Missing), len(r.Mismatched))
+			bad = bad || len(r.Missing) > 0 || len(r.Mismatched) > 0
+		}
+		if err != nil || (os.Args[1] == "files-verify" && bad) {
+			fmt.Fprintln(os.Stderr, os.Args[1]+":", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "storage-alert-test" {
+		srv.StorageAlertTest()
+		srv.WaitNotifications(60 * time.Second)
+		time.Sleep(5 * time.Second)
+		fmt.Println("test alert sent to the admins")
+		os.Exit(0)
+	}
+	if len(os.Args) > 2 && os.Args[1] == "scope-report" {
+		id, err := uuid.Parse(os.Args[2])
+		if err == nil {
+			var out string
+			if out, err = srv.ScopeReport(ctx, id); err == nil {
+				fmt.Println(out)
+				os.Exit(0)
+			}
+		}
+		fmt.Fprintln(os.Stderr, "scope-report:", err)
+		os.Exit(1)
+	}
+	if len(os.Args) > 2 && os.Args[1] == "project-restatus" {
+		lines, err := srv.RestatusProject(ctx, os.Args[2], len(os.Args) > 3 && os.Args[3] == "apply")
+		for _, l := range lines {
+			fmt.Println(l)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "project-restatus:", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "storage-report" {
+		lines, err := srv.StorageReport(ctx)
+		for _, l := range lines {
+			fmt.Println(l)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "storage-report:", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "files-selftest" {
+		lines, err := srv.FilesSelfTest(ctx)
+		for _, l := range lines {
+			fmt.Println(l)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "files-selftest:", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "backup-verify" {
+		report, err := srv.BackupVerify(ctx)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "backup-verify:", err)
+			os.Exit(1)
+		}
+		fmt.Println(report)
+		os.Exit(0)
+	}
+	if len(os.Args) == 5 && os.Args[1] == "backup-fetch" {
+		// backup-fetch <day> <file> <out>: unseal one file of a daily backup to disk (read only, nothing restored).
+		if err := srv.BackupFetch(ctx, os.Args[2], os.Args[3], os.Args[4]); err != nil {
+			fmt.Fprintln(os.Stderr, "backup-fetch:", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "contract-request-all" {
+		// Ask every member who finished eKYC to sign the service agreement (app, Zalo and email notice).
+		fs := flag.NewFlagSet("contract-request-all", flag.ContinueOnError)
+		tenantSlug := fs.String("tenant", "", "unit slug")
+		base := fs.String("base", "https://app.3rdvn.io.vn", "app address for the links")
+		by := fs.String("by", "Admin", "shown as who asked")
+		if err := fs.Parse(os.Args[2:]); err != nil {
+			os.Exit(2)
+		}
+		var tenant uuid.UUID
+		if err := pool.QueryRow(ctx, `SELECT id FROM tenants WHERE slug = $1`, *tenantSlug).Scan(&tenant); err != nil {
+			fmt.Fprintln(os.Stderr, "contract-request-all: unit not found")
+			os.Exit(1)
+		}
+		n, err := srv.RequestAllContracts(ctx, tenant, *by, *base)
+		fmt.Println("asked to sign:", n)
+		srv.WaitNotifications(60 * time.Second)
+		time.Sleep(20 * time.Second) // the last emails go out before the process ends
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "contract-request-all:", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "advertiser-key" {
+		// The key comes from the environment (ADVERTISER_API_KEY), never the command line.
+		fs := flag.NewFlagSet("advertiser-key", flag.ContinueOnError)
+		tenantSlug := fs.String("tenant", "dev-north", "unit slug")
+		name := fs.String("advertiser", "", "advertiser name")
+		if err := fs.Parse(os.Args[2:]); err != nil {
+			os.Exit(2)
+		}
+		if err := srv.SetAdvertiserKey(ctx, *tenantSlug, *name, os.Getenv("ADVERTISER_API_KEY")); err != nil {
+			fmt.Fprintln(os.Stderr, "advertiser-key:", err)
+			os.Exit(1)
+		}
+		fmt.Println("key saved for", *name)
+		os.Exit(0)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "postback-token" {
+		// The token comes from the environment (POSTBACK_TOKEN), never the command line.
+		fs := flag.NewFlagSet("postback-token", flag.ContinueOnError)
+		tenantSlug := fs.String("tenant", "dev-north", "unit slug")
+		code := fs.String("campaign", "", "campaign code")
+		if err := fs.Parse(os.Args[2:]); err != nil {
+			os.Exit(2)
+		}
+		if err := srv.SetPostbackToken(ctx, *tenantSlug, *code, os.Getenv("POSTBACK_TOKEN")); err != nil {
+			fmt.Fprintln(os.Stderr, "postback-token:", err)
+			os.Exit(1)
+		}
+		fmt.Println("postback token set for", *code)
+		os.Exit(0)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "partner-probe" {
+		fs := flag.NewFlagSet("partner-probe", flag.ContinueOnError)
+		tenantSlug := fs.String("tenant", "dev-north", "unit slug")
+		code := fs.String("campaign", "", "campaign code")
+		apiURL := fs.String("url", "", "partner API base to try instead of the stored one")
+		days := fs.Int("days", 30, "days back")
+		if err := fs.Parse(os.Args[2:]); err != nil {
+			os.Exit(2)
+		}
+		out, err := srv.PartnerProbe(ctx, *tenantSlug, *code, *apiURL, *days)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "partner-probe:", err)
+			os.Exit(1)
+		}
+		fmt.Print(out)
+		os.Exit(0)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "sync-test" {
+		fs := flag.NewFlagSet("sync-test", flag.ContinueOnError)
+		tenantSlug := fs.String("tenant", "dev-north", "unit slug")
+		code := fs.String("campaign", "", "campaign code")
+		days := fs.Int("days", 2, "days back (1-7)")
+		if err := fs.Parse(os.Args[2:]); err != nil {
+			os.Exit(2)
+		}
+		out, err := srv.SyncTest(ctx, *tenantSlug, *code, *days)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "sync-test:", err)
+			os.Exit(1)
+		}
+		fmt.Print(out)
+		os.Exit(0)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "sweep-assets" {
+		dry := len(os.Args) > 2 && os.Args[2] == "-dry"
+		files, err := srv.SweepAssets(ctx, dry)
+		for _, f := range files {
+			fmt.Println(f)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "sweep-assets:", err)
+			os.Exit(1)
+		}
+		fmt.Printf("%d files (dry=%v)\n", len(files), dry)
+		os.Exit(0)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "resale" {
+		os.Exit(resale(ctx, srv, os.Args[2:]))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "member-welcome" {
 		os.Exit(memberWelcome(ctx, srv, os.Args[2:]))
 	}
 	httpSrv := &http.Server{Addr: cfg.HTTPAddr, Handler: srv.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	workers, stopWorkers := context.WithCancel(context.Background())
 	defer stopWorkers()
-	go srv.RunZaloBotPoller(workers)
-	go srv.RunPartnerSyncLoop(workers)
-	go srv.RunDeeplinkLoop(workers)
-	go srv.RunLiveLoop(workers)
-	go srv.RunOrderNotifyLoop(workers)
-	go srv.RunPricingCatchUp(workers)
-	// No automatic payment slips (owner, 2026-10-08: payouts are recorded from the owner's Excel file).
-	// go srv.RunPayoutLoop(workers)
+	// UAT (backend/server/uat.go): only the live page updates run; every job that talks to partners, Zalo, banks or
+	// backups stays on Prod.
+	if server.DoisoatApp {
+		// The Đối soát app's API (scripts/deploy-doisoat-uat): it only answers requests; HUB's API runs every job.
+		logg.Info("doisoat app: background jobs off")
+	} else if server.UATMode {
+		go srv.RunLiveLoop(workers)
+	} else {
+		go srv.RunZaloBotPoller(workers)
+		go srv.RunZaloOARenewLoop(workers)
+		go srv.RunPartnerSyncLoop(workers)
+		go srv.RunPartnerPostbackLoop(workers)
+		go srv.RunContractAutoApprove(workers)
+		go srv.RunBackupLoop(workers)
+		go srv.RunFileSyncLoop(workers)
+		go srv.RunWalletReleaseLoop(workers)
+		go srv.RunCommissionFollowLoop(workers)
+		go srv.RunDeeplinkLoop(workers)
+		go srv.RunLiveLoop(workers)
+		go srv.RunOrderNotifyLoop(workers)
+		go srv.RunPricingCatchUp(workers)
+		go srv.RunAssetSweep(workers)
+		go srv.RunPayoutGateway(workers)
+		// No automatic payment slips (owner, 2026-10-08: payouts are recorded from the owner's Excel file).
+		// go srv.RunPayoutLoop(workers)
+	}
 	go func() {
 		logg.Info("api listening", "addr", cfg.HTTPAddr)
 		if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -106,6 +385,31 @@ func memberCreate(ctx context.Context, srv *server.Server, args []string) int {
 	}
 	fmt.Println("created member", id)
 	srv.WaitNotifications(30 * time.Second)
+	return 0
+}
+
+// resale: bin/api resale -project <id> [-dry] — orders take the value the project's config field gives.
+func resale(ctx context.Context, srv *server.Server, args []string) int {
+	fs := flag.NewFlagSet("resale", flag.ContinueOnError)
+	project := fs.String("project", "", "project id")
+	dry := fs.Bool("dry", false, "only list what would change")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	id, err := uuid.Parse(*project)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "resale: -project must be a project id")
+		return 2
+	}
+	rows, err := srv.ResaleProject(ctx, id, *dry)
+	for _, r := range rows {
+		fmt.Printf("%s\t%s\t%d -> %d\t%s\n", r.Order, r.Status, r.From, r.To, r.Skipped)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "resale:", err)
+		return 1
+	}
+	fmt.Printf("%d orders (dry=%v)\n", len(rows), *dry)
 	return 0
 }
 

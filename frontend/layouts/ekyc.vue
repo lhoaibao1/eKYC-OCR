@@ -4,7 +4,7 @@
 // and it traps fixed-position children (the full-screen camera) inside the card.
 const look = useAppearance()
 const logo = computed(() => look.data.value?.data.sidebar_logo_dark_url || look.data.value?.data.sidebar_logo_url || "")
-const brand = computed(() => look.data.value?.data.product_name || "3RDVN HUB")
+const brand = computed(() => look.data.value?.data.product_name || "3RDHub Vietnam")
 useHead({
   title: "Xác minh danh tính · eKYC",
   htmlAttrs: { style: "background:#050a1c" },

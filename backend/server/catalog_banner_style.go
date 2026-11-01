@@ -113,7 +113,7 @@ func (s *Server) replaceCatalogBannerImage(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if _, err := s.lite.db.ExecContext(ctx, `UPDATE catalog_banner SET image_url = ? WHERE id = ? AND tenant_id = ?`, art.URL, id, tenantID.String()); err != nil {
-		removeFiles(written)
+		s.removeFiles(written)
 		writeInternal(w, r, err)
 		return
 	}

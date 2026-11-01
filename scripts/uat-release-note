@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Write the UAT version after a deploy (owner, 2026-10-31: "đẩy lên UAT thì tất cả đều ghi rõ, phiên bản nhiêu đó"):
+#   uat-release-note <release file> <build> <prod version> [notes file]
+# The notes file ({"notes": [...], "version"?: "..."}) is what this UAT build brings; it is consumed. The version is
+# the given one, else "<next prod version>-uat.<n>" counting the UAT builds since Prod last moved. The release file
+# keeps {"uat": {version, date, build, notes}, "history": [older UAT builds]} — read by backend app_release.go.
+set -euo pipefail
+OUT=$1 BUILD=$2 PROD=${3:-0.0.0} NOTES=${4:-}
+python3 - "$OUT" "$BUILD" "$PROD" "$NOTES" <<'PY'
+import json, os, sys, datetime
+out, build, prod, notes_path = sys.argv[1:5]
+rel = json.load(open(out)) if os.path.exists(out) else {}
+notes, version = [], ""
+if notes_path and os.path.exists(notes_path):
+    n = json.load(open(notes_path)); notes = n.get("notes", []); version = n.get("version", "")
+    os.remove(notes_path)
+parts = (prod or "0.0.0").split("."); parts += ["0"] * (3 - len(parts))
+nxt = f"{parts[0]}.{parts[1]}.{int(parts[2]) + 1 if parts[2].isdigit() else parts[2]}"
+prev = rel.get("uat") or {}
+if not version:
+    k = 1
+    pv = prev.get("version", "")
+    if pv.startswith(nxt + "-uat."):
+        try: k = int(pv.rsplit(".", 1)[1]) + 1
+        except ValueError: pass
+    version = f"{nxt}-uat.{k}"
+if not notes:
+    notes = ["Bản dựng UAT " + build[:8] + " (chưa ghi nội dung)"]
+hist = ([prev] if prev.get("version") else []) + rel.get("history", [])
+rel = {"uat": {"version": version, "date": datetime.date.today().isoformat(), "build": build, "notes": notes}, "history": hist[:30]}
+json.dump(rel, open(out + ".tmp", "w"), ensure_ascii=False, indent=2); os.replace(out + ".tmp", out)
+print(version)
+PY

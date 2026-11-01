@@ -36,6 +36,8 @@ var mailKinds = []struct{ Key, Label string }{
 	{"reset", "Đặt lại mật khẩu"},
 	{"invite", "Mời thành viên đặt mật khẩu"},
 	{"email_change", "Xác nhận đổi email"},
+	{"contract_otp", "Mã ký hợp đồng"},
+	{"contract_request", "Yêu cầu ký hợp đồng"},
 }
 
 func validMailKind(k string) bool {

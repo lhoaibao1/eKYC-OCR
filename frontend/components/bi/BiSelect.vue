@@ -1,0 +1,7 @@
+<script setup lang="ts">
+import BiSlicer,{type SlicerOption} from './BiSlicer.vue'
+const model=defineModel<string>({default:''})
+withDefaults(defineProps<{label:string;options:SlicerOption[];placeholder?:string;disabled?:boolean;clearable?:boolean;showLabel?:boolean}>(),{placeholder:'Chọn…',disabled:false,clearable:false,showLabel:false})
+</script>
+<template><div class="bi-select-wrap" :class="{'bi-select-wrap--clear':clearable&&model}"><BiSlicer class="bi-select" :class="{'bi-select--label':showLabel}" :label="label" :options="options" :model-value="model?[model]:[]" :multiple="false" :clearable="false" :placeholder="placeholder" :disabled="disabled" @update:model-value="model=$event[0]||''"/><button v-if="clearable&&model" type="button" class="bi-select-clear" :disabled="disabled" :aria-label="`Xóa lựa chọn ${label}`" @click="model=''">×</button></div></template>
+<style>.bi-select-wrap{position:relative;min-width:140px}.bi-select{min-width:0}.bi-select:not(.bi-select--label)>.bi-slicer__label{display:none}.frm .bi-select-wrap{width:100%}.frm-inline .bi-select-wrap{width:180px}.bi-select-clear{position:absolute;right:26px;bottom:4px;height:24px!important;width:23px;border:0!important;background:#fff!important;padding:0!important;color:#605e5c!important;font-size:19px!important;cursor:pointer}.bi-select-wrap--clear .bi-slicer__trigger>span{margin-right:20px}.bi-pager .bi-select-wrap{min-width:100px;width:110px}</style>

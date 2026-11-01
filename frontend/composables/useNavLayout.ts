@@ -57,13 +57,31 @@ export function normalizeMenu(saved: MenuEntry[] | null | undefined): MenuEntry[
       const folder = out.find((e): e is Extract<MenuEntry, { type: "folder" }> => e.type === "folder" && e.items.some((it) => siblings.includes(it.path)))
       if (folder) {
         const anchor = before.map((p) => folder.items.findIndex((it) => it.path === p)).find((i) => i >= 0)
-        folder.items.splice(anchor === undefined ? folder.items.length : anchor + 1, 0, { path })
+        // The first page of a folder goes before the sibling that follows it, not to the end (2026-10-20, Nạp hoa hồng).
+        const after = siblings.slice(siblings.indexOf(path) + 1).map((p) => folder.items.findIndex((it) => it.path === p)).find((i) => i >= 0)
+        folder.items.splice(anchor !== undefined ? anchor + 1 : after ?? folder.items.length, 0, { path })
         continue
       }
+      // A whole new folder (2026-10-19, Tích hợp): its pages go together into that folder, not one by one at the end.
+      out.push({ type: "folder", label: home.label, icon: home.icon, items: [{ path }] })
+      continue
     }
-    out.push({ type: "link", path })
+    // A top-level page of the default menu goes right after the top-level page it follows there (2026-10-30, Đối soát
+    // under Tổng quan), else to the end.
+    const at = defaultTenantMenu.findIndex((e) => e.type === "link" && e.path === path)
+    const prev = defaultTenantMenu.slice(0, Math.max(at, 0)).reverse().find((e): e is Extract<MenuEntry, { type: "link" }> => e.type === "link" && out.some((o) => o.type === "link" && o.path === e.path))
+    const idx = at >= 0 && prev ? out.findIndex((o) => o.type === "link" && o.path === prev.path) : -1
+    if (idx >= 0) out.splice(idx + 1, 0, { type: "link", path })
+    else out.push({ type: "link", path })
   }
-  return out
+  // Owner correction: the reconciliation viewer belongs under Finance, including layouts saved during rollout.
+  // This is a display migration only; it does not overwrite the tenant's other menu choices.
+  const path = "/doi-soat"
+  const cleaned = out.filter((e) => e.type !== "link" || e.path !== path).map((e) => e.type === "folder" ? { ...e, items: e.items.filter((it) => it.path !== path) } : e)
+  const finance = cleaned.find((e): e is Extract<MenuEntry, { type: "folder" }> => e.type === "folder" && e.label.trim().toLocaleLowerCase("vi") === "tài chính")
+  if (finance) finance.items.unshift({ path })
+  else cleaned.push({ type: "folder", label: "Tài chính", icon: "coins", items: [{ path }] })
+  return cleaned
 }
 
 export function resolveMenu(entries: MenuEntry[]): ResolvedEntry[] {

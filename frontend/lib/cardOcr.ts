@@ -89,8 +89,21 @@ function fold(s: string) {
   return s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/gi, "D").toUpperCase().replace(/[^A-Z ]/g, "").replace(/\s+/g, " ").trim()
 }
 
+// One word of the MRZ name. The filler "<" right after the last name is often read as a letter (K, C, X, L, E…),
+// gluing junk to the word: LUAN<<<< came out "LUANK" and the whole word was dropped, so "LÊ VĂN LUÂN" became
+// "LÊ VĂN" (owner, 2026-10-09). Such a word is cut back to the longest start that is a Vietnamese syllable.
+function mrzWord(w: string): string {
+  if (!w) return ""
+  if (plainSyllable(w)) return w
+  for (let n = w.length - 1; n >= 1; n--) {
+    const head = w.slice(0, n)
+    if (/^[KCXLEI]+$/.test(w.slice(n)) && plainSyllable(head)) return head
+  }
+  return ""
+}
+
 type MRZ = { id: string; dob: string; sex: string; name: string }
-function parseMRZ(text: string): MRZ | null {
+export function parseMRZ(text: string): MRZ | null {
   const lines = text.split("\n").map((l) => l.replace(/\s/g, "").toUpperCase()).filter((l) => l.includes("<") && l.length >= 20)
   const all = lines.join("\n").replace(/O(?=\d)|(?<=\d)O/g, "0")
   const id = all.match(/IDVNM\d{9}\d(\d{12})/)?.[1] ?? ""
@@ -100,11 +113,20 @@ function parseMRZ(text: string): MRZ | null {
     const yy = Number(l2[1])
     dob = `${yy > new Date().getFullYear() % 100 ? 1900 + yy : 2000 + yy}-${l2[2]}-${l2[3]}`
   }
-  // Line 3 is SURNAME<<GIVEN<NAMES<<<… — everything after the given names is filler, which OCR sometimes reads
-  // as letters ("…<<BY<<"), so only the first two parts count, and only words that can be Vietnamese.
+  // Line 3 is SURNAME<<GIVEN<NAMES<<<… — after the given names comes filler, which OCR sometimes reads as letters
+  // ("…<<BY<<"); only words that can be Vietnamese count.
   const nameLine = lines.find((l) => /^[A-Z<]{10,}$/.test(l) && l.includes("<<") && !l.startsWith("IDVNM"))
-  const [surname = "", given = ""] = nameLine ? nameLine.replace(/^<+/, "").split(/<<+/) : []
-  const name = [surname, given].join("<").split("<").filter((w) => w && plainSyllable(w)).join(" ")
+  // Surname and given names are the first two parts; a later part still counts while it reads as real syllables
+  // of two letters or more (a "<" between given names misread as "<<" split them), and the first part that does
+  // not (filler noise such as "K", "BY", "E") ends the name.
+  const parts = nameLine ? nameLine.replace(/^<+/, "").split(/<<+/) : []
+  const words: string[] = []
+  for (const [k, part] of parts.entries()) {
+    const ws = part.split("<").map(mrzWord).filter(Boolean)
+    if (k >= 2 && (!ws.length || ws.some((w) => w.length < 2))) break
+    words.push(...ws)
+  }
+  const name = words.join(" ")
   if (!id && !dob && !name) return null
   return { id, dob, sex: l2?.[4] === "F" ? "Nữ" : l2?.[4] === "M" ? "Nam" : "", name }
 }
@@ -159,23 +181,33 @@ const CARD_LINE = /\b(DOC LAP|TU DO|HANH PHUC|VIET NAM)\b/
 export function looksLikeCardText(name: string): boolean {
   return CARD_ONLY.test(fold(name))
 }
-function pickName(lines: string[], mrzName: string): string {
+export function pickName(lines: string[], mrzName: string): string {
   const i = lines.findIndex((l) => NAME_LABEL.test(l))
   // No label read: the name is the line just above the birth date, never the card's title lines.
   const dob = lines.findIndex((l) => /(ngày\s*sinh|date\s*of\s*birth)/i.test(l))
   const fallback = (dob > 0 ? [lines[dob - 1]!, lines[dob - 2] ?? ""] : lines).filter((l) => !looksLikeCardText(l) && !CARD_LINE.test(fold(l)))
   const candidates = i < 0 ? fallback : [lines[i]!.replace(/^.*?[:：]/, ""), lines[i + 1] ?? "", lines[i + 2] ?? ""]
   const words = candidates.flatMap((l) => (l.toLocaleUpperCase("vi").match(/[\p{L}]+/gu) ?? []))
+  // The front's name line, when every word on it is a Vietnamese syllable.
+  let front = ""
+  for (const line of candidates) {
+    const name = upperName(line)
+    if (name && name.split(" ").every((w) => SYLLABLE.test(w))) {
+      front = name
+      break
+    }
+  }
   if (mrzName) {
-    return mrzName
+    const fromMrz = mrzName
       .split(/\s+/)
       .map((w) => words.find((f) => SYLLABLE.test(f) && fold(f) === w) ?? accentName(w))
       .join(" ")
+    // The MRZ lost a word (misread strip) but the front reads the same name with more words: the front is right.
+    const f = front.split(" ")
+    const m = mrzName.split(/\s+/)
+    if (f.length > m.length && m.every((w, k) => fold(f[k]!) === w)) return front
+    return fromMrz
   }
-  for (const line of candidates) {
-    const name = upperName(line)
-    if (name && name.split(" ").every((w) => SYLLABLE.test(w))) return name
-  }
-  return ""
+  return front
 }
 

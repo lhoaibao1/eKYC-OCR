@@ -6,6 +6,11 @@ import { formatStamp } from "~/lib/format/date"
 import { formatMinor } from "~/lib/format/money"
 
 definePageMeta({ layout: "tenant", middleware: ["tenant"] })
+// Commission is no longer booked from approved orders (owner, 2026-10-11): a member's commission is what the owner
+// uploads per period, shown in Ví. This page — the old estimate by order price — is for those who manage payouts.
+const { can } = useAccess()
+if (!can("payments.manage")) navigateTo("/payment/wallet", { replace: true })
+const phone = usePhone()
 const names = useNetworkNames()
 const earnings = useQuery({
   queryKey: ["/api/v1/finance/earnings"],
@@ -59,9 +64,10 @@ const rows = computed(() =>
 )
 </script>
 <template>
-  <div class="grid gap-4">
+  <MobileCommission v-if="phone && can('payments.manage')" />
+  <div v-else class="grid gap-4">
     <div class="nova-pagehead">
-    <PageHeader eyebrow="Hoa hồng" title="Hoa hồng Publisher" description="Khoản ghi nhận từ một chuyển đổi. Cố định, phần trăm và bậc là quy tắc của chiến dịch. Số cố định là tổng đã ghi theo đơn vị nhỏ, không phải phần trăm của đơn." />
+    <PageHeader eyebrow="Hoa hồng" title="Hoa hồng Publisher" description="Tạm tính theo giá khoán của đơn, KHÔNG vào ví và thành viên không thấy. Hoa hồng thật là file anh tải lên ở Thanh toán (theo kỳ)." />
     </div>
     <section class="nova-card p-4">
       <h2 class="mb-1 text-base font-semibold">Hoa hồng theo chiến dịch</h2>
@@ -96,7 +102,7 @@ const rows = computed(() =>
         { accessorKey: 'status', header: 'Trạng thái', cell: (info) => statusBadge(info.getValue()) },
         { accessorKey: 'ordered_at', header: 'Ngày đơn', cell: (info) => formatStamp(info.getValue()) },
         { accessorKey: 'approved_at', header: 'Duyệt lúc', cell: (info) => (info.getValue() ? formatStamp(info.getValue()) : '—') },
-        { accessorKey: 'due_on', header: 'Đến hạn trả', cell: (info) => (info.getValue() ? String(info.getValue()).split('-').reverse().join('/') : '—') },
+        { accessorKey: 'due_on', header: 'Đến hạn trả', cell: (info) => (!info.getValue() ? '—' : String(info.getValue()) >= '2999' ? 'Chờ chốt đối soát tháng' : String(info.getValue()).split('-').reverse().join('/')) }, // 2999-12-31: T+1 waiting for its statement (backend payout_plan_setting.go)
       ]"
       :loading="earnings.isPending.value"
       :error="earnings.isError.value ? 'Hoa hồng không có trong giấy phép này.' : ''"

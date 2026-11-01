@@ -211,6 +211,23 @@ func TestSignupFlow(t *testing.T) {
 	if code, _ := call("GET", "/api/v1/auth/signup/referrer?code=ZZZZZZZ", nil); code != 404 {
 		t.Fatalf("unknown referrer: %d", code)
 	}
+	// Link mời CTV: the invite code names the same TeamLead; a new link retires the old code.
+	invite, err := s.lite.InviteToken(ctx, tenant, referrer, false)
+	must(err)
+	if again, _ := s.lite.InviteToken(ctx, tenant, referrer, false); again != invite || !strings.HasPrefix(invite, "CTV") {
+		t.Fatalf("invite code: %s then %s", invite, again)
+	}
+	if id, found, err := s.lite.MemberByReferral(ctx, tenant, invite); err != nil || !found || id != referrer {
+		t.Fatalf("invite lookup: %v %v %v", id, found, err)
+	}
+	fresh, err := s.lite.InviteToken(ctx, tenant, referrer, true)
+	must(err)
+	if _, found, _ := s.lite.MemberByReferral(ctx, tenant, invite); found || fresh == invite {
+		t.Fatalf("old invite still works after a new link")
+	}
+	if code, _ := call("GET", "/api/v1/auth/signup/referrer?code="+strings.ToLower(fresh), nil); code != 200 {
+		t.Fatalf("new invite lookup: %d", code)
+	}
 	form := func(pw, name string) map[string]string {
 		return map[string]string{"email": email, "password": pw, "display_name": name, "phone": "+84 912 345 678", "referral_code": ref}
 	}

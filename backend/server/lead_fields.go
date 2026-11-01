@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	dbgen "github.com/3rdvn/affiliate-saas/sql/generated"
@@ -416,6 +417,7 @@ func (s *Server) attachLeadFields(ctx context.Context, tenant uuid.UUID, out []m
 		}
 	}
 	rows.Close()
+	changed := s.statusLastChange(ctx, tenant, ids)
 	fields := s.leadFields(ctx, tenant)
 	firstOfBase := map[string]string{"paid": ""}
 	for _, st := range s.orderStatuses(ctx, tenant) {
@@ -456,6 +458,37 @@ func (s *Server) attachLeadFields(ctx context.Context, tenant uuid.UUID, out []m
 		if meta.Params["sync_source"] != "" {
 			row["partner_order_id"] = meta.Params["transaction_id"]
 			row["partner_conversion_id"] = meta.Params["conversion_id"]
+		}
+		// Ngày cập nhật (owner, 2026-10-31: "Lên đơn ngày nào cập nhật ngày đó, đến thời điểm mà phát sinh thêm thời
+		// gian cập nhật"): the day the order came in, moved only by a real change HUB recorded (statusLastChange) —
+		// FE Credit dates its own steps, so its newest dated step counts too. HUB's own last write stays as
+		// hub_updated_at; every step stays in Lịch sử xử lý. Typed-in leads keep HUB's time: HUB is their source.
+		if meta.Params["sync_source"] != "landing" {
+			row["hub_updated_at"] = row["updated_at"]
+			created, _ := row["created_at"].(time.Time)
+			t, ok := changed[id]
+			if _, fe := meta.Params["status_histories"]; fe {
+				if ft, fok := partnerUpdatedAt(meta.Params); fok && (!ok || ft.After(t)) {
+					t, ok = ft, true
+				}
+			}
+			if ok && (created.IsZero() || t.After(created)) {
+				row["updated_at"] = t.UTC()
+			} else if c, has := row["created_at"]; has {
+				row["updated_at"] = c
+			}
+		}
+		// The newest step and who made it — the customer in the app or the partner (phone order cards, 2026-10-24).
+		if text := lastPartnerStep(meta.Params); text != "" {
+			row["last_step"] = map[string]string{"text": text, "actor": stepActor(text)}
+		}
+		// The partner's link for the customer to go on (FE Credit), for Sao chép deeplink in the order card.
+		if d := meta.Params["deeplink"]; strings.HasPrefix(d, "https://") {
+			row["deeplink"] = d
+		}
+		// FE Credit (HTFN): Trans_id is its trans_id (the order id already), conversion_id is its AppID.
+		if meta.Params["trans_id"] != "" && meta.Params["app_id"] != "" {
+			row["partner_conversion_id"] = meta.Params["app_id"]
 		}
 	}
 }

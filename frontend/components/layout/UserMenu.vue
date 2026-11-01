@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { LogOut } from "lucide-vue-next"
 import { Moon, Sun } from "lucide"
-import { queryClient } from "~/lib/query/client"
 import { api } from "~/lib/api/client"
 import { applyAppearance, effectiveAppearance, saveUIPref, useAppearance } from "~/composables/useAppearance"
 import { errorMessage } from "~/lib/feedback"
@@ -10,7 +9,6 @@ import { toast } from "~/stores/toast"
 const session = useSessionStore()
 const tenant = useTenantStore()
 const look = useAppearance()
-const busy = ref(false)
 const modeBusy = ref(false)
 const mode = computed(() => (look.data.value?.data ? effectiveAppearance(look.data.value.data).color_mode : session.uiPref.color_mode) || "dark")
 const iconMode = ref(mode.value)
@@ -26,16 +24,17 @@ watch(mode, async (_next, _previous, onCleanup) => {
 const name = computed(() => session.user?.display_name || "Tài khoản")
 const email = computed(() => session.user?.email || "")
 const role = computed(() => tenant.context?.role_name || "")
-const items = [
+const contract = useContractOn()
+const allItems = [
   { label: "Thông tin cá nhân", to: "/account" },
   { label: "Thông tin thanh toán", to: "/account/payment" },
   { label: "Thông tin định danh", to: "/account/identity" },
   { label: "Hợp đồng điện tử", to: "/account/contract" },
   { label: "Đổi mật khẩu", to: "/account/password" },
-  { label: "API key cá nhân", to: "/account/api-key" },
   { label: "Giao diện của tôi", to: "/account/appearance" },
   { label: "Thông báo Zalo", to: "/account/zalo" },
 ]
+const items = computed(() => allItems.filter((i) => i.to !== "/account/contract" || contract.on.value))
 
 // Light/dark switches at once — the new look spreads in a circle from the button (View Transitions) — and is
 // saved in the background; a failed save puts the old look back.
@@ -83,19 +82,8 @@ async function toggleMode(event: MouseEvent) {
   }
 }
 
-// Sign-out: straight to the sign-in page, no animation or wait (owner, 2026-10-07).
-async function logout() {
-  busy.value = true
-  try {
-    await api("/api/v1/auth/logout", { method: "POST" })
-  } catch {
-    // The session is cleared locally even if the server is already expired.
-  }
-  session.reset()
-  tenant.reset()
-  queryClient.clear()
-  await navigateTo("/auth/login")
-}
+// Sign-out: straight to the sign-in page, no app reload (composables/useSignOut).
+const { signOut: logout, busy: signingOut } = useSignOut()
 </script>
 <template>
   <DropdownMenu>
@@ -124,7 +112,7 @@ async function logout() {
         {{ item.label }}
       </DropdownMenuItem>
       <DropdownMenuSeparator />
-      <DropdownMenuItem :disabled="busy" @click="logout">
+      <DropdownMenuItem :disabled="signingOut" @click="logout">
         <LogOut :size="16" /> Đăng xuất
       </DropdownMenuItem>
     </DropdownMenuContent>

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"regexp"
+	"strconv"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -64,16 +66,30 @@ func (s *Server) enrichMembers(ctx context.Context, tenant uuid.UUID, rows []dbg
 	for _, g := range groups {
 		byID[g.ID], byCode[g.Code] = g, g
 	}
+	noTax := s.lite.noTaxMembers(ctx, tenant)
 	for i, row := range rows {
 		item := items[i]
 		item["created_at"] = stamp(row.CreatedAt)
+		item["no_tax"] = noTax[row.ID] // Không trừ thuế TNCN (member_tax.go)
 		// the chain of groups the member sits in, bottom up — for a HOD, AM or TeamLead the lowest group they run
 		start, ok := byCode[row.GroupCode]
 		if l, has := logins[row.Email]; has {
 			if led := ledBy[l.member]; len(led) > 0 {
 				start, ok = led[0], true
+			} else if !ok {
+				// No group of their own: they sit in the group of the nearest manager who runs one (owner, 2026-10-24:
+				// "user do AM quản lý k có team thì nó lại nhảy loạn xạ k ăn theo").
+				seen := map[uuid.UUID]bool{l.member: true}
+				for m, has := managers[l.member]; has && !seen[m]; m, has = managers[m] {
+					seen[m] = true
+					if led := ledBy[m]; len(led) > 0 {
+						start, ok = led[0], true
+						break
+					}
+				}
 			}
 		}
+		groupStart, groupOK := start, ok
 		chain := map[string]string{"team": "", "region": "", "channel": ""}
 		for g := start; ok; g, ok = byID[g.ParentID] {
 			if chain[g.Kind] != "" {
@@ -95,7 +111,7 @@ func (s *Server) enrichMembers(ctx context.Context, tenant uuid.UUID, rows []dbg
 		if m, ok := managers[l.member]; ok {
 			item["manager_name"] = names[m].Name
 		}
-		// TeamLead and AM above the member, walked up the line (a member with no TeamLead sits straight under an AM).
+		// TeamLead, AM and HOD above the member, walked up the line (a member with no TeamLead sits straight under an AM).
 		seen := map[uuid.UUID]bool{l.member: true}
 		for m, ok := managers[l.member]; ok && !seen[m]; m, ok = managers[m] {
 			seen[m] = true
@@ -108,6 +124,22 @@ func (s *Server) enrichMembers(ctx context.Context, tenant uuid.UUID, rows []dbg
 				if item["am_name"] == nil {
 					item["am_name"] = names[m].Name
 				}
+			case "hod":
+				if item["hod_name"] == nil {
+					item["hod_name"] = names[m].Name
+				}
+			}
+		}
+		// The group line fills in whom the manager line leaves out: a team's head is the TeamLead, a region's the AM,
+		// a channel's the HOD.
+		for g, ok := groupStart, groupOK; ok; g, ok = byID[g.ParentID] {
+			id, err := uuid.Parse(g.ManagerID)
+			if err != nil || id == l.member {
+				continue
+			}
+			key := map[string]string{"team": "team_lead_name", "region": "am_name", "channel": "hod_name"}[g.Kind]
+			if key != "" && item[key] == nil {
+				item[key] = names[id].Name
 			}
 		}
 		if st, ok := kyc[l.user]; ok {
@@ -123,7 +155,7 @@ func (s *Server) enrichMembers(ctx context.Context, tenant uuid.UUID, rows []dbg
 // Admin chooses.
 var memberColumnKeys = map[string]bool{
 	"rd_code": true, "uid_code": true, "name": true, "phone": true, "email": true, "id_number": true, "role": true,
-	"manager_name": true, "team_lead_name": true, "am_name": true, "team": true, "region": true, "channel": true, "kyc_status": true, "status": true,
+	"manager_name": true, "team_lead_name": true, "am_name": true, "hod_name": true, "team": true, "region": true, "channel": true, "kyc_status": true, "status": true,
 	"date_of_birth": true, "id_issue_date": true, "id_issue_place": true, "address": true, "tax_code": true,
 	"bank_name": true, "bank_account_number": true, "bank_account_name": true, "created_at": true,
 }
@@ -154,11 +186,15 @@ func (s *Server) getTableColumns(w http.ResponseWriter, r *http.Request) {
 	// scope) and the members'. An admin reads / sets either with ?for=admin|member; everyone else gets their own.
 	audience := columnAudience(r, s)
 	cols := def
+	var savedAt int64 // when the choice was saved: columns added to the app after it still show (DataTable)
 	load := func(key string) bool {
 		raw, err := s.lite.TenantSetting(r.Context(), s.tenantOf(r), key)
 		var saved []string
 		if err == nil && raw != "" && json.Unmarshal([]byte(raw), &saved) == nil && len(saved) > 0 {
 			cols = saved
+			if at, _ := s.lite.TenantSetting(r.Context(), s.tenantOf(r), key+":at"); at != "" {
+				savedAt, _ = strconv.ParseInt(at, 10, 64)
+			}
 			return true
 		}
 		return false
@@ -170,7 +206,7 @@ func (s *Server) getTableColumns(w http.ResponseWriter, r *http.Request) {
 	if !own {
 		load("columns:" + table) // the members' view falls back to the managers' until it is set
 	}
-	platformhttp.WriteData(w, http.StatusOK, map[string]any{"columns": cols, "default": def, "audience": audience, "own": own || audience == "admin"})
+	platformhttp.WriteData(w, http.StatusOK, map[string]any{"columns": cols, "default": def, "audience": audience, "own": own || audience == "admin", "saved_at": savedAt})
 }
 
 // columnAudience: "admin" for people who see the whole unit, else "member"; settings managers may ask for either.
@@ -227,5 +263,6 @@ func (s *Server) putTableColumns(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, r, err)
 		return
 	}
+	_ = s.lite.SaveTenantSetting(r.Context(), s.tenantOf(r), key+":at", strconv.FormatInt(time.Now().Unix(), 10))
 	s.getTableColumns(w, r)
 }

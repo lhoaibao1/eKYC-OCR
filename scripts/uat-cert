@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Run every 5 minutes by 3rdvn-uat-cert.timer until the DNS record uat-app.3rdvn.io.vn exists (owner adds it at
+# Cloudflare): then a Let's Encrypt certificate (webroot, like app.3rdvn.io.vn) replaces the self-signed one in the
+# nginx site and the timer switches itself off. certbot's own timer renews it later.
+set -euo pipefail
+D=uat-app.3rdvn.io.vn
+CONF=/etc/nginx/sites-available/$D.conf
+grep -q "/etc/letsencrypt/live/$D/" "$CONF" && { systemctl disable --now 3rdvn-uat-cert.timer; exit 0; }
+getent hosts "$D" >/dev/null || { echo "no DNS yet for $D"; exit 0; }
+certbot certonly --webroot -w /var/www/$D -d "$D" --non-interactive --agree-tos --keep-until-expiring --quiet
+sed -i -e "s#/etc/ssl/uat-app/fullchain.pem#/etc/letsencrypt/live/$D/fullchain.pem#" -e "s#/etc/ssl/uat-app/privkey.pem#/etc/letsencrypt/live/$D/privkey.pem#" "$CONF"
+nginx -t && systemctl reload nginx
+echo "certificate installed for $D"
+systemctl disable --now 3rdvn-uat-cert.timer

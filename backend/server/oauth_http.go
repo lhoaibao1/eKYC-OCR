@@ -93,6 +93,7 @@ func (s *Server) oauthConfig(ctx context.Context) (oauthConfig, error) {
 		return cfg, err
 	}
 	err = json.Unmarshal([]byte(raw), &cfg)
+	cfg.PublicURL = uatPublicURL(cfg.PublicURL)
 	return cfg, err
 }
 
@@ -298,6 +299,7 @@ type oauthState struct {
 	Nonce    string `json:"n"`
 	Verifier string `json:"v"`
 	Link     string `json:"l,omitempty"` // user id when linking from the account page
+	Mini     string `json:"m,omitempty"` // the Zalo Mini App's hand-off code (oauth_mini.go)
 	Exp      int64  `json:"e"`
 }
 
@@ -335,6 +337,13 @@ func (s *Server) oauthStart(w http.ResponseWriter, r *http.Request) {
 	}
 	p, _ := cfg.provider(name)
 	st := oauthState{Provider: name, Exp: time.Now().Add(10 * time.Minute).Unix()}
+	if code := r.URL.Query().Get("mini"); code != "" {
+		if !miniCodeOK(code) {
+			http.Error(w, "bad code", http.StatusBadRequest)
+			return
+		}
+		st.Mini = code
+	}
 	if r.URL.Query().Get("link") == "1" {
 		user, ok := s.sessionUser(r)
 		if !ok {
@@ -405,8 +414,14 @@ func (c oauthClaims) hasAudience(clientID string) bool {
 
 func (s *Server) oauthCallback(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "provider")
+	var st oauthState
 	fail := func(code string) {
 		http.SetCookie(w, &http.Cookie{Name: oauthStateCookie, Value: "", Path: "/api/v1/auth/oauth", MaxAge: -1})
+		if st.Mini != "" {
+			miniHandoff.put(st.Mini, miniResult{Error: code})
+			writeMiniDone(w, false)
+			return
+		}
 		http.Redirect(w, r, "/auth/login?oauth_error="+url.QueryEscape(code), http.StatusFound)
 	}
 	cookie, err := r.Cookie(oauthStateCookie)
@@ -415,7 +430,6 @@ func (s *Server) oauthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rawState, err := base64.RawURLEncoding.DecodeString(cookie.Value)
-	var st oauthState
 	if err != nil || json.Unmarshal(rawState, &st) != nil || st.Provider != name || time.Now().Unix() > st.Exp ||
 		subtle.ConstantTimeCompare([]byte(st.State), []byte(r.URL.Query().Get("state"))) != 1 {
 		fail("state")
@@ -505,8 +519,9 @@ func (s *Server) oauthCallback(w http.ResponseWriter, r *http.Request) {
 			_ = s.lite.LinkIdentity(ctx, name, subject, user.ID, email)
 		}
 		if isNotFound(err) {
-			// A verified address with no account: continue to sign-up with it, if sign-up is open.
-			if _, _, open := s.signupOpen(ctx); !open {
+			// A verified address with no account: continue to sign-up with it, if sign-up is open (on the web: the
+			// mini app sends people there to finish).
+			if _, _, open := s.signupOpen(ctx); !open || st.Mini != "" {
 				fail("no_account")
 				return
 			}
@@ -523,8 +538,14 @@ func (s *Server) oauthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: oauthStateCookie, Value: "", Path: "/api/v1/auth/oauth", MaxAge: -1})
-	if _, err := s.startSession(w, r, user, "auth.login."+name); err != nil {
+	token, err := s.startSession(w, r, user, "auth.login."+name)
+	if err != nil {
 		writeInternal(w, r, err)
+		return
+	}
+	if st.Mini != "" {
+		miniHandoff.put(st.Mini, miniResult{Token: token})
+		writeMiniDone(w, true)
 		return
 	}
 	http.Redirect(w, r, "/dashboard", http.StatusFound)

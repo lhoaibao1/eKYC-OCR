@@ -76,7 +76,7 @@ async function confirm() {
         <span class="login__submit-shine" aria-hidden="true" />
         <LoaderCircle v-if="busy" :size="18" class="login__spin" />
         <MailCheck v-else :size="18" />
-        <span>{{ busy ? "Đang đổi…" : "Xác nhận email mới" }}</span>
+        <span>{{ "Xác nhận email mới" }}</span>
         <ArrowRight v-if="!busy" :size="18" class="login__arrow" />
       </button>
     </form>

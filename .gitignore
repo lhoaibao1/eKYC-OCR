@@ -43,3 +43,7 @@ release-validation/
 .DS_Store
 
 rollback/
+.superdesign/tmp/
+
+# Techcombank sample files from the owner: real names and account numbers, never committed (2026-11-01).
+Techcombank/

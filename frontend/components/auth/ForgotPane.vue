@@ -3,7 +3,7 @@ import { ArrowRight, LoaderCircle, Mail } from "lucide-vue-next"
 import { errorMessage } from "~/lib/feedback"
 import { api } from "~/lib/api/client"
 
-const props = defineProps<{ email?: string; enabled: boolean }>()
+const props = defineProps<{ email?: string; enabled: boolean; plain?: boolean }>()
 const emit = defineEmits<{ back: [] }>()
 const email = ref(props.email || "")
 watch(() => props.email, (v) => {
@@ -38,7 +38,7 @@ async function submit() {
   </div>
   <div v-else-if="sentTo" class="login__pane">
     <div class="login__done">
-      <Mascot mood="success" :size="112" />
+      <Mascot v-if="!plain" mood="success" :size="112" />
       <h1>Kiểm tra hộp thư</h1>
       <p>Nếu <strong>{{ sentTo }}</strong> có tài khoản, chúng tôi đã gửi đường dẫn đặt lại mật khẩu. Đường dẫn có hiệu lực 1 giờ và chỉ dùng được một lần.</p>
       <p class="login__switch"><button type="button" class="login__linkbtn" @click="sentTo = ''">Gửi lại</button> · <button type="button" class="login__linkbtn" @click="emit('back')">Về đăng nhập</button></p>
@@ -58,7 +58,7 @@ async function submit() {
     <button type="submit" class="login__submit" :disabled="busy">
       <span class="login__submit-shine" aria-hidden="true" />
       <LoaderCircle v-if="busy" :size="18" class="login__spin" />
-      <span>{{ busy ? "Đang gửi…" : "Gửi đường dẫn đặt lại" }}</span>
+      <span>{{ "Gửi đường dẫn đặt lại" }}</span>
       <ArrowRight v-if="!busy" :size="18" class="login__arrow" />
     </button>
   </form>

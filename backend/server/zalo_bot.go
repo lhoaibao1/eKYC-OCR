@@ -137,6 +137,9 @@ func (s *Server) zaloBotNotifyMarkdown(ctx context.Context, user uuid.UUID, text
 }
 
 func (s *Server) zaloBotDeliver(ctx context.Context, user uuid.UUID, text, mode string) bool {
+	if UATMode { // uat.go: UAT never messages real people
+		return false
+	}
 	c := s.zaloBotConfig(ctx)
 	if c.Token == "" || s.lite.ensureZaloBot(ctx) != nil {
 		return false

@@ -37,8 +37,8 @@ function move(i: number, d: number) {
 function remove(i: number) {
   rows.value.splice(i, 1)
 }
-function restore() {
-  if (window.confirm("Đưa danh sách về mặc định? Trường bạn tự thêm sẽ bị bỏ khỏi danh sách.")) rows.value = (query.data.value?.data.defaults ?? []).map((x) => ({ ...x }))
+async function restore() {
+  if ((await askConfirm({ kind: "undo", title: "Đưa danh sách về mặc định? Trường bạn tự thêm sẽ bị bỏ khỏi danh sách.", ok: "Về mặc định" }))) rows.value = (query.data.value?.data.defaults ?? []).map((x) => ({ ...x }))
 }
 const saving = ref(false)
 async function save() {
@@ -59,6 +59,7 @@ async function save() {
 </script>
 <template>
   <div class="rfp">
+    <PhoneHead title="Trường báo cáo đơn" />
     <div class="rfp__top">
       <div>
         <NuxtLink to="/setting" class="rfp__back">← Cài đặt</NuxtLink>
@@ -67,7 +68,7 @@ async function save() {
       </div>
       <div class="rfp__acts">
         <button type="button" class="rfp__ghost" @click="restore"><RotateCcw :size="14" /> Mặc định</button>
-        <Button type="button" :disabled="!dirty || saving" @click="save"><Save :size="15" /> {{ saving ? "Đang lưu…" : "Lưu" }}</Button>
+        <Button type="button" :disabled="!dirty || saving" @click="save"><Save :size="15" /> {{ "Lưu" }}</Button>
       </div>
     </div>
 
@@ -97,7 +98,7 @@ async function save() {
       <p class="rfp__hint">Mỗi dự án ghi trong file cấu hình riêng (viết theo tài liệu đối tác), không map tay. Xem ở tab <b>Cấu hình</b> của từng dự án:</p>
       <ErrorState v-if="campaignList.isError.value" body="Tải lại trang để thử lại." title="Không tải được danh sách chiến dịch" />
       <ul class="rfp__links">
-        <li v-for="c in campaignList.data.value?.data ?? []" :key="c.id"><NuxtLink :to="`/partner/projects/${encodeURIComponent(c.slug || c.id)}?tab=config`">{{ c.name }}</NuxtLink> <code v-if="c.slug">{{ c.slug }}</code></li>
+        <li v-for="c in campaignList.data.value?.data ?? []" :key="c.id"><NuxtLink :to="`/campaigns/${encodeURIComponent(c.slug || c.id)}?tab=config`">{{ c.name }}</NuxtLink> <code v-if="c.slug">{{ c.slug }}</code></li>
       </ul>
     </section>
   </div>

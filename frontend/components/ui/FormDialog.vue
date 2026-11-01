@@ -2,8 +2,8 @@
 const open = defineModel<boolean>("open", { default: false })
 const props = withDefaults(defineProps<{ title: string; description?: string; dirty?: boolean; size?: "md" | "lg" }>(), { dirty: false, size: "md" })
 
-function onUpdate(next: boolean) {
-  if (!next && props.dirty && !window.confirm("Bỏ nội dung chưa lưu?")) return
+async function onUpdate(next: boolean) {
+  if (!next && props.dirty && !(await askConfirm({ kind: "warning", title: "Bỏ nội dung chưa lưu?", ok: "Bỏ nội dung", cancel: "Ở lại" }))) return
   open.value = next
 }
 </script>

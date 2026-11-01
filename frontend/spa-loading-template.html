@@ -1,0 +1,46 @@
+<div id="hub-splash" aria-hidden="true">
+  <div class="hs-glow"></div>
+  <div class="hs-pulse"></div>
+  <div class="hs-logo"><svg xmlns="http://www.w3.org/2000/svg" viewBox="50 220 904 570"><defs><linearGradient id="hsg" gradientUnits="userSpaceOnUse" x1="80" y1="250" x2="945" y2="760"><stop offset="0" stop-color="#8B6CFF"/><stop offset=".5" stop-color="#22D3EE"/><stop offset="1" stop-color="#FF5CAA"/></linearGradient></defs><g fill="none" stroke="url(#hsg)" stroke-linecap="round" stroke-linejoin="round"><path d="M512 253C690 253 790 262 842 288C905 320 937 390 937 470C937 560 905 650 870 705C840 745 760 754 512 754C264 754 184 745 154 705C119 650 87 560 87 470C87 390 119 320 182 288C234 262 334 253 512 253Z" stroke-width="26"/><path d="M512 315C670 315 770 322 810 340C855 362 868 410 868 470C868 560 850 630 815 665C785 695 700 699 512 699C324 699 239 695 209 665C174 630 156 560 156 470C156 410 169 362 214 340C254 322 354 315 512 315Z" stroke-width="15" opacity="0.85"/><rect x="302" y="431" width="89" height="174" rx="44.5" fill="url(#hsg)" stroke="none"/><path d="M586 558C592 516 626 497 664 497C704 497 735 520 743 558" stroke-width="36"/></g></svg></div>
+  <div class="hs-name"><b>3RDHub</b><span>Vietnam</span></div>
+  <div class="hs-bar"><i></i></div>
+</div>
+<style>
+/* Màn hình tải trên điện thoại, "VIP Aurora" (owner, 2026-10-24, canvas H_Splash): the 3RDHub mark glowing on the
+   aurora light while the app starts. Computers never see it. */
+#hub-splash { position: fixed; inset: 0; z-index: 2147483646; display: grid; place-content: center; justify-items: center; gap: 22px; overflow: hidden; background: #07060f; color: #f5f3ff; font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+#hub-splash .hs-glow { position: absolute; inset: 0; background: radial-gradient(circle at 10% 0%, rgba(124, 92, 255, .55), transparent 45%), radial-gradient(circle at 100% 12%, rgba(34, 211, 238, .38), transparent 42%), radial-gradient(circle at 40% 42%, rgba(255, 92, 170, .28), transparent 45%); }
+#hub-splash .hs-pulse { position: absolute; left: 50%; top: 50%; width: 260px; height: 260px; margin: -190px 0 0 -130px; border-radius: 50%; background: radial-gradient(circle, rgba(124, 92, 255, .7), transparent 65%); animation: hs-pulse 3s ease-in-out infinite; }
+#hub-splash .hs-logo { position: relative; width: 170px; filter: drop-shadow(0 0 36px rgba(124, 92, 255, .9)); animation: hs-float 4s ease-in-out infinite; }
+#hub-splash .hs-logo svg { display: block; width: 100%; height: auto; }
+#hub-splash .hs-name { position: relative; display: grid; justify-items: center; gap: 8px; }
+#hub-splash .hs-name b { font-size: 34px; font-weight: 600; letter-spacing: -.8px; }
+#hub-splash .hs-name span { font-size: 11px; font-weight: 600; letter-spacing: .32em; text-transform: uppercase; color: #9a97b5; }
+#hub-splash .hs-bar { position: relative; width: 120px; height: 3px; margin-top: 18px; border-radius: 2px; background: rgba(255, 255, 255, .12); overflow: hidden; }
+#hub-splash .hs-bar i { position: absolute; top: 0; left: -40%; width: 40%; height: 100%; border-radius: 2px; background: linear-gradient(120deg, #7c5cff, #22d3ee 55%, #ff5caa); animation: hs-load 1.4s ease-in-out infinite; }
+@keyframes hs-pulse { 0%, 100% { opacity: .55; transform: scale(1); } 50% { opacity: .95; transform: scale(1.12); } }
+@keyframes hs-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
+@keyframes hs-load { 0% { transform: translateX(0); } 100% { transform: translateX(350%); } }
+@media (prefers-reduced-motion: reduce) { #hub-splash * { animation: none !important; } }
+@media (min-width: 768px) { #hub-splash { display: none !important; } }
+</style>
+<div id="ds-splash" aria-hidden="true" hidden><div class="ds-mark"><i></i><i></i><i></i><i></i></div><b>3RDHub <span>Vietnam</span></b><small>Đối soát</small><div class="ds-dots"><i></i><i></i><i></i><i></i><i></i></div></div>
+<script>
+/* doisoat.3rdvn.io.vn is its own Power BI-style app (owner, 2026-11-01: "vẫn còn hiệu ứng loading app pwa của HUB là
+   thế đéo nào"): never the HUB's aurora splash there, the same opening screen as components/bi/BiSplash.vue instead. */
+if (location.hostname.indexOf("doisoat.") === 0) { var h = document.getElementById("hub-splash"); if (h) h.remove(); document.getElementById("ds-splash").hidden = false }
+</script>
+<style>
+#ds-splash { position: fixed; inset: 0; z-index: 2147483646; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; background: #fff; color: #252423; font-family: "Segoe UI", -apple-system, Arial, sans-serif; }
+#ds-splash[hidden] { display: none; }
+#ds-splash .ds-mark { display: flex; align-items: flex-end; gap: 6px; height: 64px; margin-bottom: 18px; }
+#ds-splash .ds-mark i { width: 14px; border-radius: 2px; background: #F2C811; transform-origin: bottom; animation: ds-bar 1.2s ease-in-out infinite; }
+#ds-splash .ds-mark i:nth-child(1) { height: 30%; opacity: .55; } #ds-splash .ds-mark i:nth-child(2) { height: 55%; opacity: .7; animation-delay: .15s; }
+#ds-splash .ds-mark i:nth-child(3) { height: 80%; opacity: .85; animation-delay: .3s; } #ds-splash .ds-mark i:nth-child(4) { height: 100%; animation-delay: .45s; }
+#ds-splash b { font-size: 22px; font-weight: 600; } #ds-splash b span { color: #E8590C; } #ds-splash small { font-size: 13px; color: #605E5C; }
+#ds-splash .ds-dots { position: relative; width: 220px; height: 4px; margin-top: 22px; overflow: hidden; }
+#ds-splash .ds-dots i { position: absolute; top: 0; left: -8px; width: 4px; height: 4px; border-radius: 50%; background: #252423; animation: ds-dot 2.2s cubic-bezier(.2,.6,.8,.4) infinite; }
+#ds-splash .ds-dots i:nth-child(2) { animation-delay: .12s; } #ds-splash .ds-dots i:nth-child(3) { animation-delay: .24s; } #ds-splash .ds-dots i:nth-child(4) { animation-delay: .36s; } #ds-splash .ds-dots i:nth-child(5) { animation-delay: .48s; }
+@keyframes ds-bar { 0%, 100% { transform: scaleY(.35); } 50% { transform: scaleY(1); } }
+@keyframes ds-dot { 0% { left: -8px; opacity: 0; } 15%, 85% { opacity: 1; } 100% { left: 228px; opacity: 0; } }
+</style>

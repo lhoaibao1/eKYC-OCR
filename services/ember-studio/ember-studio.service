@@ -1,0 +1,25 @@
+[Unit]
+Description=Ember Studio private AI administration
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=ember-studio
+Group=ember-studio
+WorkingDirectory=/opt/ember-studio
+ExecStart=/opt/ember-studio/venv/bin/python /opt/ember-studio/app.py
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=5
+MemoryHigh=160M
+MemoryMax=240M
+MemorySwapMax=256M
+CPUQuota=75%
+TasksMax=32
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ember-studio
+ReadOnlyPaths=/opt/ember-studio /etc/ember-studio
+[Install]
+WantedBy=multi-user.target

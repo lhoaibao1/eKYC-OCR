@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -107,7 +109,7 @@ func (s *Server) liveFingerprints(ctx context.Context, tenant uuid.UUID) (map[st
   (SELECT count(*)::text || '/' || coalesce(max(updated_at)::text, '') FROM publishers WHERE tenant_id = $1),
   (SELECT count(*)::text || '/' || count(*) FILTER (WHERE status = 'payable')::text FROM earnings WHERE tenant_id = $1)
     || '|' || (SELECT count(*)::text || '/' || coalesce(string_agg(status, ',' ORDER BY id), '') FROM payouts WHERE tenant_id = $1)
-    || '|' || (SELECT count(*)::text || '/' || coalesce(sum(amount), 0)::text FROM wallet_credits WHERE tenant_id = $1)
+    || '|' || (SELECT count(*)::text || '/' || coalesce(sum(amount), 0)::text || '/' || count(*) FILTER (WHERE release_at > now())::text FROM wallet_credits WHERE tenant_id = $1)
     || '|' || (SELECT count(*)::text || '/' || coalesce(string_agg(status, ',' ORDER BY id), '') FROM withdrawals WHERE tenant_id = $1),
   (SELECT count(*)::text || '/' || coalesce(max(updated_at)::text, '') FROM lost_order_tickets WHERE tenant_id = $1),
   (SELECT count(*)::text || '/' || coalesce(max(updated_at)::text, '') FROM campaigns WHERE tenant_id = $1),
@@ -116,7 +118,39 @@ func (s *Server) liveFingerprints(ctx context.Context, tenant uuid.UUID) (map[st
 	if err != nil {
 		return nil, err
 	}
-	return map[string]string{"orders": orders, "clicks": clicks, "members": members, "money": money, "lost_orders": lost, "campaigns": campaigns, "notifications": notes}, nil
+	// Prices per person (Khoán hoa hồng) live in SQLite: they belong to "campaigns", so the members' rates on open
+	// pages follow a change (owner, 2026-10-10: a price was changed, the member's app still showed the old one).
+	var priced string
+	_ = s.lite.db.QueryRowContext(ctx, `SELECT (SELECT count(*) || '/' || coalesce(max(updated_at), 0) || '/' || coalesce(sum(amount), 0) FROM member_price WHERE tenant_id = ?) || '|' ||
+  (SELECT count(*) || '/' || coalesce(max(updated_at), 0) || '/' || coalesce(sum(amount), 0) FROM member_rate WHERE tenant_id = ?)`, tenant.String(), tenant.String()).Scan(&priced)
+	return map[string]string{"orders": orders, "clicks": clicks, "members": members, "money": money, "lost_orders": lost, "campaigns": campaigns + "|" + priced, "notifications": notes, "access": s.accessFingerprint(ctx)}, nil
+}
+
+// accessFingerprint moves when anyone's role, a role's permissions or a person's own permission changes, so open
+// pages load their rights again (owner, 2026-10-10: a member given "Xử lý lead" did not see the page — the app kept
+// the rights it loaded at start). The tables are small; one hash of all of them.
+func (s *Server) accessFingerprint(ctx context.Context) string {
+	h := fnv.New64a()
+	for _, q := range []string{
+		`SELECT tenant_user_id || ':' || permission_key || ':' || effect FROM user_permission_overrides ORDER BY 1`,
+		`SELECT tenant_user_id || ':' || role_id FROM user_roles ORDER BY 1`,
+		`SELECT role_id || ':' || permission_key FROM role_permissions ORDER BY 1`,
+	} {
+		rows, err := s.lite.db.QueryContext(ctx, q)
+		if err != nil {
+			continue
+		}
+		for rows.Next() {
+			var v string
+			if rows.Scan(&v) == nil {
+				h.Write([]byte(v))
+				h.Write([]byte{0})
+			}
+		}
+		rows.Close()
+		h.Write([]byte{1})
+	}
+	return strconv.FormatUint(h.Sum64(), 36)
 }
 
 // RunLiveLoop checks the watched units every few seconds and tells their pages what changed.

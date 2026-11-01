@@ -133,5 +133,3 @@ func applyProfile(dst map[string]any, p memberProfile) {
 	dst["bank_account_number"] = p.BankAccountNumber
 	dst["bank_account_name"] = p.BankAccountName
 }
-
-func blankProfile() memberProfile { return memberProfile{} }

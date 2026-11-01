@@ -76,7 +76,7 @@ async function lock(locked: boolean) {
         <p class="md-note">Chỉ xóa được người chưa có đơn, click, hoa hồng hay thanh toán nào. Không xóa được chính bạn hay admin cuối cùng.</p>
         <p v-if="problem" class="md-problem"><TriangleAlert :size="15" /> {{ problem.message }}</p>
         <div class="md-actions">
-          <Button type="button" :disabled="busy" class="md-delete" @click="destroy"><Trash2 :size="15" /> {{ busy ? "Đang xóa…" : "Xóa vĩnh viễn" }}</Button>
+          <Button type="button" :disabled="busy" class="md-delete" @click="destroy"><Trash2 :size="15" /> {{ "Xóa vĩnh viễn" }}</Button>
           <Button v-if="problem?.code === 'has_data' && !locked" type="button" variant="outline" :disabled="busy" @click="lock(true)"><Lock :size="15" /> Khóa thay vì xóa</Button>
         </div>
       </section>

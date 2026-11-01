@@ -1,0 +1,38 @@
+Mode: Built-in image_gen.imagegen
+Asset: Ember AI desktop and mobile feature announcement
+
+Use case: ads-marketing with high-fidelity UI device mockups.
+Asset type: ONE finished Vietnamese landscape product feature announcement image, 16:9, high resolution suitable for sharing.
+Primary request: Create a polished promotional image for the new capabilities of Trợ lý Ember AI, showing BOTH desktop and mobile interfaces together.
+
+Input images:
+1. /tmp/3rdvn-browser/ember-web-desktop.png — UI REFERENCE ONLY. Preserve the assistant window's familiar rounded shapes, purple controls, header "Trợ lý Ember", mode pills, compose box, floating-popup concept. This screenshot is scrolled; reconstruct a clean top-of-conversation demonstration rather than copying the clipped paragraphs or Python example.
+2. /tmp/3rdvn-browser/ember-web-mobile.png — MOBILE UI REFERENCE ONLY. Preserve the dark mobile panel, purple accents, friendly compact controls and microphone/voice interaction.
+3. /opt/3rdvn-affiliate-saas/frontend/public/ember/ember-avatar-v2.png — EXACT EMBER AVATAR / BRAND REFERENCE. Reuse this recognizable white winking robot shaped like the numeral 3, navy background, cyan antenna and headset. Do not invent a new logo. This is the assistant's identity only, not a replacement logo for the whole HUB.
+
+Visual direction: premium, clean product launch artwork; deep navy backdrop with restrained violet and cyan ambient lighting drawn from the actual UI and avatar; generous breathing room, very legible Vietnamese typography, crisp screen interfaces. Soft realistic studio lighting, satin dark-metal device bezels, subtle shadows, modest perspective. No humans, no hands, no generic sci-fi robot, no circuit-board clutter.
+Composition: cohesive single poster, large desktop/laptop screen as the main device and a clearly visible tall smartphone overlapping toward the foreground. Both complete devices fit comfortably inside safe margins. Devices together occupy the majority of the artwork. A small Ember avatar emblem next to the title. A restrained feature row is integrated below the devices. Hierarchy should remain clear at social-media thumbnail size.
+
+Text outside the device screens, use EXACT Vietnamese with correct accents:
+Small badge: "TÍNH NĂNG MỚI"
+Large headline: "EMBER AI"
+Subtitle: "Trợ lý Ember trên desktop và mobile"
+Feature labels, each with a simple appropriate icon, readable and not crowded:
+"Tra cứu web & dẫn nguồn"
+"Trò chuyện bằng giọng nói"
+"Báo cáo theo quyền"
+"Tạo link chiến dịch"
+Small supporting badge: "Nhiều AI tự luân phiên"
+Small footer: "app.3rdvn.io.vn"
+
+Desktop screen: show an authentic-looking light Ember assistant popup in front of a quiet, non-data-filled workspace; do not invent a different whole HUB dashboard. Header "Trợ lý Ember", actual-style mode pills "Lên đơn & traffic", "Phân tích", "Tư vấn & hỗ trợ". Use a SHORT, clearly typeset representative demo conversation:
+User: "Tra cứu thông tin mới và dẫn nguồn giúp tôi."
+Ember: "Giao đây. Ember sẽ tìm, đọc nguồn rồi chốt ý cho bạn."
+Below, two compact readable source pills: "Nguồn tham khảo ↗" and "Tài liệu chính thức ↗".
+A secondary small suggested-action chip: "Xuất báo cáo Excel".
+Compose hint: "Hỏi Ember..."
+Microphone and send controls, "Trò chuyện thoại". A small floating draggable Ember bubble is visible near the desktop window edge.
+
+Phone screen: authentic dark mobile Ember UI inspired by image 2. Header "Trợ lý Ember". Focus on voice conversation: prominent same Ember avatar in a soft violet/cyan circular voice orb, elegant waveform, large text "Ember đang nghe", a readable microphone button and short control text "Chạm để nói". Keep it plausible, uncluttered and consistent with the shipped assistant's voice view.
+
+Constraints: This is a marketing mockup, not evidence of real financial performance. NO fake revenue numbers, growth charts, fake customers, invented campaign names, testimonials, ROI promises, model-selection dropdowns for end users, API keys, VPS addresses, admin credentials, training consoles or developer jargon. Do not use any external company logos. Do not change the entire app's branding. Preserve exact Ember avatar identity. The artwork must show BOTH desktop and mobile and clearly communicate these real capabilities. No cropped title, no overlapping unreadable labels, no extra text or watermark.

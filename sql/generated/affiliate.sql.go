@@ -1323,7 +1323,7 @@ func (q *Queries) ListCampaigns(ctx context.Context, tenantID uuid.UUID) ([]List
 
 const listClicks = `-- name: ListClicks :many
 SELECT id, public_id, tenant_id, tracking_link_id, publisher_id, campaign_id, project_id, occurred_at, destination
-FROM clicks WHERE tenant_id = $1 ORDER BY occurred_at DESC LIMIT 200
+FROM clicks WHERE tenant_id = $1 ORDER BY occurred_at DESC LIMIT 20000
 `
 
 type ListClicksRow struct {
@@ -1426,7 +1426,7 @@ func (q *Queries) ListConversions(ctx context.Context, tenantID uuid.UUID) ([]Li
 
 const listEarnings = `-- name: ListEarnings :many
 SELECT id, tenant_id, conversion_id, publisher_id, amount, status, created_at
-FROM earnings WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 200
+FROM earnings WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 20000
 `
 
 func (q *Queries) ListEarnings(ctx context.Context, tenantID uuid.UUID) ([]Earning, error) {
@@ -1459,7 +1459,7 @@ func (q *Queries) ListEarnings(ctx context.Context, tenantID uuid.UUID) ([]Earni
 
 const listLedger = `-- name: ListLedger :many
 SELECT id, tenant_id, publisher_id, conversion_id, payout_id, kind, advertiser_amount, publisher_amount, network_amount, idempotency_key, created_at
-FROM ledger_entries WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 200
+FROM ledger_entries WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 20000
 `
 
 func (q *Queries) ListLedger(ctx context.Context, tenantID uuid.UUID) ([]LedgerEntry, error) {
@@ -1534,7 +1534,7 @@ func (q *Queries) ListMemberships(ctx context.Context, arg ListMembershipsParams
 
 const listPayouts = `-- name: ListPayouts :many
 SELECT id, tenant_id, publisher_id, status, amount, idempotency_key, created_at
-FROM payouts WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 200
+FROM payouts WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 20000
 `
 
 func (q *Queries) ListPayouts(ctx context.Context, tenantID uuid.UUID) ([]Payout, error) {

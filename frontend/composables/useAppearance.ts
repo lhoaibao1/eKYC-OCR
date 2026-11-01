@@ -18,7 +18,10 @@ export type Appearance = {
   sidebar_mark_dark_url?: string
   accent: string
   logo_sizes?: { wide: number; mark: number }
+  // The installed phone app (Cài đặt → Giao diện → Ứng dụng điện thoại).
+  app?: PwaApp
 }
+export type PwaApp = { icon_url: string; splash_url: string; splash_bg: string; splash_size: number; short_name: string }
 
 export const uiSystems = [
   { id: "astra", name: "Astra", note: "Sidebar trái, trang nằm bên phải" },
@@ -60,6 +63,10 @@ export function applyAppearance(unit?: Appearance) {
   if (!import.meta.client || !unit) return
   const row = effectiveAppearance(unit)
   const root = document.documentElement
+  // The launch screen colour, for the splash drawn before the app has loaded (spa-loading-template.html).
+  try {
+    localStorage.setItem("hub_splash_bg", unit.app?.splash_bg || "#011e6c")
+  } catch {}
   const control = window.location.pathname.startsWith("/control")
   root.classList.toggle("hub-astra", !control)
   if (control) {
@@ -70,21 +77,20 @@ export function applyAppearance(unit?: Appearance) {
   }
   root.dataset.ui = row.ui_system || "astra"
   root.dataset.mode = row.color_mode || "dark"
+  // Phones run the "VIP Aurora" app (owner, 2026-10-24, assets/aurora.css): always the dark ground, its own colours.
+  const phoneApp = root.classList.contains("phone") || window.matchMedia("(max-width: 767px)").matches
+  root.classList.toggle("aurora", phoneApp)
+  if (phoneApp) root.dataset.mode = "dark"
   const custom = Boolean(row.accent) || row.ui_system !== "astra" || row.color_mode !== "dark"
   if (custom) root.dataset.themeReady = "1"
   else delete root.dataset.themeReady
-  if (row.accent) root.style.setProperty("--hub-accent", row.accent)
+  if (row.accent && !phoneApp) root.style.setProperty("--hub-accent", row.accent)
   else root.style.removeProperty("--hub-accent")
   setLogoSizes(row.logo_sizes?.wide ?? 100, row.logo_sizes?.mark ?? 100)
-  document.title = row.browser_title || row.product_name || "3RDVN HUB"
-  const href = row.favicon_url || "/favicon.ico"
-  let icon = document.querySelector<HTMLLinkElement>("link[rel='icon']")
-  if (!icon) {
-    icon = document.createElement("link")
-    icon.rel = "icon"
-    document.head.appendChild(icon)
-  }
-  icon.href = href
+  // doisoat.3rdvn.io.vn keeps its own tab title (UatBadge.vue; owner, 2026-10-31: "PowerBI - 3RDHub Vietnam").
+  if (!window.location.hostname.startsWith("doisoat.")) document.title = row.browser_title || row.product_name || "3RDHub Vietnam"
+  // The tab icon is the head link to /api/v1/pwa/favicon (the server answers with the configured one); swapping
+  // it here made it jump between the default and the configured icon on every page change.
 }
 
 /** The look this person actually sees: the unit's appearance with their own interface and light/dark on top. */

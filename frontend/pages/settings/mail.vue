@@ -69,7 +69,7 @@ async function save() {
   }
 }
 async function remove(p: Sender) {
-  if (!window.confirm(`Xóa “${p.name}”? Các loại thư đang dùng nó sẽ quay về kênh Chính.`)) return
+  if (!(await askConfirm({ kind: "delete", title: `Xóa “${p.name}”? Các loại thư đang dùng nó sẽ quay về kênh Chính.` }))) return
   try {
     client.setQueryData(key, await api<{ data: Data }>(`/api/v1/tenant/smtp-profiles/${p.id}`, { method: "DELETE" }))
   } catch (err) {
@@ -110,6 +110,7 @@ const guide = ref<"brevo" | "resend" | "gmail">("brevo")
 </script>
 <template>
   <div class="ml-page">
+    <PhoneHead title="Gửi mail" />
     <div class="ml-top">
       <div>
         <NuxtLink to="/setting" class="ml-back">← Cài đặt</NuxtLink>
@@ -224,10 +225,10 @@ const guide = ref<"brevo" | "resend" | "gmail">("brevo")
         </template>
         <div class="ml-grid">
           <Field label="Email người gửi"><Input v-model="form.from_email" placeholder="no-reply@3rdvn.io.vn" spellcheck="false" /></Field>
-          <Field label="Tên người gửi"><Input v-model="form.from_name" maxlength="80" placeholder="3RDVN HUB" /></Field>
+          <Field label="Tên người gửi"><Input v-model="form.from_name" maxlength="80" placeholder="3RDHub Vietnam" /></Field>
         </div>
         <Field label="Email nhận trả lời (không bắt buộc)"><Input v-model="form.reply_to" spellcheck="false" /></Field>
-        <Button type="submit" :disabled="busy">{{ busy ? "Đang lưu…" : "Lưu" }}</Button>
+        <Button type="submit" :disabled="busy">{{ "Lưu" }}</Button>
       </form>
     </FormDialog>
   </div>

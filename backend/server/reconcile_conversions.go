@@ -1,0 +1,264 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/3rdvn/affiliate-saas/backend/internal/commission"
+	"github.com/3rdvn/affiliate-saas/backend/internal/integration"
+	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	dbgen "github.com/3rdvn/affiliate-saas/sql/generated"
+)
+
+// Tab Conversion of the Đối soát app (owner, 2026-10-31: "tab này sẽ có đầy đủ thông tin của lead/dữ liệu luôn. Có
+// thêm case thủ công nha vì có nhiều đơn lost phải update thủ công lên"; manual cases: admin only, straight to
+// approved). Every order in reach, whatever its status, with the unit's standard lead fields (Cài đặt → Trường báo
+// cáo; masked fields stay masked for anyone below the whole unit) and the partner's own parameters.
+
+const reconcileConvPageMax = 200
+
+// GET /reconcile/conversions?page=&size=&q=&status=&campaign=
+func (s *Server) reconcileConversions(w http.ResponseWriter, r *http.Request) {
+	if !s.featureGate(w, r, "doi_soat") || !s.allow(w, r, "finance", "reconcile.read") {
+		return
+	}
+	ctx := r.Context()
+	tenant := s.tenantOf(r)
+	scope := s.dataScope(r)
+	q := r.URL.Query()
+	page, _ := strconv.Atoi(q.Get("page"))
+	size, _ := strconv.Atoi(q.Get("size"))
+	page = max(page, 1)
+	if size < 1 || size > reconcileConvPageMax {
+		size = 50
+	}
+	search := strings.ToLower(strings.TrimSpace(q.Get("q")))
+	status := strings.TrimSpace(q.Get("status"))
+	campaign := strings.ToUpper(strings.TrimSpace(q.Get("campaign")))
+	rows, err := s.pool.Query(ctx, `
+SELECT c.id, c.campaign_id, c.publisher_id, c.project_id, COALESCE(c.external_order_id, ''), upper(cp.slug), cp.name, pr.name, COALESCE(a.name, ''),
+  COALESCE(p.name, ''), c.status, c.sale_amount, c.created_at, c.approved_at, COALESCE(c.metadata, '{}')
+FROM conversions c
+JOIN campaigns cp ON cp.id = c.campaign_id
+JOIN projects pr ON pr.id = c.project_id
+LEFT JOIN advertisers a ON a.id = pr.advertiser_id
+LEFT JOIN publishers p ON p.id = c.publisher_id
+WHERE c.tenant_id = $1 AND ($2 = '' OR c.status = $2) AND ($3 = '' OR upper(cp.slug) = $3)
+ORDER BY c.created_at DESC, c.id`, tenant, status, campaign)
+	if err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	type conv struct {
+		id, campaign, project                          uuid.UUID
+		pub                                            pgtype.UUID
+		order, code, campName, projName, partner, sale string
+		status, meta                                   string
+		amount                                         int64
+		created                                        time.Time
+		approved                                       *time.Time
+	}
+	var list []conv
+	for rows.Next() {
+		var c conv
+		if err := rows.Scan(&c.id, &c.campaign, &c.pub, &c.project, &c.order, &c.code, &c.campName, &c.projName, &c.partner, &c.sale, &c.status, &c.amount, &c.created, &c.approved, &c.meta); err != nil {
+			rows.Close()
+			writeInternal(w, r, err)
+			return
+		}
+		if !scope.Order(c.pub, c.project) {
+			continue
+		}
+		if search != "" && !strings.Contains(strings.ToLower(c.order+" "+c.code+" "+c.partner+" "+c.sale+" "+c.meta), search) {
+			continue
+		}
+		list = append(list, c)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	total := len(list)
+	from := min((page-1)*size, total)
+	to := min(from+size, total)
+	fields := s.leadFields(ctx, tenant)
+	maps := map[uuid.UUID]map[string]string{}
+	out := make([]map[string]any, 0, to-from)
+	for _, c := range list[from:to] {
+		fmap, ok := maps[c.campaign]
+		if !ok {
+			fmap = s.campaignFieldMap(ctx, tenant, c.campaign)
+			maps[c.campaign] = fmap
+		}
+		var m struct {
+			Params map[string]string `json:"params"`
+		}
+		_ = json.Unmarshal([]byte(c.meta), &m)
+		item := map[string]any{"id": c.id, "order": c.order, "campaign_code": c.code, "campaign_name": c.campName, "project_name": c.projName,
+			"partner": c.partner, "sale_name": c.sale, "status": c.status, "biz_status": m.Params["_biz_status"], "sale_amount": c.amount,
+			"created_at": c.created, "lead": leadValues(fields, fmap, c.meta, !scope.All), "manual": m.Params["manual"] == "1",
+			"manual_note": m.Params["manual_note"]}
+		if c.approved != nil {
+			item["approved_at"] = *c.approved
+		}
+		if scope.All { // the partner's raw parameters, for whoever sees the whole unit
+			extra := map[string]string{}
+			for k, v := range m.Params {
+				if !strings.HasPrefix(k, "_") && v != "" {
+					extra[k] = v
+				}
+			}
+			item["params"] = extra
+		}
+		out = append(out, item)
+	}
+	cols := make([]map[string]string, 0, len(fields))
+	for _, f := range fields {
+		cols = append(cols, map[string]string{"key": f.Key, "label": f.Label})
+	}
+	platformhttp.WriteData(w, http.StatusOK, map[string]any{"items": out, "total": total, "page": page, "size": size, "fields": cols, "can_create": s.canManualCase(r)})
+}
+
+// canManualCase: only an admin of the whole unit adds a case by hand.
+func (s *Server) canManualCase(r *http.Request) bool {
+	return s.dataScope(r).All && s.can(r, "settings.manage")
+}
+
+// POST /reconcile/conversions {campaign_code, order, publisher_id, sale_amount, approved_on?, note, lead: {key: value}}
+// — a lost order typed in by hand. It goes through the same path as a partner's order (applyOrder): commission,
+// manager shares and earnings as usual, approved at once, marked "Thủ công" with who added it and why.
+func (s *Server) createManualCase(w http.ResponseWriter, r *http.Request) {
+	if !s.featureGate(w, r, "doi_soat") {
+		return
+	}
+	if !s.canManualCase(r) {
+		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "chỉ admin thêm case thủ công")
+		return
+	}
+	var body struct {
+		Campaign   string            `json:"campaign_code"`
+		Order      string            `json:"order"`
+		Publisher  uuid.UUID         `json:"publisher_id"`
+		SaleAmount int64             `json:"sale_amount"`
+		Payout     *int64            `json:"advertiser_payout"`
+		ApprovedOn string            `json:"approved_on"`
+		Note       string            `json:"note"`
+		Lead       map[string]string `json:"lead"`
+	}
+	if err := platformhttp.Decode(r, &body); err != nil {
+		badRequest(w, r, "invalid json")
+		return
+	}
+	order := strings.TrimSpace(body.Order)
+	note := strings.TrimSpace(body.Note)
+	switch {
+	case order == "" || utf8.RuneCountInString(order) > 120:
+		badRequest(w, r, "nhập mã đơn (tối đa 120 ký tự)")
+		return
+	case body.Publisher == uuid.Nil:
+		badRequest(w, r, "chọn sale của đơn")
+		return
+	case body.SaleAmount < 0 || body.SaleAmount > 1_000_000_000_000 || (body.Payout != nil && (*body.Payout < 0 || *body.Payout > 1_000_000_000_000)):
+		badRequest(w, r, "số tiền không hợp lệ")
+		return
+	case note == "" || utf8.RuneCountInString(note) > 500:
+		badRequest(w, r, "ghi lý do thêm thủ công (tối đa 500 ký tự)")
+		return
+	}
+	ctx := r.Context()
+	tenant := s.tenantOf(r)
+	now := time.Now().In(vnZone)
+	var approved *time.Time
+	if body.ApprovedOn != "" {
+		d, err := time.ParseInLocation("2006-01-02", body.ApprovedOn, vnZone)
+		if err != nil || d.After(now) {
+			badRequest(w, r, "ngày duyệt không hợp lệ (không được ở tương lai)")
+			return
+		}
+		d = d.Add(12 * time.Hour)
+		approved = &d
+	}
+	var campID uuid.UUID
+	if err := s.pool.QueryRow(ctx, `SELECT id FROM campaigns WHERE tenant_id = $1 AND upper(slug) = upper($2)`, tenant, strings.TrimSpace(body.Campaign)).Scan(&campID); err != nil {
+		badRequest(w, r, "chọn chiến dịch")
+		return
+	}
+	var dup int
+	_ = s.pool.QueryRow(ctx, `SELECT count(*) FROM conversions WHERE tenant_id = $1 AND campaign_id = $2 AND external_order_id = $3`, tenant, campID, order).Scan(&dup)
+	if dup > 0 {
+		badRequest(w, r, "đơn "+order+" đã có trong chiến dịch này")
+		return
+	}
+	actor, _ := platformhttp.UserID(ctx)
+	params := map[string]string{}
+	fields := s.leadFields(ctx, tenant)
+	known := map[string]bool{}
+	for _, f := range fields {
+		known[f.Key] = true
+	}
+	for k, v := range body.Lead {
+		if v = strings.TrimSpace(v); known[k] && v != "" && utf8.RuneCountInString(v) <= 300 {
+			params[k] = v
+		}
+	}
+	params["manual"], params["manual_note"], params["manual_by"] = "1", note, actor.String()
+	params["sync_source"] = "manual"
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	defer tx.Rollback(ctx)
+	q := s.q.WithTx(tx)
+	camp, err := q.GetCampaign(ctx, dbgen.GetCampaignParams{ID: campID, TenantID: tenant})
+	if err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	res, err := s.applyOrder(ctx, q, dbgen.GetCampaignByTokenHashRow(camp), integration.Normalized{
+		ExternalOrderID: order, Status: "approved", SaleAmount: body.SaleAmount, AdvertiserPayout: body.Payout, PublisherID: body.Publisher.String(), Params: params,
+	})
+	if err != nil {
+		msg := err.Error()
+		switch {
+		case strings.Contains(msg, "not accepting"):
+			msg = "chiến dịch đang tạm dừng hoặc đã kết thúc, không nhận đơn mới"
+		case strings.Contains(msg, "publisher"):
+			msg = "sale này đang bị khóa"
+		case errors.Is(err, errOrderConflict):
+			msg = "đơn đã có, tải lại trang"
+		}
+		badRequest(w, r, msg)
+		return
+	}
+	id, _ := res["id"].(uuid.UUID)
+	if approved != nil {
+		if _, err := tx.Exec(ctx, `UPDATE conversions SET approved_at = $2, created_at = LEAST(created_at, $2) WHERE id = $1`, id, *approved); err != nil {
+			writeInternal(w, r, err)
+			return
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	if approved != nil { // due dates follow the approval day typed in
+		if spec, err := commission.Parse(camp.Commission); err == nil {
+			if _, err := s.repriceOrder(ctx, tenant, campID, camp.ProjectID, spec, id); err != nil {
+				s.log.Warn("manual case reprice", "order", order, "err", err)
+			}
+		}
+	}
+	s.financeAudit(ctx, tenant, "finance.case.manual", id.String(), map[string]any{"order": order, "campaign": body.Campaign, "sale_amount": body.SaleAmount, "note": note})
+	s.dsNotify(tenant, s.dsFinanceTeam(ctx, tenant), "manual_case", "Case thủ công "+order+" ("+strings.ToUpper(body.Campaign)+")", note, "conversion")
+	platformhttp.WriteData(w, http.StatusCreated, map[string]any{"id": id})
+}

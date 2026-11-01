@@ -1,0 +1,11 @@
+{
+  "code": "IDCARD",
+  "name": "MAFC - ID Card Express 002",
+  "note": "Dự án nội bộ (owner, 2026-10-11): link thành viên mở landing form MAFC (họ tên, ngày sinh đủ 22 tuổi, CCCD, SĐT, ngày cấp, nơi cấp CCS / CTCCSQLHCVTTXH, số tiền vay) và 3 xác nhận: đồng ý chia sẻ dữ liệu tại dulieucanhan.mafc.vn, đã tải My Finance + đăng ký + xác thực NFC, đồng ý nhận cuộc gọi tư vấn. Mỗi khách là một lead mã MAFC-… (trang Lead).",
+  "report": "orders",
+  "intake": {
+    "prefix": "MAFC",
+    "color": "#F37021",
+    "form": "mafc"
+  }
+}

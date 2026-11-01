@@ -35,3 +35,9 @@ func TestDeeplinkPayloadStatus(t *testing.T) {
 		t.Fatalf("status = %q / %q", p["status"], p["status_label"])
 	}
 }
+
+func TestListStatusKey(t *testing.T) {
+	if listStatusKey("") != "-" || listStatusKey("(trống)") != "-" || listStatusKey(" APPROVED ") != "APPROVED" {
+		t.Fatal("list status key")
+	}
+}

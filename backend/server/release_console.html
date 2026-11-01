@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>[UAT] Phát hành — 3RDHub</title>
+<style>
+  :root { --bg: #f5f4fa; --card: #fff; --text: #17142b; --muted: #6b6880; --line: #e4e2ee; --accent: #6d4aff; --uat: #d97706; --prod: #0f766e; --bad: #dc2626; --ok: #16a34a; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0d0b18; --card: #17142b; --text: #f5f3ff; --muted: #a9a5c2; --line: #2c2846; } }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1000px; margin: 0 auto; padding: 24px 16px 60px; display: grid; gap: 16px; }
+  h1 { margin: 0; font-size: 22px; }
+  .sub { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; display: grid; gap: 10px; }
+  .tag { display: inline-block; padding: 2px 9px; border-radius: 999px; color: #fff; font-size: 11px; font-weight: 800; letter-spacing: .08em; }
+  .tag.uat { background: var(--uat); } .tag.prod { background: var(--prod); }
+  .builds { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .build { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: grid; gap: 2px; }
+  .build b { font-family: ui-monospace, monospace; font-size: 14px; }
+  .build small { color: var(--muted); }
+  .same { color: var(--ok); font-weight: 600; font-size: 13px; }
+  .diff { color: var(--uat); font-weight: 600; font-size: 13px; }
+  .chans { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .chan { border: 1px solid var(--line); border-radius: 14px; padding: 12px; display: grid; gap: 8px; align-content: start; }
+  .chan.off { opacity: .55; }
+  .chan label.pick { display: flex; align-items: center; gap: 8px; font-weight: 700; cursor: pointer; }
+  .chan input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
+  .field { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+  input[type=text], textarea { width: 100%; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; }
+  textarea { min-height: 120px; resize: vertical; }
+  .acts { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  button { height: 40px; padding: 0 16px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+  button.main { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  pre { margin: 0; max-height: 240px; overflow: auto; padding: 10px; border-radius: 10px; background: var(--bg); font-size: 12px; white-space: pre-wrap; }
+  .err { color: var(--bad); font-weight: 600; }
+  .muted { color: var(--muted); font-size: 13px; }
+  ul { margin: 4px 0 0; padding-left: 18px; }
+  @media (max-width: 720px) { .builds, .chans { grid-template-columns: minmax(0, 1fr); } }
+  .items { display: grid; gap: 8px; }
+  .item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
+  .item input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
+  .item small { display: block; color: var(--muted); font-size: 12.5px; }
+  .pill { padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+  .pill.on { background: rgba(22, 163, 74, .14); color: var(--ok); } .pill.off { background: rgba(107, 104, 128, .14); color: var(--muted); }
+  .item button { height: 34px; padding: 0 12px; font-size: 13px; }
+  @media (max-width: 720px) { .item { grid-template-columns: auto minmax(0, 1fr); } }
+  .ask { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 16px; background: rgba(5, 4, 15, .55); }
+  .ask[hidden] { display: none; }
+  .ask > div { max-width: 440px; display: grid; gap: 14px; padding: 18px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 20px 50px rgba(0, 0, 0, .35); }
+  .ask p { margin: 0; }
+  .ask .acts { justify-content: flex-end; }
+</style>
+</head>
+<body>
+<main>
+  <header><span class="tag uat">UAT</span> <h1 style="display:inline">Phát hành UAT → Prod</h1>
+    <p class="sub">Desktop (máy tính) và PWA (điện thoại) lên Prod riêng — chọn bên nào, ghi phiên bản và nội dung cập nhật của bên đó. API dùng chung cho cả hai.</p></header>
+  <p id="msg" class="err" hidden></p>
+  <section class="card" id="state" hidden>
+    <div class="builds">
+      <div class="build"><span><span class="tag uat">UAT</span></span><b id="b-uat">—</b><small>bản đang test</small></div>
+      <div class="build"><span><span class="tag prod">PROD</span> Desktop</span><b id="b-desk">—</b><small id="v-desk"></small><span id="s-desk"></span></div>
+      <div class="build"><span><span class="tag prod">PROD</span> PWA</span><b id="b-mob">—</b><small id="v-mob"></small><span id="s-mob"></span></div>
+    </div>
+    <div class="items"><b>Hạng mục</b>
+      <p class="muted" style="margin:0">Tích hạng mục muốn bật trên Prod trong lần áp dụng này. Hạng mục không tích vẫn tắt trên Prod: code có trong bản dựng nhưng bị ẩn. Hạng mục đã lên Prod từ trước thì bấm Bật / Tắt ngay, không cần dựng lại.</p>
+      <div id="items"></div></div>
+    <div class="chans">
+      <div class="chan" id="c-desktop"><label class="pick"><input type="checkbox" id="pick-desktop"> Áp dụng cho Desktop</label>
+        <div class="field">Phiên bản Desktop mới<input type="text" id="ver-desktop" placeholder="2.1.4"></div>
+        <div class="field">Nội dung cập nhật Desktop — mỗi dòng một ý<textarea id="notes-desktop" placeholder="Ví dụ: Trang Đơn hàng thêm bộ lọc theo AM"></textarea></div></div>
+      <div class="chan" id="c-mobile"><label class="pick"><input type="checkbox" id="pick-mobile"> Áp dụng cho PWA (điện thoại)</label>
+        <div class="field">Phiên bản PWA mới<input type="text" id="ver-mobile" placeholder="2.1.4"></div>
+        <div class="field">Nội dung cập nhật PWA — mỗi dòng một ý (Mini App cũng hiện nội dung này)<textarea id="notes-mobile" placeholder="Ví dụ: Thanh điều hướng mới, mượt hơn"></textarea></div></div>
+    </div>
+    <div class="acts">
+      <button class="main" id="promote">Áp dụng cho Prod</button>
+      <button id="copy">Làm UAT = Prod (code + dữ liệu)</button>
+      <button id="refresh">Chỉ làm mới dữ liệu UAT</button>
+      <span class="muted" id="data-from"></span>
+    </div>
+    <p class="muted" id="running"></p>
+  </section>
+  <section class="card" id="ds" hidden>
+    <div><b>App Đối soát</b> <span class="muted">doisoat.3rdvn.io.vn — phát hành riêng, không đụng HUB. Thử trên doisoat.3rdvn.io.vn/uat.</span></div>
+    <div class="builds" style="grid-template-columns: repeat(2, minmax(0, 1fr))">
+      <div class="build"><span><span class="tag uat">UAT</span> Đối soát</span><b id="ds-uat">—</b><small>bản đang test</small></div>
+      <div class="build"><span><span class="tag prod">PROD</span> Đối soát</span><b id="ds-prod">—</b><small id="ds-ver"></small><span id="ds-same"></span></div>
+    </div>
+    <div class="field">Phiên bản Đối soát mới<input type="text" id="ds-version" placeholder="1.0.0"></div>
+    <div class="field">Nội dung cập nhật Đối soát — mỗi dòng một ý<textarea id="ds-notes" placeholder="Ví dụ: Lệnh chi duyệt 2 bước, file chuyển tiền Techcombank"></textarea></div>
+    <div class="acts"><button class="main" id="ds-promote">Áp dụng Đối soát cho Prod</button></div>
+    <pre id="ds-log"></pre>
+  </section>
+  <section class="card" id="logs" hidden><b>Nhật ký</b><pre id="log"></pre></section>
+  <div class="ask" id="ask" hidden><div><p id="ask-text"></p><div class="acts"><button id="ask-no">Hủy</button><button class="main" id="ask-ok">Đồng ý</button></div></div></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id)
+let st = null
+const next = (v) => { const p = String(v || "0.0.0").split(".").map(Number); return `${p[0] || 0}.${p[1] || 0}.${(p[2] || 0) + 1}` }
+const short = (b) => (b && b.build ? b.build.slice(0, 8) : "—")
+function show(msg) { $("msg").textContent = msg; $("msg").hidden = !msg }
+async function load() {
+  try {
+    const res = await fetch("/phat-hanh/api/status", { credentials: "same-origin", cache: "no-store" })
+    const body = await res.json()
+    if (!res.ok) { show(body.error || "Không mở được"); $("state").hidden = true; return }
+    show(""); st = body; $("state").hidden = false; $("logs").hidden = false
+    $("b-uat").textContent = short(st.uat); $("b-desk").textContent = short(st.prod_desktop); $("b-mob").textContent = short(st.prod_mobile)
+    for (const [k, b, el] of [["desktop", st.prod_desktop, "desk"], ["mobile", st.prod_mobile, "mob"]]) {
+      const r = (st.release || {})[k]
+      $("v-" + el).textContent = r ? `Phiên bản ${r.version} · ${r.date.split("-").reverse().join("/")}` : ""
+      const same = st.uat && b && st.uat.build === b.build
+      $("s-" + el).className = same ? "same" : "diff"; $("s-" + el).textContent = same ? "Giống UAT" : "Khác UAT"
+      if (!$("ver-" + k).value) $("ver-" + k).value = next(r && r.version)
+    }
+    $("data-from").textContent = st.data_from ? `Dữ liệu UAT chép từ Prod lúc ${new Date(st.data_from).toLocaleString("vi-VN")}` : ""
+    $("running").textContent = st.running ? { promote: "Đang áp dụng cho Prod…", refresh: "Đang làm mới dữ liệu UAT…", copy: "Đang chép Prod sang UAT…", doisoat: "Đang áp dụng Đối soát cho Prod…" }[st.running] : ""
+    for (const id of ["promote", "copy", "refresh"]) $(id).disabled = Boolean(st.running)
+    const log = st.running === "copy" || (st.copy_log.length && !st.promote_log.length) ? st.copy_log : st.running === "refresh" ? st.refresh_log : st.promote_log
+    $("log").textContent = (log && log.length ? log : ["Chưa có gì."]).join("\n")
+    renderItems()
+    renderDoisoat()
+    syncPicks()
+  } catch (e) { show("Không kết nối được bảng phát hành") }
+}
+// In-page confirm (never the browser's confirm box).
+function ask(text, ok) {
+  return new Promise((done) => {
+    $("ask-text").textContent = text; $("ask-ok").textContent = ok; $("ask").hidden = false
+    const end = (v) => { $("ask").hidden = true; $("ask-ok").onclick = $("ask-no").onclick = null; done(v) }
+    $("ask-ok").onclick = () => end(true); $("ask-no").onclick = () => end(false)
+  })
+}
+// Hạng mục: ticked ones go on with this promote; their notes fill the notes boxes.
+const ticked = new Set()
+function renderItems() {
+  const prod = new Set(st.prod_items || [])
+  $("items").innerHTML = ""
+  for (const it of st.items || []) {
+    const row = document.createElement("label"); row.className = "item"
+    const on = prod.has(it.key)
+    row.innerHTML = `<input type="checkbox"><span><b></b><small></small></span><span class="pill ${on ? "on" : "off"}">${on ? "Đang bật trên Prod" : "Đang tắt trên Prod"}</span><button type="button">${on ? "Tắt trên Prod" : "Bật trên Prod"}</button>`
+    row.querySelector("b").textContent = it.title
+    row.querySelector("small").textContent = it.desktop || it.mobile || ""
+    const box = row.querySelector("input"); box.checked = ticked.has(it.key); box.disabled = Boolean(st.running)
+    box.onchange = () => { box.checked ? ticked.add(it.key) : ticked.delete(it.key); fillNotes(it, box.checked) }
+    const btn = row.querySelector("button"); btn.disabled = Boolean(st.running)
+    btn.onclick = async (e) => {
+      e.preventDefault()
+      if (!(await ask(`${on ? "Tắt" : "Bật"} hạng mục "${it.title}" trên Prod ngay bây giờ? Có tác dụng sau khoảng 15 giây.${on ? "" : " Chỉ có tác dụng khi bản đang chạy trên Prod đã có hạng mục này."}`, on ? "Tắt trên Prod" : "Bật trên Prod"))) return
+      try { await post("/phat-hanh/api/item", { key: it.key, on: !on }); load() } catch (err) { show(err.message) }
+    }
+    $("items").appendChild(row)
+  }
+  if (!(st.items || []).length) $("items").innerHTML = '<p class="muted">Chưa có hạng mục nào.</p>'
+}
+function renderDoisoat() {
+  const d = st.doisoat || {}; $("ds").hidden = false
+  $("ds-uat").textContent = short(d.uat); $("ds-prod").textContent = d.prod ? short(d.prod) : "chưa có"
+  const r = d.release && d.release.prod
+  $("ds-ver").textContent = r ? `Phiên bản ${r.version} · ${r.date.split("-").reverse().join("/")}` : "Chưa phát hành lần nào"
+  const same = d.uat && d.prod && d.uat.build === d.prod.build
+  $("ds-same").className = same ? "same" : "diff"; $("ds-same").textContent = d.prod ? (same ? "Giống UAT" : "Khác UAT") : ""
+  if (!$("ds-version").value) $("ds-version").value = r ? next(r.version) : "1.0.0"
+  $("ds-log").textContent = (d.log && d.log.length ? d.log : ["Chưa có gì."]).join("\n")
+  $("ds-promote").disabled = Boolean(st.running) || !d.uat
+}
+$("ds-promote").onclick = async () => {
+  const notes = $("ds-notes").value.split("\n").map((s) => s.trim()).filter(Boolean)
+  if (!notes.length) return show("Đối soát: ghi nội dung cập nhật")
+  const version = $("ds-version").value.trim()
+  if (!(await ask(`Áp dụng bản UAT của app Đối soát cho Prod, phiên bản ${version}? Chỉ doisoat.3rdvn.io.vn khởi động lại vài giây; HUB không bị đụng.`, "Áp dụng Đối soát cho Prod"))) return
+  try { await post("/phat-hanh/api/doisoat/promote", { version, notes }); $("ds-notes").value = ""; $("ds-version").value = ""; show(""); load() } catch (e) { show(e.message) }
+}
+function fillNotes(it, add) {
+  for (const k of ["desktop", "mobile"]) {
+    const note = it[k]; if (!note) continue
+    const lines = $("notes-" + k).value.split("\n").map((s) => s.trim()).filter(Boolean).filter((l) => l !== note)
+    if (add) { lines.push(note); $("pick-" + k).checked = true }
+    $("notes-" + k).value = lines.join("\n")
+  }
+  syncPicks()
+}
+function syncPicks() { for (const k of ["desktop", "mobile"]) $("c-" + k).classList.toggle("off", !$("pick-" + k).checked) }
+for (const k of ["desktop", "mobile"]) $("pick-" + k).addEventListener("change", syncPicks)
+async function post(path, body) {
+  const res = await fetch(path, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) })
+  const out = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(out.error || "Không chạy được")
+}
+$("promote").onclick = async () => {
+  const body = {}
+  for (const k of ["desktop", "mobile"]) {
+    if (!$("pick-" + k).checked) continue
+    const notes = $("notes-" + k).value.split("\n").map((s) => s.trim()).filter(Boolean)
+    if (!notes.length) return show(`${k === "desktop" ? "Desktop" : "PWA"}: ghi nội dung cập nhật`)
+    body[k] = { version: $("ver-" + k).value.trim(), notes }
+  }
+  if (!body.desktop && !body.mobile) return show("Chọn Desktop và/hoặc PWA")
+  body.items = [...ticked]
+  const what = [body.desktop && `Desktop ${body.desktop.version}`, body.mobile && `PWA ${body.mobile.version}`].filter(Boolean).join(" và ")
+  const names = (st.items || []).filter((it) => ticked.has(it.key)).map((it) => it.title)
+  if (!(await ask(`Áp dụng bản UAT cho Prod: ${what}. Hạng mục bật: ${names.length ? names.join(", ") : "không bật hạng mục mới nào"}. Prod khởi động lại khoảng 10 giây, người đang dùng sẽ thấy màn "Cập nhật ngay".`, "Áp dụng cho Prod"))) return
+  try { await post("/phat-hanh/api/promote", body); for (const k of ["desktop", "mobile"]) { $("notes-" + k).value = ""; $("ver-" + k).value = ""; $("pick-" + k).checked = false }; ticked.clear(); show(""); load() } catch (e) { show(e.message) }
+}
+$("copy").onclick = async () => {
+  if (!(await ask("Làm UAT giống hệt Prod (code Desktop đang chạy + dữ liệu mới nhất)? Mọi thứ đang thử trên UAT sẽ mất. UAT tạm dừng khoảng 1 phút.", "Làm UAT = Prod"))) return
+  try { await post("/phat-hanh/api/copy"); load() } catch (e) { show(e.message) }
+}
+$("refresh").onclick = async () => {
+  if (!(await ask("Thay dữ liệu UAT bằng bản sao mới từ Prod (code giữ nguyên)? UAT tạm dừng khoảng 1 phút.", "Làm mới dữ liệu"))) return
+  try { await post("/phat-hanh/api/refresh"); load() } catch (e) { show(e.message) }
+}
+load()
+setInterval(load, 4000)
+</script>
+</body>
+</html>

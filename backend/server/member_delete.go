@@ -3,8 +3,6 @@ package server
 import (
 	"context"
 	"net/http"
-	"os"
-	"path/filepath"
 
 	"github.com/google/uuid"
 
@@ -194,7 +192,7 @@ func (s *Server) forgetMember(ctx context.Context, tenant, member, user uuid.UUI
 	if k, found, _ := l.KYC(ctx, user); found {
 		for _, name := range k.files {
 			if name != "" {
-				_ = os.Remove(filepath.Join(s.kycDir(), name))
+				s.deleteFile(ctx, areaKYC, name)
 			}
 		}
 	}
@@ -207,7 +205,7 @@ func (s *Server) forgetMember(ctx context.Context, tenant, member, user uuid.UUI
 		_, _ = l.db.ExecContext(ctx, q, u)
 	}
 	_, _ = l.db.ExecContext(ctx, `DELETE FROM signup_pending WHERE email = ?`, email)
-	_ = os.Remove(s.avatarPath(user))
+	s.deleteFile(ctx, areaAvatars, user.String()+".jpg")
 }
 
 // setMemberAccess: PUT /publishers/{id}/access {locked} — lock or unlock the login. Locking ends every open

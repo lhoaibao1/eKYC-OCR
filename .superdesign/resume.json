@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "targets": {
+    "doisoat-login": {
+      "route": "/auth/reconcile",
+      "projectId": "161d4a95-fac3-48e6-b176-27f0e3787a1c",
+      "baselineDraftId": null,
+      "activeDraftId": null,
+      "candidates": {"night": "20d87052-390f-4a97-9bb5-c8b8e6645fe0", "light": "81c493ce-6c52-4c2e-8164-56d4d1c50350"},
+      "brandAssets": {
+        "logo": {"assetKey": "brand-3rdhub-logo.svg", "url": "https://vgbujcuwptvheqijyjbe.supabase.co/storage/v1/object/public/hmac-uploads/projects/161d4a95-fac3-48e6-b176-27f0e3787a1c/brand-assets/brand-3rdhub-logo.svg/favicon.svg"},
+        "bct": {"assetKey": "brand-bct-da-thong-bao.png", "url": "https://vgbujcuwptvheqijyjbe.supabase.co/storage/v1/object/public/hmac-uploads/projects/161d4a95-fac3-48e6-b176-27f0e3787a1c/brand-assets/brand-bct-da-thong-bao.png/bct.png"}
+      },
+      "contextFiles": ["frontend/pages/auth/reconcile.vue", "frontend/components/auth/SocialButtons.vue", ".superdesign/design-system.md"],
+      "note": "Generation blocked (out of credits) 2026-10-31; both candidates authored by Claude and imported. No pixel baseline."
+    }
+  }
+}

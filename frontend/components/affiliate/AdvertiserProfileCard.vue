@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useQuery, useQueryClient } from "@tanstack/vue-query"
 import { normalizeImage } from "~/lib/image/normalize"
-import { Building2, ImagePlus, KeyRound, Save, Trash2, UserRound } from "lucide-vue-next"
+import { Building2, ImagePlus, KeyRound, Plus, Save, Trash2, UserRound, X } from "lucide-vue-next"
 import { api } from "~/lib/api/client"
 import { errorMessage } from "~/lib/feedback"
 import { toast } from "~/stores/toast"
@@ -9,9 +9,12 @@ import { toast } from "~/stores/toast"
 // The partner's details (company, address, their AM and contacts, logo) and the API key used to connect to them.
 // The key is write-only: once saved only its last four characters are shown.
 const props = defineProps<{ id: string }>()
+// The partner's AMs (owner, 2026-10-22: usually 2–3 people): a list, the first one also fills the old am_* fields.
+type AM = { name: string; role: string; phone: string; email: string; zalo: string }
+const blankAM = (): AM => ({ name: "", role: "", phone: "", email: "", zalo: "" })
 type Profile = {
   company_name: string; tax_code: string; address: string; website: string
-  am_name: string; am_phone: string; am_email: string; am_zalo: string
+  am_name: string; am_phone: string; am_email: string; am_zalo: string; ams?: AM[]
   logo_url: string; api_url: string; api_pub_id: string; api_auth: string; has_api_key: boolean; api_key_tail: string; note: string
 }
 const { can } = useAccess()
@@ -19,10 +22,11 @@ const manage = computed(() => can("advertisers.manage"))
 const client = useQueryClient()
 const key = computed(() => ["/api/v1/advertisers", props.id, "profile"])
 const query = useQuery({ queryKey: key, queryFn: () => api<{ data: Profile }>(`/api/v1/advertisers/${props.id}/profile`) })
-const form = reactive({ company_name: "", tax_code: "", address: "", website: "", am_name: "", am_phone: "", am_email: "", am_zalo: "", api_url: "", api_pub_id: "", api_auth: "", note: "" })
+const form = reactive({ company_name: "", tax_code: "", address: "", website: "", am_name: "", am_phone: "", am_email: "", am_zalo: "", api_url: "", api_pub_id: "", api_auth: "", note: "", ams: [blankAM()] as AM[] })
 const authModes = [
   { value: "", label: "Chưa chọn" },
   { value: "query:token", label: "Trên đường dẫn (?token=…)" },
+  { value: "query:token_private", label: "Trên đường dẫn (?token_private=…) · Ecomobi" },
   { value: "query:api-key", label: "Trên đường dẫn (?api-key=…), Scaleo / Dinos" },
   { value: "header:x-api-key", label: "Header x-api-key" },
   { value: "header:authorization-token", label: "Header Authorization: Token …" },
@@ -30,7 +34,7 @@ const authModes = [
   { value: "unknown", label: "Chưa rõ — chờ tài liệu đối tác" },
 ]
 const apiKey = ref("")
-watch(() => query.data.value?.data, (p) => { if (p) Object.assign(form, { ...p }) }, { immediate: true })
+watch(() => query.data.value?.data, (p) => { if (p) Object.assign(form, { ...p, ams: p.ams?.length ? p.ams.map((a) => ({ ...blankAM(), ...a })) : [blankAM()] }) }, { immediate: true })
 const p = computed(() => query.data.value?.data)
 
 const busy = ref(false)
@@ -48,8 +52,8 @@ async function save(extra: Record<string, unknown> = {}) {
     busy.value = false
   }
 }
-function clearKey() {
-  if (window.confirm("Gỡ API key của Advertiser này? Kết nối sẽ ngừng.")) save({ clear_api_key: true })
+async function clearKey() {
+  if ((await askConfirm({ kind: "delete", title: "Gỡ API key của Advertiser này? Kết nối sẽ ngừng.", ok: "Gỡ key" }))) save({ clear_api_key: true })
 }
 async function uploadLogo(event: Event) {
   const input = event.target as HTMLInputElement
@@ -99,13 +103,18 @@ async function removeLogo() {
 
     <section class="nova-card adv__card">
       <h3><UserRound :size="17" /> AM phụ trách (phía Advertiser)</h3>
-      <div class="adv__grid">
-        <Field label="Tên AM"><Input v-model="form.am_name" :disabled="!manage" /></Field>
-        <Field label="Số điện thoại"><Input v-model="form.am_phone" inputmode="tel" :disabled="!manage" /></Field>
-        <Field label="Email"><Input v-model="form.am_email" type="email" :disabled="!manage" /></Field>
-        <Field label="Zalo / Telegram"><Input v-model="form.am_zalo" :disabled="!manage" /></Field>
-        <Field label="Ghi chú" class="adv__span"><Textarea v-model="form.note" rows="2" :disabled="!manage" /></Field>
+      <div v-for="(a, i) in form.ams" :key="i" class="adv__am">
+        <div class="adv__am-head"><b>AM {{ i + 1 }}</b><button v-if="manage && form.ams.length > 1" type="button" class="adv__am-x" :aria-label="`Bỏ AM ${i + 1}`" @click="form.ams.splice(i, 1)"><X :size="15" /> Bỏ</button></div>
+        <div class="adv__grid">
+          <Field label="Họ tên"><Input v-model="a.name" :disabled="!manage" /></Field>
+          <Field label="Phụ trách"><Input v-model="a.role" placeholder="VD: AM chính, đối soát, kỹ thuật" :disabled="!manage" /></Field>
+          <Field label="Số điện thoại"><Input v-model="a.phone" inputmode="tel" :disabled="!manage" /></Field>
+          <Field label="Email"><Input v-model="a.email" type="email" :disabled="!manage" /></Field>
+          <Field label="Zalo / Telegram"><Input v-model="a.zalo" :disabled="!manage" /></Field>
+        </div>
       </div>
+      <button v-if="manage && form.ams.length < 10" type="button" class="adv__am-add" @click="form.ams.push(blankAM())"><Plus :size="15" /> Thêm AM</button>
+      <Field label="Ghi chú"><Textarea v-model="form.note" rows="2" :disabled="!manage" /></Field>
     </section>
 
     <section v-if="manage" class="nova-card adv__card">
@@ -122,12 +131,17 @@ async function removeLogo() {
       <button v-if="p?.has_api_key" type="button" class="adv__btn adv__btn--danger" :disabled="busy" @click="clearKey"><Trash2 :size="14" /> Gỡ API key</button>
     </section>
 
-    <div v-if="manage"><Button type="button" :disabled="busy" @click="save()"><Save :size="15" /> {{ busy ? "Đang lưu…" : "Lưu thông tin" }}</Button></div>
+    <div v-if="manage"><Button type="button" :disabled="busy" @click="save()"><Save :size="15" /> {{ "Lưu thông tin" }}</Button></div>
   </div>
 </template>
 <style scoped>
 .adv { display: grid; gap: 14px; }
 .adv__card { display: grid; gap: 12px; }
+.adv__am { display: grid; gap: 8px; padding: 12px; border-radius: 14px; border: 1px solid var(--hub-line, var(--color-border-default)); }
+.adv__am-head { display: flex; align-items: center; justify-content: space-between; font-size: .86rem; }
+.adv__am-x { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border: 0; border-radius: 8px; background: transparent; color: #dc2626; font: inherit; font-size: .82rem; cursor: pointer; }
+.adv__am-add { justify-self: start; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; border-radius: 9px; border: 1px dashed var(--hub-line, var(--color-border-default)); background: transparent; color: inherit; font: inherit; font-size: .86rem; font-weight: 600; cursor: pointer; }
+.adv__am-add:hover { border-color: var(--hub-accent, #6d4aff); color: var(--hub-accent, #6d4aff); }
 .adv__card h3 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 1rem; font-weight: 600; color: inherit; }
 .adv :deep(svg) { display: inline-block !important; }
 .adv__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }

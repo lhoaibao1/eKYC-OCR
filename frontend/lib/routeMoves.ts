@@ -17,6 +17,7 @@ export const routeMoves: [from: string, to: string][] = [
   ["/ledger", "/payment/ledger"],
   ["/publishers", "/user_manager/members"],
   ["/groups", "/user_manager/groups"],
+  ["/contracts", "/user_manager/contracts"],
   ["/kyc", "/setting/kyc"],
   ["/access", "/setting/access"],
   ["/security", "/setting/security"],
@@ -24,6 +25,7 @@ export const routeMoves: [from: string, to: string][] = [
   ["/settings/security", "/setting/security"],
   ["/appearance", "/setting/appearance"],
   ["/settings", "/setting"],
+  ["/account/api-key", "/integration"], // the old personal API key page; keys now live in Tích hợp API (2026-10-19)
 ]
 
 /** The new address for an old one (same tail, query kept by the caller), or null when it did not move. */

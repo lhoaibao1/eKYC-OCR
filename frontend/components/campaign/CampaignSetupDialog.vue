@@ -84,12 +84,6 @@ function amountOf(s: Side) {
 function sideSpec(s: Side) {
   return s.model === "percent" ? { model: "percent", rate_bps: Math.round(amountOf(s) * 100) } : { model: "fixed", fixed_minor: Math.round(amountOf(s)) }
 }
-const margin = computed(() => {
-  if (form.adv.model !== form.pub.model || (!form.adv.amount && !form.pub.amount)) return ""
-  const d = amountOf(form.adv) - amountOf(form.pub)
-  return form.adv.model === "fixed" ? `${money.format(d)} đ / đơn` : `${money.format(d)} % giá trị đơn`
-})
-const marginBad = computed(() => margin.value.startsWith("-"))
 
 // The campaign's own code (owner, 2026-10-02): typed when it is created, used in its address instead of the system
 // id. Upper case letters without accents, digits, - and _.
@@ -142,7 +136,7 @@ async function save() {
       original = JSON.stringify(form)
       open.value = false
       emit("saved", res.data.id)
-      await navigateTo({ path: `/partner/projects/${encodeURIComponent(form.code)}`, query: { tab: "postback" } })
+      await navigateTo({ path: `/campaigns/${encodeURIComponent(form.code)}`, query: { tab: "postback" } })
     }
   } catch (err) {
     toast({ tone: "error", title: errorMessage(err, "Không lưu được chiến dịch") })
@@ -165,7 +159,7 @@ async function save() {
           </Field>
           <Field v-else label="Dự án">
             <Combobox v-model="form.project_id" :options="projectOptions" placeholder="Chọn dự án" :disabled="editing" />
-            <small v-if="projects.isSuccess.value && !projectOptions.length" class="csd__hint">Chưa có dự án. <NuxtLink to="/partner/projects" class="csd__a">Tạo dự án</NuxtLink> trước.</small>
+            <small v-if="projects.isSuccess.value && !projectOptions.length" class="csd__hint">Chưa có dự án.</small>
           </Field>
           <Field label="Tên dự án / chiến dịch"><Input v-model="form.name" placeholder="VD: SFinance – Vay tiêu dùng" /></Field>
           <Field label="Mã chiến dịch *">
@@ -217,15 +211,9 @@ async function save() {
               <Select v-model="form.adv.model" :options="[{ value: 'fixed', label: 'đ / đơn' }, { value: 'percent', label: '% giá trị đơn' }]" placeholder="" />
             </div>
           </Field>
-          <Field label="Trả Publisher (không bắt buộc)">
-            <div class="csd__money">
-              <Input v-model="form.pub.amount" inputmode="decimal" :placeholder="form.pub.model === 'fixed' ? '100000' : '7'" />
-              <Select v-model="form.pub.model" :options="[{ value: 'fixed', label: 'đ / đơn' }, { value: 'percent', label: '% giá trị đơn' }]" placeholder="" />
-            </div>
-          </Field>
         </div>
-        <p v-if="!advanced" class="csd__hint">Đối tác trả theo nhiều mốc (theo doanh số hoặc số lượng CPS/CPA/CPL)? Nhập mức cơ bản ở đây, bảng mốc đặt ở tab <b>Doanh thu &amp; đối soát</b> của dự án. Phần trả Publisher để trống được, đặt sau.</p>
-        <p v-if="!advanced && margin && form.pub.amount" class="csd__margin" :class="{ bad: marginBad }">Còn lại cho hệ thống: <b>{{ margin }}</b></p>
+        <p v-if="!advanced" class="csd__hint">Đối tác trả theo nhiều mốc (theo doanh số hoặc số lượng CPS/CPA/CPL)? Nhập mức cơ bản ở đây, bảng mốc đặt ở tab <b>Doanh thu &amp; đối soát</b>.</p>
+        <p class="csd__hint">Hoa hồng trả Publisher đặt ở <b>Bảng hoa hồng</b> của chiến dịch (tab Thông tin chiến dịch → Sửa nội dung), theo từng phân loại. Giá riêng cho từng người ở Tài chính → Khoán hoa hồng.</p>
       </section>
 
       <section class="csd__step">
@@ -239,7 +227,7 @@ async function save() {
 
       <div class="csd__foot">
         <span />
-        <Button type="submit" :disabled="saving">{{ saving ? "Đang lưu…" : editing ? "Lưu cài đặt" : "Tạo & cấu hình postback" }}</Button>
+        <Button type="submit" :disabled="saving">{{ editing ? "Lưu cài đặt" : "Tạo & cấu hình postback" }}</Button>
       </div>
     </form>
   </FormDialog>
@@ -273,8 +261,6 @@ async function save() {
 .csd__preview p { margin: 0; font-size: .8rem; color: var(--hub-muted, var(--color-body-subtle)); }
 .csd__preview code, .csd__code code { font-size: .8rem; word-break: break-all; }
 .csd__money { display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 8px; }
-.csd__margin { margin: 0; font-size: .88rem; color: #15803d; }
-.csd__margin.bad { color: #dc2626; }
 .csd__foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .csd__ghost { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border: 1px solid var(--color-border-default); border-radius: 999px; background: transparent; color: inherit; font: inherit; font-size: .84rem; cursor: pointer; }
 .csd__lead { margin: 0; font-size: .92rem; line-height: 1.55; }

@@ -109,7 +109,7 @@ async function save() {
       </section>
       <Alert v-if="error" tone="danger" :title="error" />
       <div class="pub-foot">
-        <Button type="submit" :disabled="saving || !dirty">{{ saving ? "Đang lưu…" : "Lưu thay đổi" }}</Button>
+        <Button type="submit" :disabled="saving || !dirty">{{ "Lưu thay đổi" }}</Button>
         <button type="button" class="pub-remove" @click="dangerOpen = true"><Trash2 :size="15" /> Khóa / xóa thành viên</button>
       </div>
     </form>

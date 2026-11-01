@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# "Làm mới dữ liệu UAT từ Prod" (backend/server/uat.go; also run once to set UAT up): UAT's database becomes a copy
+# of Prod's, and its SQLite + files a copy of Prod's data folder. UAT stops for the copy. Log: data/refresh.log.
+set -euo pipefail
+REPO=/opt/3rdvn-affiliate-saas
+UAT=/opt/3rdvn-uat
+mkdir -p "$UAT/data"
+exec > "$UAT/data/refresh.log" 2>&1
+echo "$(date '+%F %T') làm mới dữ liệu UAT từ Prod (bởi ${HUB_BY:-?})"
+PROD_DB=$(grep '^DATABASE_URL=' "$REPO/.env" | cut -d= -f2-)
+UAT_DB=$(grep '^DATABASE_URL=' "$UAT/.env" | cut -d= -f2-)
+UAT_NAME=$(echo "$UAT_DB" | sed -E 's#.*/([^/?]+)(\?.*)?$#\1#')
+[ "$UAT_NAME" = hub_uat ] || { echo "LỖI: UAT phải dùng database hub_uat (đang là $UAT_NAME)"; exit 1; }
+systemctl stop 3rdvn-uat-api.service || true
+echo "- chép database"
+sudo -u postgres dropdb --if-exists hub_uat
+sudo -u postgres createdb -O affiliate_saas hub_uat
+pg_dump "$PROD_DB" --no-owner --no-privileges | psql -q -v ON_ERROR_STOP=1 "$UAT_DB" >/dev/null
+echo "- chép file (ảnh thương hiệu, chiến dịch, định danh, hợp đồng)"
+rsync -a --delete --exclude 'hub.sqlite*' --exclude 'backup*' --exclude 'diagnostics' --exclude '*.log' --exclude '.web-version' --exclude 'redis' --exclude 'qdrant' "$REPO/data/" "$UAT/data/"
+echo "- chép SQLite"
+python3 -c "import sqlite3; s=sqlite3.connect('$REPO/data/hub.sqlite'); d=sqlite3.connect('$UAT/data/hub.sqlite.new'); s.backup(d); d.close(); s.close()"
+mv "$UAT/data/hub.sqlite.new" "$UAT/data/hub.sqlite"
+rm -f "$UAT/data/hub.sqlite-wal" "$UAT/data/hub.sqlite-shm"
+echo "- khóa gửi ra ngoài trong bản sao (push, Zalo bot, email)"
+python3 -c "import sqlite3; c=sqlite3.connect('$UAT/data/hub.sqlite'); c.execute(\"DELETE FROM tenant_setting WHERE key IN ('zalo_bot','smtp_config','smtp_profiles','smtp_routes')\"); c.commit()"
+# Zalo OA: UAT keeps which OA it is (its chat link for the website), never the tokens or the app secret — spending
+# Prod's single-use refresh token here would cut Prod off (backend/server/zalo_oa.go).
+python3 -c "
+import json, sqlite3
+c = sqlite3.connect('$UAT/data/hub.sqlite')
+for t, v in c.execute(\"SELECT tenant_id, value FROM tenant_setting WHERE key = 'zalo_oa'\").fetchall():
+    d = json.loads(v)
+    c.execute(\"UPDATE tenant_setting SET value = ? WHERE tenant_id = ? AND key = 'zalo_oa'\", (json.dumps({k: d.get(k, '') for k in ('app_id', 'oa_id', 'oa_name')}), t))
+c.commit()"
+psql -q "$UAT_DB" -c "DELETE FROM push_subscriptions" >/dev/null
+systemctl start 3rdvn-uat-api.service || echo "(UAT API chưa có bản dựng — chạy scripts/deploy-uat)"
+for _ in $(seq 1 40); do
+  [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3411/healthz || true)" = 200 ] && break
+  sleep 1
+done
+echo "done $(date -Iseconds)"

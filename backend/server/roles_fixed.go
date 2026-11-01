@@ -32,30 +32,42 @@ var fixedRoles = []fixedRole{
 		"advertisers.read", "advertisers.manage", "projects.read", "projects.manage", "campaigns.read", "campaigns.manage",
 		"publishers.read", "publishers.manage", "tracking.manage", "postback.manage", "integrations.manage",
 		"clicks.read", "conversions.read", "leads.read", "reports.read", "finance.read", "members.read", "notifications.read",
+		"fe_leads.read",
 	}},
 	{Code: "hod", Name: "HOD", Scope: "DEPARTMENT", Perms: []string{
 		"advertisers.read", "projects.read", "campaigns.read", "campaigns.manage", "publishers.read", "publishers.manage",
 		"tracking.manage", "clicks.read", "conversions.read", "leads.read", "reports.read", "members.read", "notifications.read",
 		"commission.split",
+		"fe_leads.read",
 	}},
 	{Code: "am", Name: "AM", Scope: "TEAM", Perms: []string{
 		"advertisers.read", "projects.read", "campaigns.read", "campaigns.manage", "publishers.read", "publishers.manage",
 		"tracking.manage", "clicks.read", "conversions.read", "leads.read", "reports.read", "notifications.read",
 		"commission.split",
+		"fe_leads.read",
 	}},
 	{Code: "team_lead", Name: "TeamLead", Scope: "TEAM", Perms: []string{
 		"campaigns.read", "publishers.read", "publishers.manage", "tracking.manage", "clicks.read", "conversions.read",
 		"leads.read", "reports.read", "members.read", "notifications.read", "commission.split",
+		"fe_leads.read",
 	}},
 	{Code: "publisher", Name: "Publisher", Scope: "SELF", Perms: []string{
 		"campaigns.read", "tracking.manage", "clicks.read", "conversions.read", "reports.read", "notifications.read",
+		"fe_leads.read",
 	}},
 	{Code: "dsa", Name: "DSA", Scope: "SELF", Perms: []string{
 		"campaigns.read", "publishers.read", "tracking.manage", "clicks.read", "conversions.read", "leads.read",
 		"reports.read", "notifications.read",
+		"fe_leads.read",
 	}},
 	{Code: "tsa", Name: "TSA", Scope: "SELF", Perms: []string{
 		"campaigns.read", "publishers.read", "conversions.read", "leads.read", "reports.read", "notifications.read",
+		"fe_leads.read",
+	}},
+	// An outside system that works as a member and pulls its orders from HUB (owner, 2026-10-19): only this role
+	// gets Tích hợp API — API keys, postbacks, the API document (partner_api.go). Its own orders by default.
+	{Code: "partner", Name: "Partner", Scope: "SELF", Perms: []string{
+		"campaigns.read", "tracking.manage", "clicks.read", "conversions.read", "reports.read", "notifications.read",
 	}},
 	// A partner company's own staff (owner, 2026-10-03): their advertiser's projects only (advertiser_role.go).
 	// Reading and lost-order tickets by default; lead processing only when an admin adds leads.read / leads.manage.
@@ -63,15 +75,6 @@ var fixedRoles = []fixedRole{
 		"advertisers.read", "projects.read", "campaigns.read", "clicks.read", "conversions.read", "reports.read",
 		"notifications.read", "lost_orders.manage",
 	}},
-}
-
-func fixedRoleByCode(code string) (fixedRole, bool) {
-	for _, r := range fixedRoles {
-		if r.Code == code {
-			return r, true
-		}
-	}
-	return fixedRole{}, false
 }
 
 func (l *liteDB) ensureRoleCode(ctx context.Context) error {

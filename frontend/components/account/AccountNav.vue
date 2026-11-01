@@ -9,12 +9,12 @@ const all = [
   { label: "Hợp đồng", to: "/account/contract" },
   { label: "Mật khẩu", to: "/account/password" },
   { label: "Đăng nhập liên kết", to: "/account/sign-in" },
-  { label: "Giới thiệu", to: "/account/referral" },
-  { label: "API key", to: "/account/api-key" },
+  { label: "Mời CTV", to: "/account/referral" },
   { label: "Giao diện", to: "/account/appearance" },
   { label: "Thông báo Zalo", to: "/account/zalo" },
 ]
-const items = computed(() => all.filter((i) => i.to !== "/account/referral" || tenant.context?.can_refer))
+const contract = useContractOn()
+const items = computed(() => all.filter((i) => (i.to !== "/account/referral" || tenant.context?.can_refer) && (i.to !== "/account/contract" || contract.on.value)))
 function on(path: string) {
   return route.path === path
 }
@@ -28,4 +28,8 @@ function on(path: string) {
 .account-nav { display: flex; flex-wrap: wrap; gap: 8px; }
 .account-nav a { padding: 6px 10px; border-radius: 999px; border: 1px solid var(--color-border-default); color: inherit; text-decoration: none; font-size: 13px; }
 .account-nav__on { background: var(--color-brand); color: #fff !important; border-color: transparent; }
+</style>
+<style>
+/* Phones move between account pages from the "Tôi" tab and the back button. */
+@media (max-width: 767px) { .account-nav { display: none !important; } }
 </style>

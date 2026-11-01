@@ -54,13 +54,18 @@ async function unlink(name: Name) {
   }
 }
 const when = (iso: string) => new Date(iso).toLocaleDateString("vi-VN")
+const phone = usePhone() // concept M7 (2026-10-11)
 </script>
 <template>
-  <div class="grid gap-4">
-    <PageHeader eyebrow="Tài khoản" title="Đăng nhập liên kết" description="Nối tài khoản Google, Microsoft hoặc Zalo để đăng nhập không cần mật khẩu. Zalo phải liên kết ở đây trước rồi mới đăng nhập bằng Zalo được." />
-    <AccountNav />
-    <LoadingState v-if="query.isPending.value" />
-    <section v-else class="nova-card link-list">
+  <div :class="phone ? 'mx-page' : 'grid gap-4'">
+    <MxHero v-if="phone" title="Đăng nhập liên kết" sub="Đăng nhập không cần mật khẩu" fallback="/account" />
+    <template v-else>
+      <PageHeader eyebrow="Tài khoản" title="Đăng nhập liên kết" description="Nối tài khoản Google, Microsoft hoặc Zalo để đăng nhập không cần mật khẩu. Zalo phải liên kết ở đây trước rồi mới đăng nhập bằng Zalo được." />
+      <AccountNav />
+    </template>
+    <div :class="phone ? 'mx-body' : 'contents'">
+    <LoadingState v-if="query.isPending.value && !phone" />
+    <section v-else-if="!query.isPending.value" :class="phone ? 'mx-card link-list' : 'nova-card link-list'">
       <div v-for="row in rows" :key="row.name" class="link-row">
         <span class="link-logo">
           <svg v-if="row.name === 'google'" viewBox="0 0 48 48" width="20" height="20" aria-hidden="true">
@@ -88,6 +93,8 @@ const when = (iso: string) => new Date(iso).toLocaleDateString("vi-VN")
         <button v-else type="button" class="link-btn link-btn--primary" :disabled="!row.enabled" @click="link(row.name)">Liên kết</button>
       </div>
     </section>
+    <p v-if="phone" class="mx-note">Zalo phải liên kết ở đây trước rồi mới đăng nhập bằng Zalo được. Giữ ít nhất một cách đăng nhập (mật khẩu hoặc tài khoản liên kết).</p>
+    </div>
   </div>
 </template>
 <style scoped>
@@ -95,7 +102,9 @@ const when = (iso: string) => new Date(iso).toLocaleDateString("vi-VN")
 .link-row { display: flex; align-items: center; gap: 14px; padding: 12px 6px; }
 .link-row + .link-row { border-top: 1px solid var(--hub-line, var(--color-border-default)); }
 .link-logo { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 11px; background: #fff; border: 1px solid var(--hub-line, var(--color-border-default)); }
-.link-text { display: grid; gap: 2px; min-width: 0; }
+.link-text { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.link-text small { overflow-wrap: anywhere; }
+.contents { display: contents; }
 .link-text small { color: var(--hub-muted, var(--color-body-subtle)); }
 .link-btn { margin-left: auto; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--hub-line, var(--color-border-default)); background: transparent; color: inherit; cursor: pointer; font-size: .86rem; }
 .link-btn--primary { border-color: transparent; background: var(--hub-accent, var(--color-brand)); color: #fff; }

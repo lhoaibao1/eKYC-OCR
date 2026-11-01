@@ -65,6 +65,10 @@ func (l *liteDB) MemberByReferral(ctx context.Context, tenant uuid.UUID, code st
 	if err := l.ensureReferral(ctx); err != nil {
 		return uuid.Nil, false, err
 	}
+	// An invite link's code (member_invite.go) first: it names one TeamLead / AM and cannot be mistyped.
+	if id, found, err := l.memberByInvite(ctx, tenant, code); err != nil || found {
+		return id, found, err
+	}
 	var raw string
 	err := l.db.QueryRowContext(ctx, `
 SELECT c.tenant_user_id FROM member_referral_code c
@@ -253,12 +257,18 @@ func (s *Server) myReferral(w http.ResponseWriter, r *http.Request) {
 		manager = map[string]string{"name": names[mgr].Name, "email": names[mgr].Email}
 	}
 	cfg, _ := s.signupConfig(ctx)
+	// The link carries the member's invite code, not the employee code (owner, 2026-10-28: link mời CTV).
+	invite, err := s.lite.InviteToken(ctx, tenant, member, false)
+	if err != nil {
+		writeInternal(w, r, err)
+		return
+	}
 	link := ""
 	if cfg.PublicURL != "" && cfg.TenantID == tenant.String() {
-		link = cfg.PublicURL + "/signup?ref=" + code
+		link = cfg.PublicURL + "/signup?ref=" + invite
 	}
 	platformhttp.WriteData(w, http.StatusOK, map[string]any{
-		"code": code, "link": link, "manager": manager, "referred": people, "signup_open": cfg.Enabled, "can_refer": s.lite.canRefer(ctx, member),
+		"code": code, "invite": invite, "link": link, "manager": manager, "referred": people, "signup_open": cfg.Enabled, "can_refer": s.lite.canRefer(ctx, member),
 	})
 }
 
@@ -268,7 +278,7 @@ func (s *Server) myReferral(w http.ResponseWriter, r *http.Request) {
 // managerRoleFor is the role a member's direct manager must hold ("" when the role has no manager).
 func managerRoleFor(roleCode string) string {
 	switch roleCode {
-	case "publisher", "dsa", "tsa":
+	case "publisher", "dsa", "tsa", "partner":
 		return "team_lead"
 	case "team_lead":
 		return "am"
@@ -304,6 +314,23 @@ func (l *liteDB) ClearManager(ctx context.Context, member uuid.UUID) error {
 }
 
 var errWrongManager = errors.New("wrong manager for this role")
+
+// defaultManager: who manages a new member when the form names nobody (owner, 2026-10-28: "user tạo người dùng mới
+// là mất luôn TL lẫn AM … AM tạo k auto luôn mà chuyển về k có ai") — the TeamLead / AM / HOD who is creating them
+// when that fits the new role, else the head of the team they were put in. uuid.Nil when neither fits.
+func (s *Server) defaultManager(r *http.Request, tenant uuid.UUID, roleCode string, group memberGroup) uuid.UUID {
+	ctx := r.Context()
+	if uid, ok := platformhttp.UserID(ctx); ok {
+		var me uuid.UUID
+		if s.pool.QueryRow(ctx, `SELECT id FROM tenant_users WHERE tenant_id = $1 AND user_id = $2`, tenant, uid).Scan(&me) == nil && managerFits(roleCode, s.lite.memberRoleCode(ctx, me)) {
+			return me
+		}
+	}
+	if head, err := uuid.Parse(group.ManagerID); err == nil && managerFits(roleCode, s.lite.memberRoleCode(ctx, head)) {
+		return head
+	}
+	return uuid.Nil
+}
 
 // checkManager validates that manager (a tenant_user_id, may be "") fits a member with roleCode.
 func (s *Server) checkManager(ctx context.Context, tenant uuid.UUID, roleCode, manager string) (uuid.UUID, error) {

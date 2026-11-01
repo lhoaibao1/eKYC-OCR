@@ -1,6 +1,12 @@
 <script setup lang="ts">
+const ember = useEmberDock()
+import { artColors } from "~/lib/aurora"
+import { Download } from "lucide-vue-next"
 import { ChevronDown, ChevronUp } from "lucide"
 import "~/assets/offer-catalog.css"
+import { cardTags, effectChoices, highlightChoices } from "~/lib/affiliate/catalogTags"
+import CampaignTags from "~/components/campaign/CampaignTags.vue"
+import CardEffect from "~/components/campaign/CardEffect.vue"
 import { normalizeImage } from "~/lib/image/normalize"
 import { useQuery, useQueryClient } from "@tanstack/vue-query"
 import { CalendarDays, Link2, Settings2, ChevronLeft, ChevronRight, Star, ImageOff, Info, Pencil, Plus, Tag, Trash2, Upload, UserRound, Zap } from "lucide-vue-next"
@@ -10,16 +16,24 @@ import { errorMessage } from "~/lib/feedback"
 import { formatMinor } from "~/lib/format/money"
 import { blankOffer, formatCount, rateChannels, rateDraft, rateValue, toRate, type RateDraft, type OfferRate, sameCategory, offerPayout, offerPeriod, offerSections, type Industry, type OfferContent, type OfferStats } from "~/lib/affiliate/offer"
 import CampaignComments from "~/components/campaign/CampaignComments.vue"
+import CampaignManage from "~/components/campaign/CampaignManage.vue"
+import { manageTabs } from "~/lib/affiliate/campaignTabs"
 import RichEditor from "~/components/campaign/RichEditor.vue"
 import { plainToHtml } from "~/lib/richText"
 
 import { toast } from "~/stores/toast"
+import { ChevronDown as ChevronDownIcon } from "lucide-vue-next"
+import { coverColors, initials, toneVar } from "~/lib/mx"
+import { goBack } from "~/composables/useAppBack"
 import { shrinkImage } from "~/lib/image/shrink"
 import { membershipStatuses } from "~/lib/options"
 
 const openSections = ref<Record<string, boolean>>({})
 
 definePageMeta({ layout: "tenant", middleware: ["tenant"] })
+// Phone screen (approved concept H2, 2026-10-09): cover on top, a card over it, the commission in gold, stats,
+// my rates, the policies, and a sticky bar with the one action that applies (register / waiting / make a link).
+const phone = usePhone()
 const route = useRoute()
 const client = useQueryClient()
 const { can } = useAccess()
@@ -47,6 +61,8 @@ watch(row, (r) => {
   if (r?.slug && !code.byCode.value) navigateTo({ path: campaignPath(r), query: route.query, hash: route.hash }, { replace: true })
 })
 const offer = computed<OfferContent>(() => ({ ...blankOffer(), ...((row.value?.offer as OfferContent | undefined) ?? {}) }))
+// The tags and effect the admin chose for this campaign show here too, not only on its card in the list.
+const marks = computed(() => cardTags({ offer: offer.value }))
 const stats = computed(() => row.value?.stats as OfferStats | undefined)
 // Similar campaigns for the side column: same industry first, then the busiest, then the newest.
 type ListRow = Record<string, unknown> & { id?: string; name?: string; participants?: number; created_at?: string; rating?: { avg: number; count: number }; offer?: { banner_url?: string; thumb_url?: string; category?: string; commission_rates?: OfferRate[] } }
@@ -68,6 +84,11 @@ const myRates = useMyRates()
 const headline = computed(() => myRates.headline(row.value?.id, row.value?.commission, offer.value.commission_rates))
 const period = computed(() => (row.value ? offerPeriod(row.value) : ""))
 const manage = computed(() => can("campaigns.manage"))
+// Dự án gộp vào đây (owner, 2026-10-27): a manager sees the campaign's configuration as tabs next to its offer page.
+const pageTabs = [{ key: "info", label: "Thông tin chiến dịch" }, ...manageTabs]
+const wantTab = route.query.tab === "sync" || route.query.tab === "macros" ? "config" : route.query.tab
+const mtab = ref(typeof wantTab === "string" && pageTabs.some((t) => t.key === wantTab) ? wantTab : "info")
+watch(mtab, (t) => navigateTo({ query: { ...route.query, tab: t === "info" ? undefined : t } }, { replace: true }))
 // Register before making links (owner, 2026-09-30): an open campaign accepts at once, one needing approval waits
 // for an admin. Admins (who make links for others) keep the link button.
 const join = useQuery({
@@ -188,6 +209,8 @@ async function refresh() {
 }
 
 // Publisher memberships (admin only): approve or add a publisher on this campaign.
+const joinedCount = computed(() => (memberships.data.value?.data ?? []).filter((m) => m.status === "approved").length)
+const pendingCount = computed(() => (memberships.data.value?.data ?? []).filter((m) => m.status === "pending").length)
 const memberships = useQuery({
   queryKey: computed(() => ["/api/v1/campaigns", id.value, "memberships"]),
   queryFn: () => api<{ data: { publisher_id: string; status: string }[] }>(`/api/v1/campaigns/${id.value}/memberships`),
@@ -245,6 +268,8 @@ watch(editOpen, (open) => {
   rateErrors.value = []
   for (const item of offerSections) copy.sections[item.key] = copy.sections[item.key] || (item.key === "intro" ? String(row.value?.content || "") : "")
   copy.labels = copy.labels ?? []
+  copy.highlights = copy.highlights ?? []
+  copy.effect = copy.effect ?? ""
   draft.value = copy
   pristine.value = snapshot()
 })
@@ -255,6 +280,10 @@ function addRow() {
 function removeRow(index: number) {
   rateRows.value.splice(index, 1)
   rateErrors.value.splice(index, 1)
+}
+function toggleHighlight(value: string) {
+  const list = draft.value.highlights ?? []
+  draft.value.highlights = list.includes(value) ? list.filter((v) => v !== value) : [...list, value]
 }
 async function saveOffer() {
   const parsed = rateRows.value.map(toRate)
@@ -279,12 +308,78 @@ async function saveOffer() {
 }
 </script>
 <template>
-  <div v-if="error" class="grid gap-4">
+  <div v-if="row && !error && manage && mtab !== 'info'" class="cmp">
+    <NuxtLink to="/campaigns" class="cmp__back">← Chiến dịch</NuxtLink>
+    <h1 class="cmp__title">{{ row.name }} <code v-if="row.slug">{{ row.slug }}</code></h1>
+    <nav class="cmp__tabs" role="tablist">
+      <button v-for="t in pageTabs" :key="t.key" type="button" role="tab" :aria-selected="mtab === t.key" @click="mtab = t.key">{{ t.label }}</button>
+    </nav>
+    <CampaignManage :campaign="row" :tab="mtab" @changed="campaign.refetch()" />
+  </div>
+  <div v-else-if="phone && row && !error" class="au cd2">
+    <nav v-if="manage" class="cmp__tabs cmp__tabs--phone" role="tablist">
+      <button v-for="t in pageTabs" :key="t.key" type="button" role="tab" :aria-selected="mtab === t.key" @click="mtab = t.key">{{ t.label }}</button>
+    </nav>
+    <!-- Chi tiết chiến dịch, "VIP Aurora" (owner, 2026-10-24, canvas H_CampaignDetail): the campaign's picture with
+         back, category and name; what this person earns per order and the settlement cycle; the introduction, the
+         pictures to download, the commission table and the rules; Lấy link giới thiệu docked at the bottom. -->
+    <div class="au-art cd2__hero" :style="artColors(String(row.name))">
+      <img v-if="gallery[0]?.url" :src="gallery[0].url" alt="" />
+      <div class="cd2__fade" />
+      <button type="button" class="au-round cd2__back" aria-label="Quay lại" @click="goBack('/campaigns')"><ChevronLeft :size="22" :stroke-width="2.2" /></button>
+      <span v-if="joinStatus === 'approved'" class="au-st cd2__state" style="--tone: #4ade9b">Đã tham gia</span>
+      <span v-else-if="joinStatus === 'pending'" class="au-st cd2__state" style="--tone: #ffc857">Chờ duyệt</span>
+      <div class="cd2__title"><span>{{ [offer.category, advertiserName].filter(Boolean).join(" · ") || "Chiến dịch" }}</span><b>{{ row.name }}</b></div>
+    </div>
+    <div class="cd2__stats">
+      <div class="au-glass"><span class="au-muted">Hoa hồng / đơn</span><b class="au-plus">{{ headline.text }}{{ headline.unit }}</b></div>
+      <div class="au-glass"><span class="au-muted">Chu kỳ đối soát</span><b>{{ offer.settlement_cycle || period || "—" }}</b></div>
+    </div>
+    <div class="au-body cd2__body">
+      <NuxtLink :to="`/assistant?campaign=${id}`" class="au-card" style="display:flex;align-items:center;gap:10px;text-decoration:none;color:inherit"><span class="au-ico">AI</span><span>Hỏi trợ lý: cách lên đơn &amp; traffic cho chiến dịch này</span></NuxtLink>
+      <section class="au-card">
+        <h2>Giới thiệu</h2>
+        <div v-if="section('intro')" class="rich cd2__text" v-html="plainToHtml(section('intro'))" />
+        <p v-else class="au-muted">Chưa có nội dung.</p>
+      </section>
+      <section v-if="gallery.length" class="au-card">
+        <h2>Hình ảnh &amp; tài liệu</h2>
+        <div class="cd2__media">
+          <div v-for="(g, i) in gallery" :key="g.url" class="cd2__file">
+            <div class="cd2__thumb"><img :src="g.thumb || g.url" :alt="`${row.name} ${i + 1}`" loading="lazy" /></div>
+            <div class="cd2__fileline"><span>Ảnh {{ i + 1 }}</span><a :href="g.url" :download="`${String(row.name)}-${i + 1}`" target="_blank" rel="noopener" class="au-round cd2__dl" :aria-label="`Tải ảnh ${i + 1}`"><Download :size="18" /></a></div>
+          </div>
+        </div>
+      </section>
+      <section v-if="rates.length" class="au-card">
+        <h2>Hoa hồng theo loại</h2>
+        <div v-for="(r, i) in rates" :key="i" class="au-kv"><span>{{ r.label }}<small v-if="r.note || r.channel" class="au-muted cd2__ratenote">{{ [r.channel ? channelLabel(r.channel) : "", r.note].filter(Boolean).join(" · ") }}</small></span><span class="au-plus">{{ rateValue(r) }}</span></div>
+      </section>
+      <details v-for="item in offerSections.filter((x) => x.key !== 'intro')" :key="item.key" class="au-card cd2__acc">
+        <summary><h2>{{ item.label }}</h2><ChevronDownIcon :size="18" class="au-muted" /></summary>
+        <div v-if="section(item.key)" class="rich cd2__text" v-html="plainToHtml(section(item.key))" />
+        <p v-else class="au-muted">Chưa có nội dung.</p>
+      </details>
+      <CampaignComments :campaign-id="id" />
+    </div>
+    <Teleport to="body">
+    <div class="au-dock">
+      <span v-if="closed" class="au-btn au-btn--glass" style="width: 100%">Chiến dịch đang tạm dừng</span>
+      <NuxtLink v-else-if="canLink" :to="linkTo" class="au-btn"><Link2 :size="20" />Lấy link giới thiệu</NuxtLink>
+      <button v-else-if="!joinStatus" type="button" class="au-btn" :disabled="joining || join.isPending.value" @click="doJoin">Đăng ký tham gia</button>
+      <span v-else class="au-btn au-btn--glass" style="width: 100%">{{ joinLabel }}</span>
+    </div>
+    </Teleport>
+  </div>
+  <div v-else-if="error" class="grid gap-4">
     <ErrorState :title="error" body="Không hiển thị chiến dịch thay thế." />
   </div>
   <LoadingState v-else-if="campaign.isPending.value" />
   <div v-else-if="row" class="offer-page">
     <NuxtLink to="/campaigns" class="offer-back">← Chiến dịch</NuxtLink>
+    <nav v-if="manage" class="cmp__tabs" role="tablist">
+      <button v-for="t in pageTabs" :key="t.key" type="button" role="tab" :aria-selected="mtab === t.key" @click="mtab = t.key">{{ t.label }}</button>
+    </nav>
 
     <section class="offer-hero">
       <div class="offer-hero__art" @mouseenter="pauseSlides" @mouseleave="playSlides">
@@ -311,12 +406,14 @@ async function saveOffer() {
           <button v-if="gallery.length > 1 && slide > 0" type="button" class="offer-tool" :disabled="bannerBusy" @click="makeCover"><Star :size="15" /> Làm ảnh bìa</button>
           <button v-if="gallery.length" type="button" class="offer-tool" :disabled="bannerBusy" @click="removeBanner"><Trash2 :size="15" /> Gỡ ảnh này</button>
         </div>
+        <CardEffect v-if="marks.effect" :kind="marks.effect" />
         <span v-if="manage && gallery.length" class="offer-gallery__count">{{ slide + 1 }}/{{ gallery.length }}{{ slide === 0 ? " · ảnh bìa" : "" }}</span>
       </div>
       <div class="offer-hero__body">
         <div class="offer-hero__head">
           <h1>{{ row.name }}</h1>
           <p v-if="row.slug" class="offer-code">Mã chiến dịch: <code>{{ row.slug }}</code></p>
+          <CampaignTags :chips="marks.chips" class="offer-hero__marks" />
           <span v-if="offer.badge" class="offer-badge"><Zap :size="15" /> {{ offer.badge }}</span>
         </div>
         <p class="offer-hero__pay">Hoa hồng {{ headline.text }}{{ headline.unit }}</p>
@@ -330,12 +427,13 @@ async function saveOffer() {
           </li>
         </ul>
         <div class="offer-hero__actions">
+          <button type="button" class="offer-ghost" @click="ember.openChat(id)">Hỏi Ember</button>
           <span v-if="closed" class="offer-cta offer-cta--wait">Chiến dịch đang tạm dừng</span>
           <NuxtLink v-else-if="canLink" class="offer-cta" :to="linkTo">Tạo link ngay</NuxtLink>
-          <button v-else-if="!joinStatus" type="button" class="offer-cta" :disabled="joining || join.isPending.value" @click="doJoin">{{ joining ? "Đang đăng ký…" : "Đăng ký tham gia" }}</button>
+          <button v-else-if="!joinStatus" type="button" class="offer-cta" :disabled="joining || join.isPending.value" @click="doJoin">{{ "Đăng ký tham gia" }}</button>
           <span v-else class="offer-cta offer-cta--wait">{{ joinLabel }}</span>
-          <NuxtLink v-if="manage && row.project_id" :to="`/partner/projects/${encodeURIComponent(String(row.slug || row.project_id))}`" class="offer-ghost"><Settings2 :size="15" /> Cấu hình &amp; postback</NuxtLink>
-          <FormDialog v-if="manage" v-model:open="editOpen" title="Nội dung chiến dịch" description="Nội dung Publisher thấy trên trang này. Hoa hồng thật vẫn tính theo cấu hình chiến dịch." :dirty="dirty" size="lg">
+          <button v-if="manage" type="button" class="offer-ghost" @click="mtab = 'settings'"><Settings2 :size="15" /> Cấu hình &amp; postback</button>
+          <FormDialog v-if="manage" v-model:open="editOpen" title="Nội dung chiến dịch" description="Nội dung Publisher thấy trên trang này. Bảng hoa hồng là mức Publisher thực nhận." :dirty="dirty" size="lg">
             <template #trigger><button type="button" class="offer-ghost"><Pencil :size="15" /> Sửa nội dung</button></template>
             <form class="offer-editor" @submit.prevent="saveOffer">
               <div class="offer-editor__grid">
@@ -344,6 +442,16 @@ async function saveOffer() {
                 <Field label="Nhãn nhanh"><Input v-model="draft.badge" placeholder="Ví dụ: 1 phút lên đơn" maxlength="40" /></Field>
                 <Field label="Chu kỳ đối soát"><Input v-model="draft.settlement_cycle" placeholder="Ví dụ: 30 ngày" maxlength="200" /></Field>
                 <Field label="Thời gian thanh toán"><Input v-model="draft.payment_schedule" placeholder="Ví dụ: Ngày 18 và 25 hàng tháng" maxlength="200" /></Field>
+              </div>
+              <div class="offer-marks-edit">
+                <p class="offer-labels-edit__title">Trên trang Chiến dịch <small>(tag hiện trên thẻ của chiến dịch này; HOT hoặc Nổi bật thì thẻ có viền màu chạy)</small></p>
+                <div class="offer-marks-edit__chips">
+                  <label v-for="h in highlightChoices" :key="h.value" class="offer-marks-edit__chip" :class="{ on: (draft.highlights ?? []).includes(h.value) }">
+                    <input type="checkbox" :checked="(draft.highlights ?? []).includes(h.value)" @change="toggleHighlight(h.value)" />
+                    <span>{{ h.label }}</span>
+                  </label>
+                </div>
+                <Field label="Hiệu ứng trong thẻ"><Select v-model="draft.effect" :options="effectChoices" placeholder="Không có hiệu ứng" /></Field>
               </div>
               <div class="offer-labels-edit">
                 <p class="offer-labels-edit__title">Nhãn thêm <small>(hiện cạnh ngành hàng và thời hạn; có link thì bấm được)</small></p>
@@ -356,7 +464,7 @@ async function saveOffer() {
               </div>
               <fieldset class="offer-rates">
                 <legend>Bảng hoa hồng</legend>
-                <p class="offer-editor__hint">Mỗi dòng là một mức: hoa hồng theo <b>%</b> giá trị đơn hoặc một <b>số tiền</b> cố định mỗi đơn. Dùng để hiển thị và làm căn cứ tính thưởng sau này; mức trả thực cho đơn vẫn theo cấu hình chiến dịch.</p>
+                <p class="offer-editor__hint">Mỗi dòng là một mức: hoa hồng theo <b>%</b> giá trị đơn hoặc một <b>số tiền</b> cố định mỗi đơn. Đây là mức Publisher <b>thực nhận</b>: đơn tính theo dòng đúng phân loại của đơn, chưa rõ phân loại thì theo dòng đầu. Người có giá riêng ở Khoán hoa hồng thì theo giá riêng.</p>
                 <div class="offer-rates__head" aria-hidden="true"><span>Phân loại</span><span>Kênh</span><span>Kiểu</span><span>Mức</span><span>Ghi chú</span><span /></div>
                 <div v-for="(r, i) in rateRows" :key="i" class="offer-rates__row" :class="{ 'has-error': rateErrors[i] }">
                   <Input v-model="r.label" placeholder="VD: Khách hàng rủi ro thấp" maxlength="120" aria-label="Phân loại" />
@@ -376,13 +484,13 @@ async function saveOffer() {
                 <div class="offer-editor__row-actions">
                   <button type="button" class="offer-ghost" :disabled="rateRows.length >= 30" @click="addRow"><Plus :size="14" /> Thêm mức hoa hồng</button>
                 </div>
-                <p class="offer-editor__hint">Để trống toàn bộ thì trang hiện mức hoa hồng đang cấu hình cho chiến dịch.</p>
+                <p class="offer-editor__hint">Đổi bảng thì các đơn chưa chi được tính lại ngay theo mức mới.</p>
               </fieldset>
               <Field v-for="item in offerSections" :key="item.key" :label="item.label">
                 <RichEditor v-model="draft.sections[item.key]" :upload-url="`/api/v1/campaigns/${id}/content-image`" />
               </Field>
               <div class="offer-editor__save">
-                <Button type="submit" :disabled="saving">{{ saving ? "Đang lưu…" : "Lưu nội dung" }}</Button>
+                <Button type="submit" :disabled="saving">{{ "Lưu nội dung" }}</Button>
               </div>
             </form>
           </FormDialog>
@@ -485,21 +593,10 @@ async function saveOffer() {
             </span>
           </NuxtLink>
         </section>
-        <section v-if="manage" class="offer-box">
+        <section v-if="manage" class="offer-box offer-joined">
           <h2>Publisher tham gia</h2>
-          <template v-if="memberships.isPending.value"></template>
-          <p v-else-if="!(memberships.data.value?.data ?? []).length" class="offer-muted">Chưa có Publisher nào.</p>
-          <ul v-else class="offer-members">
-            <li v-for="m in memberships.data.value?.data ?? []" :key="m.publisher_id">
-              <span>{{ publisherName(m.publisher_id) }}</span>
-              <Select :model-value="m.status" :options="membershipStatuses" placeholder="" :disabled="memberBusy" @update:model-value="saveMember(m.publisher_id, $event)" />
-            </li>
-          </ul>
-          <div class="offer-members__add">
-            <Combobox v-model="newPublisher" :options="publisherOptions" placeholder="Thêm Publisher" />
-            <Select v-model="newStatus" :options="membershipStatuses" placeholder="" />
-            <Button type="button" :disabled="!newPublisher || memberBusy" @click="saveMember(newPublisher, newStatus)">Lưu</Button>
-          </div>
+          <p class="offer-muted">{{ joinedCount }} người đã tham gia{{ pendingCount ? ` · ${pendingCount} người chờ duyệt` : "" }}.</p>
+          <NuxtLink :to="`/partner/participants?campaign=${row.id}`" class="offer-joined__link">Quản lý Publisher tham gia →</NuxtLink>
         </section>
       </aside>
     </div>
@@ -512,8 +609,84 @@ async function saveOffer() {
       </div>
       <span v-if="closed" class="offer-cta offer-cta--wait">Chiến dịch đang tạm dừng</span>
           <NuxtLink v-else-if="canLink" class="offer-cta" :to="linkTo">Tạo link ngay</NuxtLink>
-          <button v-else-if="!joinStatus" type="button" class="offer-cta" :disabled="joining || join.isPending.value" @click="doJoin">{{ joining ? "Đang đăng ký…" : "Đăng ký tham gia" }}</button>
+          <button v-else-if="!joinStatus" type="button" class="offer-cta" :disabled="joining || join.isPending.value" @click="doJoin">{{ "Đăng ký tham gia" }}</button>
           <span v-else class="offer-cta offer-cta--wait">{{ joinLabel }}</span>
     </div>
   </div>
-</template>
+</template><style scoped>
+.mcd { padding-bottom: calc(120px + env(safe-area-inset-bottom)); }
+.mcd__top { position: relative; overflow: hidden; }
+.mcd__top :deep(.mx-cover) { border-radius: 0; height: calc(250px + var(--sat, 0px)) !important; }
+.mcd__bar { position: absolute; left: 16px; right: 16px; top: calc(14px + var(--sat, 0px)); z-index: 3; display: flex; justify-content: space-between; }
+.mcd__glass { background: rgba(0, 0, 0, .25); backdrop-filter: none; }
+.mcd__info { position: relative; z-index: 2; margin: -70px 16px 0; padding: 22px 18px 18px; gap: 14px; border-radius: 28px; }
+.mcd__logo { position: absolute; top: -32px; left: 18px; width: 64px; height: 64px; border-radius: 20px; background: #fff; display: grid; place-items: center; font-weight: 900; font-size: 20px; box-shadow: 0 8px 20px rgba(0, 0, 0, .12); }
+.mcd__state { align-self: flex-end; margin-top: -8px; }
+.mcd__info h1 { margin: 0; font-size: 21px; font-weight: 900; letter-spacing: -.02em; color: var(--mx-text) !important; }
+.mcd__tags { display: flex; gap: 6px; flex-wrap: wrap; }
+.mcd__gold { display: flex; align-items: center; justify-content: space-between; padding: 14px; border-radius: 18px; background: linear-gradient(135deg, #fff6d6, #ffe7a3); }
+.mcd__gold span { display: flex; flex-direction: column; }
+.mcd__gold small { font-size: 12px; color: #8a6200; font-weight: 700; }
+.mcd__gold b { font-size: 24px; font-weight: 900; color: #5a3b00; letter-spacing: -.02em; }
+.mcd__dot { flex-shrink: 0; width: 10px; height: 10px; border-radius: 50%; }
+.mcd__acc { border-top: 1px solid var(--mx-line); }
+.mcd__acc:first-child { border-top: 0; }
+.mcd__acc summary { list-style: none; border-top: 0; }
+.mcd__acc summary::-webkit-details-marker { display: none; }
+.mcd__accicon { width: 34px; height: 34px; border-radius: 11px; }
+.mcd__chev { flex-shrink: 0; color: var(--mx-muted); transition: transform .2s ease; }
+.mcd__acc[open] .mcd__chev { transform: rotate(180deg); }
+.mcd__text { margin: 0 0 14px; font-size: 14px; line-height: 1.55; color: var(--mx-text); }
+.mcd__muted { color: var(--mx-muted); }
+.mcd__sticky { position: fixed; left: 12px; right: 12px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 45; display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 18px; border-radius: 24px; background: var(--mx-card); box-shadow: 0 12px 34px rgba(40, 20, 90, .18); }
+.mcd__sticky > span:first-child { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.mcd__sticky small { font-size: 11.5px; color: var(--mx-muted); }
+.mcd__sticky b { font-size: 16px; font-weight: 900; color: var(--mx-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+</style>
+<style>
+/* The campaign page's own action bar takes the bottom: the tab bar steps aside on it. */
+@media (max-width: 767px) { html .hub-astra .nova-main:has(.mcd) .m-tabbar { display: none !important; } }
+</style>
+
+<style>
+.cd2 { padding-bottom: calc(180px + env(safe-area-inset-bottom)); }
+.cd2__hero { position: relative; height: calc(230px + var(--sat, env(safe-area-inset-top, 0px))); }
+.cd2__fade { position: absolute; left: 0; right: 0; bottom: 0; height: 110px; background: linear-gradient(180deg, rgba(7, 6, 15, 0), #07060f); z-index: 1; }
+.cd2__back { position: absolute !important; left: 12px; top: calc(14px + var(--sat, env(safe-area-inset-top, 0px))); z-index: 2; }
+.cd2__state { position: absolute !important; right: 14px; top: calc(24px + var(--sat, env(safe-area-inset-top, 0px))); z-index: 2; }
+.cd2__title { position: absolute !important; left: 16px; right: 16px; bottom: 30px; z-index: 2; display: grid; }
+.cd2__title span { font-size: 13px; opacity: .9; }
+.cd2__title b { font-size: 30px; font-weight: 600; line-height: 1.15; overflow-wrap: anywhere; }
+.cd2__stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: -8px 16px 0; }
+.cd2__stats > div { display: grid; gap: 2px; padding: 12px 14px; border-radius: 18px; min-width: 0; }
+.cd2__stats span { font-size: 12px; }
+.cd2__stats b { font-size: 20px; font-weight: 600; overflow-wrap: anywhere; }
+.cd2__body { padding-top: 14px; }
+.cd2__text { color: var(--au-soft); font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.cd2__text :is(a) { color: var(--au-cyan); }
+.cd2__media { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.cd2__file { display: grid; gap: 8px; min-width: 0; }
+.cd2__thumb { height: 100px; border-radius: 12px; overflow: hidden; background: rgba(255, 255, 255, .06); }
+.cd2__thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cd2__fileline { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; }
+.cd2__fileline span { flex: 1; }
+.cd2__dl { width: 40px; height: 40px; border-radius: 12px; }
+.cd2__ratenote { display: block; font-size: 12px; }
+.cd2__acc summary { display: flex; align-items: center; justify-content: space-between; list-style: none; cursor: pointer; }
+.cd2__acc summary::-webkit-details-marker { display: none; }
+.cd2__acc summary h2 { margin: 0; }
+.cd2__acc[open] summary { margin-bottom: 8px; }
+.cd2__acc[open] summary svg { transform: rotate(180deg); }
+</style>
+<style scoped>
+/* Dự án gộp vào trang chiến dịch (owner, 2026-10-27): the manager's tabs. */
+.cmp { display: grid; gap: 16px; }
+.cmp__back { color: var(--hub-muted, var(--color-body-subtle)); font-size: .88rem; text-decoration: none; }
+.cmp__title { margin: 0; font-size: 1.6rem; font-weight: 600; }
+.cmp__title code { display: inline-block; margin-left: 6px; padding: 2px 10px; border-radius: 8px; background: color-mix(in srgb, var(--hub-accent, #6d4aff) 10%, transparent); font-size: .5em; font-weight: 600; vertical-align: middle; }
+.cmp__tabs { display: flex; gap: 4px; padding: 4px; border-radius: 999px; background: color-mix(in srgb, currentColor 5%, transparent); justify-self: start; width: max-content; max-width: 100%; overflow-x: auto; scrollbar-width: none; margin-bottom: 4px; }
+.cmp__tabs button { flex-shrink: 0; padding: 8px 16px; border: 0; border-radius: 999px; background: transparent; color: inherit; font: inherit; font-size: .9rem; cursor: pointer; white-space: nowrap; }
+.cmp__tabs button[aria-selected="true"] { background: var(--hub-accent, #6d4aff); color: #fff !important; font-weight: 600; }
+.cmp__tabs--phone { position: relative; z-index: 2; margin: calc(8px + var(--sat, 0px)) 16px 8px; width: auto; background: rgba(255, 255, 255, .08); }
+@media (max-width: 767px) { .cmp { padding: 16px; } .cmp__title { font-size: 1.3rem; } .cmp__tabs { width: auto; justify-self: stretch; } }
+</style>

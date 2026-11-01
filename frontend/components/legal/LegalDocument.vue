@@ -7,7 +7,7 @@ import { api } from "~/lib/api/client"
 const props = defineProps<{ kind: "privacy" | "terms" }>()
 const look = useAppearance()
 const logo = computed(() => look.data.value?.data.sidebar_logo_url || look.data.value?.data.logo_url || "")
-const brand = computed(() => look.data.value?.data.product_name || "3RDVN HUB")
+const brand = computed(() => look.data.value?.data.product_name || "3RDHub Vietnam")
 const query = useQuery({
   queryKey: ["legal", props.kind],
   queryFn: () => api<{ data: { title: string; body: string; updated_at: string } }>(`/api/v1/legal/${props.kind}`),

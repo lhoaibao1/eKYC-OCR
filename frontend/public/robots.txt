@@ -1,9 +1,21 @@
+# 3RDHub Vietnam
 User-agent: *
+Allow: /$
 Allow: /auth/login
+Allow: /signup
 Allow: /privacy
 Allow: /terms
-Disallow: /app/
+# Public resources needed to render the sign-in and legal pages.
+Allow: /api/v1/appearance$
+Allow: /api/v1/brand-assets/
+Allow: /api/v1/legal/privacy$
+Allow: /api/v1/legal/terms$
+Allow: /api/v1/auth/signup$
+Allow: /api/v1/auth/password/forgot$
 Disallow: /api/
+Disallow: /dk/
+Disallow: /t/
+Disallow: /ekyc
 Disallow: /control/
 
 Sitemap: https://app.3rdvn.io.vn/sitemap.xml

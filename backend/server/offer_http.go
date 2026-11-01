@@ -63,6 +63,19 @@ type campaignOffer struct {
 	CommissionRates []offerRate       `json:"commission_rates"`
 	Sections        map[string]string `json:"sections"`
 	Labels          []offerLabel      `json:"labels"` // extra chips beside category and period, optionally linked
+	// The card in the catalog (owner, 2026-10-10: "tab hoa hồng cao, nổi bật thiết lập ở đâu"; "hiệu ứng nằm từng
+	// offer"): the tags the admin puts on it and the effect drawn inside it.
+	Highlights []string `json:"highlights"` // hot | featured | top_pay | new | fast_order | fast_approve | fast_pay
+	Effect     string   `json:"effect"`     // "" | fireworks | confetti
+}
+
+// The admin's card tags; the last three (owner, 2026-10-23: "sao k có 1 phút lên đơn này kia") say how quick the offer is.
+var offerHighlights = map[string]bool{"hot": true, "featured": true, "top_pay": true, "new": true, "fast_order": true, "fast_approve": true, "fast_pay": true}
+var offerEffects = map[string]bool{"": true, "fireworks": true, "confetti": true}
+
+type offerMarks struct {
+	Highlights []string `json:"highlights"`
+	Effect     string   `json:"effect"`
 }
 
 type offerLabel struct {
@@ -71,7 +84,7 @@ type offerLabel struct {
 }
 
 func emptyOffer() campaignOffer {
-	return campaignOffer{Banners: []offerArt{}, CommissionRates: []offerRate{}, Sections: map[string]string{}, Labels: []offerLabel{}}
+	return campaignOffer{Banners: []offerArt{}, CommissionRates: []offerRate{}, Sections: map[string]string{}, Labels: []offerLabel{}, Highlights: []string{}}
 }
 
 func (l *liteDB) ensureOffer(ctx context.Context) error {
@@ -105,7 +118,15 @@ CREATE TABLE IF NOT EXISTS campaign_offer (
 		return err
 	}
 	if has == 0 {
-		_, err = l.db.ExecContext(ctx, `ALTER TABLE campaign_offer ADD COLUMN labels TEXT NOT NULL DEFAULT ''`)
+		if _, err = l.db.ExecContext(ctx, `ALTER TABLE campaign_offer ADD COLUMN labels TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	if err := l.db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('campaign_offer') WHERE name = 'marks'`).Scan(&has); err != nil {
+		return err
+	}
+	if has == 0 {
+		_, err = l.db.ExecContext(ctx, `ALTER TABLE campaign_offer ADD COLUMN marks TEXT NOT NULL DEFAULT ''`)
 	}
 	return err
 }
@@ -115,9 +136,9 @@ func (l *liteDB) Offer(ctx context.Context, campaign uuid.UUID) (campaignOffer, 
 	if err := l.ensureOffer(ctx); err != nil {
 		return out, err
 	}
-	var table, sections, banners, labels string
-	err := l.db.QueryRowContext(ctx, `SELECT banner_url, banners, category, badge, settlement_cycle, payment_schedule, commission_table, sections, labels FROM campaign_offer WHERE campaign_id = ?`, campaign.String()).
-		Scan(&out.BannerURL, &banners, &out.Category, &out.Badge, &out.SettlementCycle, &out.PaymentSchedule, &table, &sections, &labels)
+	var table, sections, banners, labels, marks string
+	err := l.db.QueryRowContext(ctx, `SELECT banner_url, banners, category, badge, settlement_cycle, payment_schedule, commission_table, sections, labels, marks FROM campaign_offer WHERE campaign_id = ?`, campaign.String()).
+		Scan(&out.BannerURL, &banners, &out.Category, &out.Badge, &out.SettlementCycle, &out.PaymentSchedule, &table, &sections, &labels, &marks)
 	if err == sql.ErrNoRows {
 		return out, nil
 	}
@@ -144,6 +165,15 @@ func (l *liteDB) Offer(ctx context.Context, campaign uuid.UUID) (campaignOffer, 
 	}
 	if out.Labels == nil {
 		out.Labels = []offerLabel{}
+	}
+	if marks != "" {
+		var m offerMarks
+		if json.Unmarshal([]byte(marks), &m) == nil {
+			out.Highlights, out.Effect = m.Highlights, m.Effect
+		}
+	}
+	if out.Highlights == nil {
+		out.Highlights = []string{}
 	}
 	if len(out.Banners) == 0 && out.BannerURL != "" {
 		out.Banners = []offerArt{{URL: out.BannerURL}}
@@ -179,9 +209,13 @@ func (l *liteDB) SaveOffer(ctx context.Context, campaign, tenant uuid.UUID, o ca
 		o.Labels = []offerLabel{}
 	}
 	labels, _ := json.Marshal(o.Labels)
+	if o.Highlights == nil {
+		o.Highlights = []string{}
+	}
+	marks, _ := json.Marshal(offerMarks{Highlights: o.Highlights, Effect: o.Effect})
 	_, err := l.db.ExecContext(ctx, `
-INSERT INTO campaign_offer(campaign_id, tenant_id, banner_url, banners, category, badge, settlement_cycle, payment_schedule, commission_table, sections, updated_at, labels)
-VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+INSERT INTO campaign_offer(campaign_id, tenant_id, banner_url, banners, category, badge, settlement_cycle, payment_schedule, commission_table, sections, updated_at, labels, marks)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(campaign_id) DO UPDATE SET
   banner_url = excluded.banner_url,
   banners = excluded.banners,
@@ -192,9 +226,10 @@ ON CONFLICT(campaign_id) DO UPDATE SET
   commission_table = excluded.commission_table,
   sections = excluded.sections,
   labels = excluded.labels,
+  marks = excluded.marks,
   updated_at = excluded.updated_at`,
 		campaign.String(), tenant.String(), o.BannerURL, string(banners), o.Category, o.Badge, o.SettlementCycle, o.PaymentSchedule,
-		string(table), string(sections), time.Now().UTC().Format(time.RFC3339), string(labels))
+		string(table), string(sections), time.Now().UTC().Format(time.RFC3339), string(labels), string(marks))
 	return err
 }
 
@@ -291,6 +326,17 @@ func (o campaignOffer) cleaned() (campaignOffer, error) {
 			out.Sections[key] = text
 		}
 	}
+	seen := map[string]bool{}
+	for _, h := range o.Highlights {
+		if offerHighlights[h] && !seen[h] {
+			seen[h] = true
+			out.Highlights = append(out.Highlights, h)
+		}
+	}
+	if !offerEffects[o.Effect] {
+		return out, errString("unknown card effect")
+	}
+	out.Effect = o.Effect
 	return out, nil
 }
 
@@ -385,6 +431,8 @@ func (s *Server) putCampaignOffer(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, r, err)
 		return
 	}
+	// The table is what members are paid (commission_split.go tableOwn): unpaid orders follow a change at once.
+	s.recomputeAfterPricing(row.TenantID, []uuid.UUID{row.ID})
 	platformhttp.WriteData(w, http.StatusOK, clean)
 }
 
@@ -448,13 +496,13 @@ func (s *Server) storeArt(fh *multipart.FileHeader, thumb bool) (offerArt, []str
 		}
 		var raw [16]byte
 		if _, err := rand.Read(raw[:]); err != nil {
-			removeFiles(written)
+			s.removeFiles(written)
 			return offerArt{}, nil, err
 		}
 		name := hex.EncodeToString(raw[:]) + "." + part.ext
 		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, part.data, 0o640); err != nil {
-			removeFiles(written)
+		if err := s.putFile(context.Background(), areaArt, name, part.data, 0o640); err != nil {
+			s.removeFiles(written)
 			return offerArt{}, nil, err
 		}
 		written = append(written, path)
@@ -463,8 +511,13 @@ func (s *Server) storeArt(fh *multipart.FileHeader, thumb bool) (offerArt, []str
 	return out, written, nil
 }
 
-func removeFiles(paths []string) {
+// removeFiles undoes stored uploads, locally and on RustFS.
+func (s *Server) removeFiles(paths []string) {
 	for _, p := range paths {
+		if a, ok := s.areaOfPath(p); ok {
+			s.deleteFile(context.Background(), a, filepath.Base(p))
+			continue
+		}
 		_ = os.Remove(p)
 	}
 }
@@ -506,7 +559,7 @@ func (s *Server) uploadCampaignBanner(w http.ResponseWriter, r *http.Request) {
 	for _, fh := range files {
 		art, paths, err := s.storeArt(fh, true)
 		if err != nil {
-			removeFiles(written)
+			s.removeFiles(written)
 			artError(w, r, err)
 			return
 		}
@@ -515,7 +568,7 @@ func (s *Server) uploadCampaignBanner(w http.ResponseWriter, r *http.Request) {
 	}
 	o, err := s.lite.SetOfferBanners(r.Context(), row.ID, row.TenantID, gallery)
 	if err != nil {
-		removeFiles(written)
+		s.removeFiles(written)
 		writeInternal(w, r, err)
 		return
 	}
@@ -612,7 +665,7 @@ func (s *Server) removeOfferArt(url string) {
 	if name == url || !assetNameOK(name) {
 		return
 	}
-	_ = os.Remove(filepath.Join(s.offerArtDir(), name))
+	s.deleteFile(context.Background(), areaArt, name)
 }
 
 func (s *Server) getCampaignArt(w http.ResponseWriter, r *http.Request) {
@@ -621,18 +674,10 @@ func (s *Server) getCampaignArt(w http.ResponseWriter, r *http.Request) {
 		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", "not found")
 		return
 	}
-	f, err := os.Open(filepath.Join(s.offerArtDir(), filepath.Base(name)))
-	if err != nil {
-		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", "not found")
-		return
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", "not found")
-		return
-	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "public, max-age=86400, immutable")
-	http.ServeContent(w, r, name, info.ModTime(), f)
+	if !s.serveFile(w, r, areaArt, name) {
+		w.Header().Del("Cache-Control")
+		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", "not found")
+	}
 }

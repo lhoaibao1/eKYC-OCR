@@ -31,9 +31,16 @@ import (
 type splitRate struct {
 	Kind   string `json:"kind"`   // fixed (đồng per order) | percent (basis points of the order value)
 	Amount int64  `json:"amount"` // đồng, or basis points (250 = 2.5 %)
+	// First: on a campaign paid in two parts (Lịch chi, payout_plan_setting.go), the share of Amount paid in the
+	// first part (kỳ 1, weekly); the rest goes in kỳ 2 (T+1). nil = the plan's own cap (owner, 2026-10-31: "AM/TL nó
+	// set quyết định chi bao nhiêu % và nhận bao nhiêu % cho 2 kỳ chi của chiến dịch").
+	First *int64 `json:"first,omitempty"`
 }
 
 func (r splitRate) valid() bool {
+	if r.First != nil && (*r.First < 0 || *r.First > r.Amount) {
+		return false
+	}
 	switch r.Kind {
 	case "fixed":
 		return r.Amount >= 0 && r.Amount <= 1_000_000_000
@@ -90,6 +97,15 @@ CREATE TABLE IF NOT EXISTS member_rate (
 		return err
 	}
 	for _, t := range []string{"member_price", "member_rate"} {
+		var has int
+		_ = l.db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info(?) WHERE name = 'first_amount'`, t).Scan(&has)
+		if has == 0 {
+			if _, err := l.db.ExecContext(ctx, `ALTER TABLE `+t+` ADD COLUMN first_amount INTEGER`); err != nil {
+				return err
+			}
+		}
+	}
+	for _, t := range []string{"member_price", "member_rate"} {
 		var old int
 		_ = l.db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, t+"_nolevel").Scan(&old)
 		if old == 0 {
@@ -123,7 +139,7 @@ func (l *liteDB) rateTable(ctx context.Context, table string, tenant, campaign u
 		return out
 	}
 	// The level's own row wins over the all-levels row ('' sorts first, so the level row is read last).
-	rows, err := l.db.QueryContext(ctx, `SELECT tenant_user_id, kind, amount FROM `+table+` WHERE tenant_id = ? AND campaign_id = ? AND level IN ('', ?) ORDER BY level`, tenant.String(), campaign.String(), level)
+	rows, err := l.db.QueryContext(ctx, `SELECT tenant_user_id, kind, amount, first_amount FROM `+table+` WHERE tenant_id = ? AND campaign_id = ? AND level IN ('', ?) ORDER BY level`, tenant.String(), campaign.String(), level)
 	if err != nil {
 		return out
 	}
@@ -131,7 +147,7 @@ func (l *liteDB) rateTable(ctx context.Context, table string, tenant, campaign u
 	for rows.Next() {
 		var id string
 		var r splitRate
-		if rows.Scan(&id, &r.Kind, &r.Amount) == nil {
+		if rows.Scan(&id, &r.Kind, &r.Amount, &r.First) == nil {
 			if m, err := uuid.Parse(id); err == nil {
 				out[m] = r
 			}
@@ -146,7 +162,7 @@ func (l *liteDB) rateRows(ctx context.Context, table string, tenant, campaign, m
 	if l.ensureSplit(ctx) != nil {
 		return out
 	}
-	rows, err := l.db.QueryContext(ctx, `SELECT level, kind, amount FROM `+table+` WHERE tenant_id = ? AND campaign_id = ? AND tenant_user_id = ?`, tenant.String(), campaign.String(), member.String())
+	rows, err := l.db.QueryContext(ctx, `SELECT level, kind, amount, first_amount FROM `+table+` WHERE tenant_id = ? AND campaign_id = ? AND tenant_user_id = ?`, tenant.String(), campaign.String(), member.String())
 	if err != nil {
 		return out
 	}
@@ -154,7 +170,7 @@ func (l *liteDB) rateRows(ctx context.Context, table string, tenant, campaign, m
 	for rows.Next() {
 		var lv string
 		var r splitRate
-		if rows.Scan(&lv, &r.Kind, &r.Amount) == nil {
+		if rows.Scan(&lv, &r.Kind, &r.Amount, &r.First) == nil {
 			out[lv] = r
 		}
 	}
@@ -299,6 +315,31 @@ func (s *Server) campaignLevels(ctx context.Context, campaign uuid.UUID) []campa
 	return out
 }
 
+// tableOwn: what a member without a price or split earns on one order — the campaign's Bảng hoa hồng (owner,
+// 2026-10-27: the commission is set once, in the campaign's table by type; the old single "Trả Publisher" price only
+// counts for a campaign with no table). The row of the order's level, else the first row; nil without a table.
+func (s *Server) tableOwn(ctx context.Context, campaign uuid.UUID, level string, sale int64) *int64 {
+	var raw string
+	_ = s.lite.db.QueryRowContext(ctx, `SELECT commission_table FROM campaign_offer WHERE campaign_id = ?`, campaign.String()).Scan(&raw)
+	var table []offerRate
+	if json.Unmarshal([]byte(raw), &table) != nil || len(table) == 0 {
+		return nil
+	}
+	row := table[0]
+	for _, r := range table {
+		if level != "" && strings.EqualFold(strings.TrimSpace(r.Label), level) {
+			row = r
+			break
+		}
+	}
+	rate := splitRate{Kind: "fixed", Amount: row.AmountMinor}
+	if row.Kind == "percent" {
+		rate = splitRate{Kind: "percent", Amount: row.RateBps}
+	}
+	v := rate.of(sale)
+	return &v
+}
+
 // orderLevel: the level of one order — its value in the project's category field (Cài đặt doanh thu: "theo mã"),
 // matched to a level name; "" when the campaign has no levels or the order names none.
 func (s *Server) orderLevel(ctx context.Context, tenant, project, campaign uuid.UUID, params map[string]string) string {
@@ -306,17 +347,27 @@ func (s *Server) orderLevel(ctx context.Context, tenant, project, campaign uuid.
 	if len(levels) < 2 {
 		return ""
 	}
-	field := s.projectBilling(ctx, tenant, project).CategoryField
-	if field == "" {
+	match := func(v string) string {
+		v = strings.TrimSpace(v)
+		for _, l := range levels {
+			if v != "" && strings.EqualFold(l.Label, v) {
+				return l.Label
+			}
+		}
 		return ""
 	}
-	v := strings.TrimSpace(params[field])
-	for _, l := range levels {
-		if strings.EqualFold(l.Label, v) {
-			return l.Label
-		}
+	// Set by hand on the order (Xử lý lead / Đơn hàng → Mức hoa hồng) wins over anything else.
+	if l := match(params["_level"]); l != "" {
+		return l
 	}
-	return ""
+	field := s.projectBilling(ctx, tenant, project).CategoryField
+	if field == "" {
+		// The partner sends nothing that tells the levels apart (Lotte DS NTB / Hiện hữu, Shinhan Normal / Đủ chứng
+		// từ): the first level counts until someone sets the order's own (owner, 2026-10-10: "mặc định Normal"). It
+		// used to be no level at all, so every member price by level was ignored.
+		return levels[0].Label
+	}
+	return match(params[field])
 }
 
 // metadataParams reads the partner parameters kept on an order.
@@ -338,14 +389,17 @@ func (s *Server) orderSplit(ctx context.Context, tenant, campaign, publisher uui
 		return nil, nil
 	}
 	c := s.splitContext(ctx, tenant, campaign, level)
-	if len(c.prices) == 0 {
-		return nil, nil
+	member := uuid.Nil
+	if len(c.prices) > 0 {
+		member = s.publisherMember(ctx, tenant, publisher)
 	}
-	member := s.publisherMember(ctx, tenant, publisher)
 	if member == uuid.Nil {
-		return nil, nil
+		return s.tableOwn(ctx, campaign, level, sale), nil
 	}
 	own, shares := c.amounts(splitLine(c.managers, member), sale)
+	if own == nil {
+		return s.tableOwn(ctx, campaign, level, sale), nil
+	}
 	out := make([]publisherShare, 0, len(shares))
 	for _, sh := range shares {
 		if pub := s.memberPublisher(ctx, tenant, sh.Member); pub != uuid.Nil && pub != publisher {
@@ -374,12 +428,13 @@ type splitMemberView struct {
 }
 
 type splitCampaignView struct {
-	ID      uuid.UUID         `json:"id"`
-	Code    string            `json:"code"`
-	Name    string            `json:"name"`
-	Level   string            `json:"level"`
-	MyRate  splitRate         `json:"my_rate"`
-	Members []splitMemberView `json:"members"`
+	ID       uuid.UUID         `json:"id"`
+	Code     string            `json:"code"`
+	Name     string            `json:"name"`
+	Level    string            `json:"level"`
+	MyRate   splitRate         `json:"my_rate"`
+	FirstBps int64             `json:"first_bps"` // > 0: paid in two parts, kỳ 1 up to this rate (Lịch chi)
+	Members  []splitMemberView `json:"members"`
 }
 
 // GET /commission-split — for a manager: each campaign (and level) where they have a rate, their rate, and the
@@ -425,7 +480,7 @@ func (s *Server) getCommissionSplit(w http.ResponseWriter, r *http.Request) {
 			if mine == nil {
 				continue
 			}
-			v := splitCampaignView{ID: c.id, Code: c.code, Name: c.name, Level: lv.Label, MyRate: *mine, Members: []splitMemberView{}}
+			v := splitCampaignView{ID: c.id, Code: c.code, Name: c.name, Level: lv.Label, MyRate: *mine, FirstBps: s.campaignFirstBps(ctx, tenant, c.id), Members: []splitMemberView{}}
 			for _, m := range direct {
 				mv := splitMemberView{ID: m, Name: names[m].Name, Email: names[m].Email, Code: codes[m], Role: s.lite.memberRoleCode(ctx, m)}
 				if rate, ok := sc.members[m]; ok {
@@ -485,6 +540,53 @@ func (s *Server) putCommissionSplit(w http.ResponseWriter, r *http.Request) {
 	s.getCommissionSplit(w, r)
 }
 
+// PUT /commission-split/bulk {campaign, level, members: [...], kind, amount, first} — one rate for several members
+// directly under me at once (owner, 2026-10-31: "có khoán hàng loạt được"). Each member is checked on its own; the
+// ones refused are named.
+func (s *Server) putCommissionSplitBulk(w http.ResponseWriter, r *http.Request) {
+	if !s.allow(w, r, "finance", "commission.split") {
+		return
+	}
+	me, ok := platformhttp.TenantUserID(r.Context())
+	if !ok {
+		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "members only")
+		return
+	}
+	var body struct {
+		splitRate
+		Campaign uuid.UUID   `json:"campaign"`
+		Level    string      `json:"level"`
+		Members  []uuid.UUID `json:"members"`
+		Remove   bool        `json:"remove"`
+	}
+	if platformhttp.Decode(r, &body) != nil || len(body.Members) == 0 || len(body.Members) > 500 {
+		badRequest(w, r, "Chọn người để chia")
+		return
+	}
+	ctx := r.Context()
+	tenant := s.tenantOf(r)
+	names, _ := s.memberNames(ctx, tenant)
+	problems := []string{}
+	for _, m := range body.Members {
+		rate := body.splitRate
+		if err := s.setMemberRate(ctx, tenant, body.Campaign, body.Level, me, m, me, body.Remove, &rate); err != nil {
+			var ve splitError
+			if errors.As(err, &ve) {
+				problems = append(problems, names[m].Name+": "+ve.msg)
+				continue
+			}
+			writeInternal(w, r, err)
+			return
+		}
+	}
+	s.recomputeAfterPricing(tenant, []uuid.UUID{body.Campaign})
+	if len(problems) > 0 {
+		platformhttp.WriteError(w, r, http.StatusUnprocessableEntity, "validation", "Chưa lưu được: "+strings.Join(problems, "; "))
+		return
+	}
+	s.getCommissionSplit(w, r)
+}
+
 type splitError struct {
 	status int
 	msg    string
@@ -527,9 +629,21 @@ func (s *Server) setMemberRate(ctx context.Context, tenant, campaign uuid.UUID, 
 	if body.Amount > mine.Amount {
 		return splitError{http.StatusBadRequest, "Không chia cao hơn mức quản lý đang nhận (" + rateText(*mine) + ")"}
 	}
-	_, err = s.lite.db.ExecContext(ctx, `INSERT INTO member_rate(tenant_id, campaign_id, tenant_user_id, level, kind, amount, set_by, updated_at) VALUES (?,?,?,?,?,?,?,?)
-ON CONFLICT(tenant_id, campaign_id, tenant_user_id, level) DO UPDATE SET kind = excluded.kind, amount = excluded.amount, set_by = excluded.set_by, updated_at = excluded.updated_at`,
-		tenant.String(), campaign.String(), member.String(), level, body.Kind, body.Amount, by.String(), time.Now().Unix())
+	// Two pay parts: nobody gets more than their manager in either part.
+	if bps := s.campaignFirstBps(ctx, tenant, campaign); bps > 0 && body.First != nil {
+		m1 := mine.firstPart(bps)
+		if *body.First > m1 {
+			return splitError{http.StatusBadRequest, "Kỳ 1 không cao hơn kỳ 1 của quản lý (" + rateText(splitRate{Kind: mine.Kind, Amount: m1}) + ")"}
+		}
+		if body.Amount-*body.First > mine.Amount-m1 {
+			return splitError{http.StatusBadRequest, "Kỳ 2 không cao hơn kỳ 2 của quản lý (" + rateText(splitRate{Kind: mine.Kind, Amount: mine.Amount - m1}) + ")"}
+		}
+	} else if bps == 0 {
+		body.First = nil
+	}
+	_, err = s.lite.db.ExecContext(ctx, `INSERT INTO member_rate(tenant_id, campaign_id, tenant_user_id, level, kind, amount, first_amount, set_by, updated_at) VALUES (?,?,?,?,?,?,?,?,?)
+ON CONFLICT(tenant_id, campaign_id, tenant_user_id, level) DO UPDATE SET kind = excluded.kind, amount = excluded.amount, first_amount = excluded.first_amount, set_by = excluded.set_by, updated_at = excluded.updated_at`,
+		tenant.String(), campaign.String(), member.String(), level, body.Kind, body.Amount, body.First, by.String(), time.Now().Unix())
 	return err
 }
 
@@ -631,4 +745,12 @@ func (s *Server) ensureSplitEarnings(ctx context.Context) {
 	} {
 		_, _ = s.pool.Exec(ctx, q)
 	}
+}
+
+// campaignFirstBps: the kỳ 1 cap of the campaign's project when it pays in two parts (Lịch chi), else 0.
+func (s *Server) campaignFirstBps(ctx context.Context, tenant, campaign uuid.UUID) int64 {
+	if p := s.projectPayoutPlan(ctx, tenant, s.campaignProject(ctx, tenant, campaign)); p != nil {
+		return p.FirstBps
+	}
+	return 0
 }

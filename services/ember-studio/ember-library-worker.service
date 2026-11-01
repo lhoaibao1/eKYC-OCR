@@ -1,0 +1,29 @@
+[Unit]
+Description=Ember Hugging Face model downloads
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=ember-studio
+Group=ember-studio
+WorkingDirectory=/opt/ember-studio
+ExecStart=/opt/ember-studio/venv/bin/python /opt/ember-studio/library_worker.py
+Environment=PYTHONUNBUFFERED=1
+Environment=HF_HUB_DISABLE_XET=1
+Environment=HF_HUB_DISABLE_TELEMETRY=1
+Environment=HF_HOME=/var/lib/ember-studio/models
+Restart=on-failure
+RestartSec=5
+MemoryHigh=160M
+MemoryMax=256M
+MemorySwapMax=256M
+CPUQuota=50%
+Nice=15
+TasksMax=24
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ember-studio
+ReadOnlyPaths=/opt/ember-studio /etc/ember-studio
+[Install]
+WantedBy=multi-user.target

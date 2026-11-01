@@ -1,3 +1,92 @@
+# QUY TẮC BẮT BUỘC — mọi AI làm việc trong repo này phải đọc và làm theo
+
+File này là **nơi duy nhất** giữ quy tắc của chủ sản phẩm (cập nhật 2026-10-31). Claude, Codex, Gemini, Cursor…
+đều đọc file này trước khi làm. Ai thêm quy tắc mới thì ghi vào đây, không ghi chỗ khác. Phần "bàn giao 2026-09-28"
+phía dưới là ghi chú cũ, nhiều chỗ đã lỗi thời — chỉ phần quy tắc này là hiện hành.
+
+## 1. Phát hành: UAT trước, Prod sau
+
+- **Mọi thay đổi lên UAT trước.** Không bao giờ sửa thẳng Prod.
+- **Chỉ lên Prod khi chủ sản phẩm bấm "Áp dụng cho Prod" hoặc nói rõ "đẩy prod".** Câu như "áp dụng luôn", "làm đi"
+  không phải lệnh đẩy Prod.
+- Hai app phát hành riêng:
+  - **HUB** (app.3rdvn.io.vn): `scripts/deploy-uat` → uat-app.3rdvn.io.vn; Prod qua Phát hành (`scripts/promote-uat`).
+  - **App Đối soát** (doisoat.3rdvn.io.vn): `scripts/deploy-doisoat-uat` → doisoat.3rdvn.io.vn/uat; Prod qua
+    `scripts/promote-doisoat`. Đổi backend dùng chung (lịch chi, hoa hồng…) thì phải đẩy **cả hai**.
+- **Mỗi lần đẩy UAT phải có số phiên bản và nội dung thay đổi.** Trước khi chạy deploy, ghi file ghi chú
+  `{"notes": ["…", "…"]}` (có thể thêm `"version"`):
+  - HUB: `/opt/3rdvn-uat/data/uat-notes.json`
+  - Đối soát: `/opt/3rdvn-doisoat/uat-notes.json`
+  Deploy tự đặt số `<bản Prod kế tiếp>-uat.<n>` (vd `1.0.3-uat.2`) và hiện trong app (trang Phiên bản, màn "Đã có
+  phiên bản mới"). Báo lại cho chủ sản phẩm **số phiên bản UAT** sau mỗi lần đẩy.
+- **Xác nhận deploy đã xong thật** (dòng cuối "…now runs <phiên bản> (build …)", api=200 web=200) rồi mới báo
+  "đã lên UAT". Deploy chạy nền thì phải chờ xong. Không báo xong khi chưa xong.
+- **Nội dung cập nhật cho Prod do chủ sản phẩm duyệt.** Đề xuất, không tự ghi bừa.
+- Tính năng mới mà chủ sản phẩm nhìn thấy (HUB) phải có công tắc hạng mục trong `config/release-items.json`.
+- Deploy = build + restart + kiểm tra sống, làm trọn một lần; không để service nửa vời.
+
+## 2. An toàn
+
+- Không in ra secret: `.env`, `secrets/*`, token Zalo bot, khóa OA, mật khẩu. Không rotate secret, không đổi mật khẩu.
+- Không đụng: `/opt/3rdvn-hub-demo`, nginx site khác, Cloudflare, PM2 legacy, DB legacy.
+- Không `git reset --hard`, không `git clean`, không xóa file lạ — working tree cố ý bẩn. Chỉ commit khi được bảo.
+- Không ghi trực tiếp vào dữ liệu Prod (Postgres / SQLite) nếu chủ sản phẩm chưa đồng ý; sửa dữ liệu thì đi theo
+  bản phát hành (hàm `ensure…` chạy lúc khởi động) hoặc hỏi trước.
+- File chủ sản phẩm gửi có thông tin người thật (tên, số tài khoản…): chỉ đọc phần cần, không chép ra nơi khác.
+- Không bịa số liệu chiến dịch, sao, lượt tham gia, số tiền.
+
+## 3. Máy và cách chạy
+
+- VPS dùng chung, RAM nhỏ: **mọi build / test / typecheck chạy qua `scripts/heavy`**.
+- Test chỉ chạy trên database test: `set -a; . ./.env; set +a; unset DATABASE_URL` rồi `scripts/heavy go test …`.
+  Không bao giờ để test thấy `DATABASE_URL` thật. Sửa nhỏ thì chạy test liên quan, không chạy cả bộ (~15 phút).
+- Lệnh, kiến trúc, môi trường: xem `CLAUDE.md`.
+
+## 4. Giao diện
+
+- **HUB:** không hiệu ứng tải (spinner, "Đang tải…", thanh chạy trên cùng).
+  **App Đối soát thì ngược lại — có hiệu ứng tải kiểu Power BI** (owner, 2026-11-01): thanh vàng chạy dưới thanh công
+  cụ (`BiLoadBar`) và khung xám nhấp nháy thay cho bảng / biểu đồ khi chưa có dữ liệu (`BiSkeleton`), không ghi chữ
+  "Đang tải…". Thêm chuyển động Power BI: màn mở app có cột vàng + chấm chạy (`BiSplash`, cả sau khi đăng nhập), ô biểu
+  đồ hiện dần và cột/thanh mọc lên mỗi lần chuyển trang (CSS cuối `pages/bi.vue`), trang đăng nhập có thẻ trượt vào và
+  chấm chạy trên đầu thẻ khi đang đăng nhập (`pages/auth/reconcile.vue`, form có `aria-busy`).
+- Xác nhận trong app (`askConfirm` / `askText`), không dùng `window.confirm` / `prompt`.
+- Danh sách dài phải phân trang.
+- Ô nhập tiền tự thêm dấu chấm khi gõ (`v-money` trong app Đối soát).
+- **Mọi danh sách nghiệp vụ (case, conversion, biên bản, tiền về, lệnh chi…) phải bấm vào dòng được để xem chi tiết +
+  "Lịch sử xử lý"** (ai làm, lúc nào, ghi chú). Làm tính năng mới thì làm luôn phần này, không chờ nhắc.
+- Thiết kế: chủ sản phẩm đã chê nhiều lần khi AI tự đoán — **hỏi ảnh mẫu** trước khi làm giao diện mới.
+- **App Đối soát tách hẳn khỏi HUB:** giao diện kiểu Power BI (Fluent, góc vuông, Segoe UI), logo và tên riêng
+  "3RDHub Vietnam", phiên bản riêng, thông báo riêng (kind `ds.*`), cài đặt riêng. Không đưa trang / kiểu HUB vào.
+- Trả lời chủ sản phẩm bằng tiếng Việt, ngắn, rõ; nói thật chỗ chưa làm / chưa kiểm tra được.
+
+## 5. Nghiệp vụ đã chốt (đừng làm khác)
+
+- Vai trò cố định 8 role, nhánh HOD → AM → TeamLead → thành viên. % hoa hồng từng người đặt ở HUB (Khoán / Chia
+  hoa hồng); chiến dịch chi 2 kỳ thì AM/TL chọn kỳ 1 (tuần) và kỳ 2 (T+1) cho cấp dưới, không ai nhận hơn quản lý ở
+  bất kỳ kỳ nào.
+- Lịch chi (Đối soát → Lịch chi hoa hồng): chi tuần tối đa X% giá trị đơn, phần còn lại chi **sau khi chốt biên bản
+  đối soát tháng**.
+- Đăng nhập passkey (Face ID / Touch ID / vân tay / Windows Hello) cho app Đối soát (owner, 2026-11-01, "như app bank tự nhận
+  diện thiết bị"): `backend/server/passkey.go` (go-webauthn, RP = doisoat.3rdvn.io.vn, khóa thiết bị + bắt buộc xác thực
+  sinh trắc, thay cả mật khẩu lẫn 2FA), bật trong Cài đặt → Bảo mật & đăng nhập (nhập lại mật khẩu; nút ở trang đăng nhập chỉ hiện trên máy đã bật), tên/biểu tượng theo thiết bị ở
+  `frontend/lib/passkey.ts` (MacBook = Touch ID, iPhone = Face ID trừ dòng có nút Home, Android = vân tay).
+- Biên bản đối soát — tên gọi (owner, 2026-11-01): **"Hệ thống ghi nhận"** (số hệ thống tự tính, chỉ tham khảo — không gọi
+  "Phải thu") và **"Đối soát chốt"** (số hai bên chốt); tiền đã về gọi "Đã nhận", "Còn phải nhận" = thực nhận sau VAT − đã nhận.
+- Biên bản đối soát: **VAT tính trên số đối tác xác nhận**, không tính trên số hệ thống. Có đúng 3 kiểu: Không tính
+  VAT; **Số tiền chưa bao gồm VAT** (+ VAT = tổng số tiền); **Số tiền đã bao gồm VAT** (tách thuế VAT ra). Thuế
+  5/8/10/15% hoặc tự nhập. **Chênh lệch = số đối tác xác nhận − số hệ thống** (mọi kiểu VAT). "Đã thu" chỉ tính tiền đã ghi
+  nhận thật (tiền về / thanh toán), không suy từ trạng thái case ("đã giải ngân" không phải tiền đối tác trả). **Ghi nhận tiền về = "Thực nhận sau VAT" − tiền đã
+  ghi nhận trước đó, KHÔNG cộng thêm VAT** (vd đã gồm VAT 10%: xác nhận 8.229.000 → thực nhận 7.480.909); chỉ cần
+  nhập mã thanh toán.
+- Ngoại lệ đối soát: chuyển kỳ case phải có lý do, có lịch sử và hoàn tác; điều chỉnh ± có lý do. Biên bản đã chốt
+  không bị đổi.
+- Lệnh chi: Kế toán lập → Giám đốc duyệt (Giám đốc được tự duyệt lệnh mình lập, có ghi lại). File Techcombank theo
+  mẫu `Payroll_Mixed` (8 cột), ngân hàng ghi **mã 8 số** theo danh sách `DomesticBeneficiaryBank`.
+- Ngày cập nhật của đơn = ngày lên đơn; chỉ đổi khi đơn thật sự thay đổi; lịch sử giữ ở "Lịch sử xử lý".
+
+---
+
 # 3RDVN HUB — bàn giao cho Claude Code
 
 Ngày: 2026-09-28. Người dùng là chủ sản phẩm. Đọc file này rồi làm tiếp trên máy thật. Không đoán, không reset git, không đụng hệ thống khác trên cùng VPS.

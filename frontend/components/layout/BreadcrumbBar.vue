@@ -12,7 +12,7 @@ const home = computed(() => (props.plane === "control" ? "/control/dashboard" : 
 </script>
 <template>
   <nav class="hidden min-w-0 items-center gap-1 text-sm sm:flex" aria-label="Đường dẫn">
-    <NuxtLink :to="home" class="text-muted hover:text-foreground">{{ plane === "control" ? "Điều hành" : "3RDVN HUB" }}</NuxtLink>
+    <NuxtLink :to="home" class="text-muted hover:text-foreground">{{ plane === "control" ? "Điều hành" : "3RDHub Vietnam" }}</NuxtLink>
     <span class="text-muted">/</span>
     <span class="truncate font-medium">{{ current?.label ?? "Trang" }}</span>
   </nav>

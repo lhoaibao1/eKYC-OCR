@@ -3,9 +3,10 @@ import { useQueryClient } from "@tanstack/vue-query"
 import { ArrowDown, ArrowUp, Plus, RotateCcw, Save, Trash2 } from "lucide-vue-next"
 import { api } from "~/lib/api/client"
 import { errorMessage } from "~/lib/feedback"
+import { statusApplicationMessage, type StatusApplication } from "~/lib/statusApplication"
 import { toast } from "~/stores/toast"
 import { slugKey } from "~/lib/affiliate/leadFields"
-import { orderStatusKey, type OrderStatus } from "~/composables/useOrderStatuses"
+import { orderStatusKey, statusColorHex, type OrderStatus } from "~/composables/useOrderStatuses"
 
 // Settings → Trạng thái đơn: the unit's own order statuses. Partner statuses are mapped onto these; each one says
 // how it counts for money (commission is only written for "Ghi hoa hồng").
@@ -29,8 +30,9 @@ function setBonus(r: Row & { prev?: string }, v: string) {
   }
 }
 const colors = [
-  { value: "blue", label: "Xanh dương" }, { value: "amber", label: "Vàng" }, { value: "teal", label: "Xanh ngọc" },
-  { value: "green", label: "Xanh lá" }, { value: "red", label: "Đỏ" }, { value: "gray", label: "Xám" }, { value: "violet", label: "Tím" },
+  { value: "blue", label: "Xanh dương" }, { value: "sky", label: "Xanh trời" }, { value: "teal", label: "Xanh ngọc" },
+  { value: "green", label: "Xanh lá" }, { value: "amber", label: "Vàng" }, { value: "orange", label: "Cam" }, { value: "red", label: "Đỏ" },
+  { value: "pink", label: "Hồng" }, { value: "violet", label: "Tím" }, { value: "indigo", label: "Chàm" }, { value: "gray", label: "Xám" },
 ]
 function add() { rows.value.push({ key: "", label: "", base: "pending", color: "blue", fresh: true }) }
 function labelChanged(r: Row) { if (r.fresh) r.key = slugKey(r.label) }
@@ -39,16 +41,20 @@ function move(i: number, d: number) {
   if (j < 0 || j >= rows.value.length) return
   const l = [...rows.value]; [l[i], l[j]] = [l[j]!, l[i]!]; rows.value = l
 }
-function restore() {
-  if (window.confirm("Đưa danh sách về mặc định?")) rows.value = (query.data.value?.data.defaults ?? []).map((x) => ({ ...x }))
+async function restore() {
+  if ((await askConfirm({ kind: "undo", title: "Đưa danh sách về mặc định?", ok: "Về mặc định" }))) rows.value = (query.data.value?.data.defaults ?? []).map((x) => ({ ...x }))
 }
+const application=ref<StatusApplication>()
 const saving = ref(false)
 async function save() {
   saving.value = true
   try {
     const statuses = rows.value.filter((r) => r.label.trim()).map(({ fresh, prev, ...x }) => x)
-    client.setQueryData(orderStatusKey, await api("/api/v1/tenant/order-statuses", { method: "PUT", body: { statuses } }))
-    toast({ tone: "success", title: "Đã lưu trạng thái đơn" })
+    const result=await api<{data:{statuses:OrderStatus[];defaults:OrderStatus[];application:StatusApplication}}>("/api/v1/tenant/order-statuses", { method: "PUT", body: { statuses } })
+    client.setQueryData(orderStatusKey,result)
+    application.value=result.data.application
+    await client.invalidateQueries({predicate:q=>['/api/v1/tenant/reconcile','/api/v1/conversions','/api/v1/leads'].includes(String(q.queryKey[0]))})
+    toast({ tone:application.value?.failed||application.value?.blocked?"error":"success",title:statusApplicationMessage(application.value) })
   } catch (err) {
     toast({ tone: "error", title: errorMessage(err, "Không lưu được") })
   } finally {
@@ -58,6 +64,7 @@ async function save() {
 </script>
 <template>
   <div class="osp">
+    <PhoneHead title="Trạng thái đơn" />
     <div class="osp__top">
       <div>
         <NuxtLink to="/setting" class="osp__back">← Cài đặt</NuxtLink>
@@ -66,16 +73,17 @@ async function save() {
       </div>
       <div class="osp__acts">
         <button type="button" class="osp__ghost" @click="restore"><RotateCcw :size="14" /> Mặc định</button>
-        <Button type="button" :disabled="!dirty || saving" @click="save"><Save :size="15" /> {{ saving ? "Đang lưu…" : "Lưu" }}</Button>
+        <Button type="button" :disabled="!dirty || saving" @click="save"><Save :size="15" /> {{saving?"Đang lưu và áp dụng…":"Lưu"}}</Button>
       </div>
     </div>
+    <p v-if="application" class="osp__hint" role="status">{{statusApplicationMessage(application)}}<span v-for="detail in application.details" :key="detail" style="display:block">{{detail}}</span></p>
     <section class="nova-card osp__card">
       <div class="osp__row osp__row--head"><span>Tên trạng thái</span><span>Mã</span><span>Ghi nhận bonus</span><span>Màu</span><span /></div>
       <div v-for="(r, i) in rows" :key="i" class="osp__row">
         <Input v-model="r.label" placeholder="VD: Chờ giải ngân" maxlength="60" @update:model-value="labelChanged(r)" />
         <Input v-model="r.key" :disabled="!r.fresh" spellcheck="false" class="osp__code" />
         <Select :model-value="bonusOf(r)" :options="bonusOptions" placeholder="" @update:model-value="setBonus(r, String($event))" />
-        <span class="osp__color"><i :class="`dot-${r.color}`" /><Select v-model="r.color" :options="colors" placeholder="" /></span>
+        <span class="osp__color"><i :style="{ background: statusColorHex[r.color] ?? '#6b7280' }" /><Select v-model="r.color" :options="colors" placeholder="" /></span>
         <span class="osp__tools">
           <button type="button" title="Lên" :disabled="i === 0" @click="move(i, -1)"><ArrowUp :size="15" /></button>
           <button type="button" title="Xuống" :disabled="i === rows.length - 1" @click="move(i, 1)"><ArrowDown :size="15" /></button>
@@ -103,7 +111,7 @@ async function save() {
 .osp__color { display: flex; align-items: center; gap: 6px; }
 .osp__color > :last-child { flex: 1; min-width: 0; }
 .osp__color i { flex: none; width: 12px; height: 12px; border-radius: 50%; }
-.dot-blue { background: #2563eb; } .dot-amber { background: #d97706; } .dot-teal { background: #0d9488; } .dot-green { background: #16a34a; } .dot-red { background: #dc2626; } .dot-gray { background: #6b7280; } .dot-violet { background: #7c3aed; }
+
 .osp__tools { display: inline-flex; gap: 2px; justify-content: flex-end; }
 .osp__tools button { display: inline-grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; }
 .osp__tools button:disabled { opacity: .3; cursor: default; }

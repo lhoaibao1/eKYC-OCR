@@ -1,5 +1,6 @@
 <script setup lang="ts">
-definePageMeta({ middleware: ["guest"] })
-await navigateTo("/auth/login")
+import AuthEntry from "~/components/auth/AuthEntry.vue"
+
+definePageMeta({ middleware: ["guest"], layout: "default" })
 </script>
-<template><div /></template>
+<template><AuthEntry /></template>

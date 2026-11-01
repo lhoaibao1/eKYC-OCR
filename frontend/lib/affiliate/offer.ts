@@ -16,6 +16,8 @@ export type OfferContent = {
   commission_rates: OfferRate[]
   sections: Record<string, string>
   labels?: { text: string; url: string }[] // extra chips in the hero meta row, optionally linked
+  highlights?: string[] // the catalog card's tags, chosen by the admin: hot | featured | top_pay | new
+  effect?: string // the effect drawn inside the card: "" | fireworks | confetti
 }
 export type OfferStats = {
   days: number
@@ -86,7 +88,7 @@ export function formatCount(value: unknown): string {
 }
 
 export function blankOffer(): OfferContent {
-  return { banner_url: "", category: "", badge: "", settlement_cycle: "", payment_schedule: "", commission_rates: [], sections: {}, labels: [] }
+  return { banner_url: "", category: "", badge: "", settlement_cycle: "", payment_schedule: "", commission_rates: [], sections: {}, labels: [], highlights: [], effect: "" }
 }
 
 export type Industry = { id: string; name: string; icon: string }

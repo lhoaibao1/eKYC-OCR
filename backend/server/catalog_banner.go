@@ -142,7 +142,7 @@ func (s *Server) createCatalogBanner(w http.ResponseWriter, r *http.Request) {
 	}
 	image := art.URL
 	if err := s.lite.AddCatalogBanner(r.Context(), tenantID, image, link); err != nil {
-		removeFiles(written)
+		s.removeFiles(written)
 		writeInternal(w, r, err)
 		return
 	}

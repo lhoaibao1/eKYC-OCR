@@ -55,7 +55,7 @@ async function save() {
       </ol>
     </details>
     <p class="zb__note">Token cũng lấy trong Zalo Bot Creator.</p>
-    <div><Button type="button" :disabled="busy" @click="save">{{ busy ? "Đang kiểm tra…" : "Lưu & kết nối" }}</Button></div>
+    <div><Button type="button" :disabled="busy" @click="save">{{ "Lưu & kết nối" }}</Button></div>
   </section>
 </template>
 <style scoped>

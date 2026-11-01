@@ -1,0 +1,30 @@
+Mode: Built-in image_gen.imagegen edit/compositing
+Asset: Ember AI in the actual 3RDHub Vietnam desktop and mobile UI
+
+Use case: compositing / ads-marketing.
+Primary request: REPLACE the previous generic Ember poster with one that unmistakably shows the user's ACTUAL 3RDVN / 3RDHub Vietnam affiliate system. The user rejected the prior picture because it looked unrelated to their application. Authentic system UI is the central requirement, above decorative effects.
+
+Input roles:
+Image 1 /opt/3rdvn-affiliate-saas/output/imagegen/ember-ai-desktop-mobile-v1.png = REJECTED PREVIOUS POSTER / edit target. It may provide the desktop+phone concept ONLY. Remove its invented generic workspace and overly generic neon presentation.
+Image 2 /tmp/3rdvn-browser/ember-real-hub-desktop.png = AUTHORITATIVE ACTUAL DESKTOP SCREENSHOT. Composite this real screenshot into the large desktop/browser view, preserving its content and layout, especially the authentic 3RDVN robot logo at upper left, white left navigation, pale lavender background, green campaign banner, actual offer-card grid and actual Ember popup at the right. Do not redraw an imaginary app. The recognizable system must remain sharply visible, not blurred behind an oversized AI card.
+Image 3 /tmp/3rdvn-browser/ember-real-hub-mobile.png = AUTHORITATIVE ACTUAL MOBILE APP SCREENSHOT. This shows the mobile offer cards, real bottom navigation and real draggable navy Ember bubble. Preserve this app identity.
+Image 4 /tmp/3rdvn-browser/ember-real-hub-mobile-chat.png = AUTHORITATIVE ACTUAL MOBILE WITH EMBER OPEN. Use this exact integrated mobile view inside the main phone: keep the surrounding mobile app header/footer and the actual dark Ember popup with its real avatar, modes and controls.
+Image 5 /opt/3rdvn-affiliate-saas/frontend/public/ember/ember-avatar-v2.png = existing Ember avatar identity only. Preserve this white/cyan winking robot shaped like a 3. It must stay distinct from the original 3RDVN system logo in the screenshots.
+
+Make ONE finished high-resolution landscape 16:9 Vietnamese feature introduction image.
+Art direction: authentic product showcase / press-kit style, clean white and very pale lavender backdrop, restrained purple accents taken from the real application. No neon nightclub background, no fake sci-fi dashboard. Emphasize clear actual screenshots rather than decorative hardware. Excellent Vietnamese typography with correct accents.
+Composition: a large nearly front-facing desktop/browser or thin laptop view occupying most of the central-left area, showing Image 2 in full. A smaller realistic smartphone toward the right showing Image 4. Both screen contents must remain useful and recognizable. The desktop navigation and actual 3RDVN logo must be visible and readable. Fit the whole device silhouettes within the image. Use simple subtle shadows and small clean margins. Keep at least 70 percent of the poster area devoted to the authentic interface visuals. A small circular callout inset can show the ACTUAL navy floating Ember bubble from Image 3, labeled "Ember ngay trong HUB", without creating a third full device.
+
+Verbatim poster typography outside the screenshots:
+Large headline: "Ember AI"
+Subtitle: "Trợ lý ngay trong 3RDHub Vietnam"
+Small tag: "DESKTOP + MOBILE"
+Three short feature captions beneath the devices, restrained and legible:
+"Báo cáo theo quyền"
+"Tạo link chiến dịch"
+"Tra cứu web & trò chuyện thoại"
+Footer: "app.3rdvn.io.vn"
+
+Inside the screens: preserve screenshot UI rather than rewriting it. Keep the authentic "3RDVN" logo, navigation labels such as "Chiến dịch", "Tạo link", "Báo cáo", "Đội nhóm", the actual offer imagery/labels, "Trợ lý Ember", actual mode pills and microphone controls. Do not invent financial metrics, add new offers, alter existing commission values, substitute fake star ratings or redesign the brand. Existing tiny screenshot text may be naturally small; do not replace it with invented prose. Preserve the actual interface's light desktop / dark mobile distinction and existing UI details. Keep the UAT badge if it is present in the supplied screenshots; this is a feature-preview image, not a claim of public launch.
+
+Absolute constraints: The result must clearly look like THIS user's affiliate HUB with Ember embedded, not a stand-alone generic chatbot. No system-brand/logo replacement, no fabricated dashboard or data, no arbitrary extra toolbars, no end-user model selector, no API/VPS technical diagrams, no personal email/phone/account numbers, no extra advertising slogans, no watermark. Use screenshots as faithful inserted screen content, not loose style inspiration.

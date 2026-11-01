@@ -66,7 +66,7 @@ onMounted(() => {
         <UserMenu />
       </header>
       <p class="shrink-0 border-b border-border bg-[#f4f7fb] px-4 py-1.5 text-[11px] text-[#1d4e89] sm:px-6">
-        Bàn điều hành. Quản lý doanh nghiệp, giấy phép, module và mức dùng. Đây không phải màn hình 3RDVN HUB.
+        Bàn điều hành. Quản lý doanh nghiệp, giấy phép, module và mức dùng. Đây không phải màn hình 3RDHub Vietnam.
       </p>
       <main class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
         <div class="mx-auto w-full max-w-[96rem] p-3 sm:p-5">

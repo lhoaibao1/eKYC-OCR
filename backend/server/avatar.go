@@ -104,17 +104,7 @@ func (s *Server) putOwnAvatar(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, r, err.Error())
 		return
 	}
-	if err := os.MkdirAll(s.avatarDir(), 0o700); err != nil {
-		writeInternal(w, r, err)
-		return
-	}
-	tmp := s.avatarPath(uid) + ".tmp"
-	if err := os.WriteFile(tmp, jpg, 0o600); err != nil {
-		writeInternal(w, r, err)
-		return
-	}
-	if err := os.Rename(tmp, s.avatarPath(uid)); err != nil {
-		_ = os.Remove(tmp)
+	if err := s.putFile(r.Context(), areaAvatars, uid.String()+".jpg", jpg, 0o600); err != nil {
 		writeInternal(w, r, err)
 		return
 	}
@@ -124,7 +114,7 @@ func (s *Server) putOwnAvatar(w http.ResponseWriter, r *http.Request) {
 // deleteOwnAvatar: DELETE /account/avatar — back to the mascot.
 func (s *Server) deleteOwnAvatar(w http.ResponseWriter, r *http.Request) {
 	uid, _ := platformhttp.UserID(r.Context())
-	_ = os.Remove(s.avatarPath(uid))
+	s.deleteFile(r.Context(), areaAvatars, uid.String()+".jpg")
 	platformhttp.WriteData(w, http.StatusOK, map[string]string{"avatar_url": ""})
 }
 
@@ -143,15 +133,18 @@ func (s *Server) getAvatar(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	f, err := os.Open(s.avatarPath(target))
+	data, mod, err := s.getFile(r.Context(), areaAvatars, target.String()+".jpg")
 	if err != nil {
 		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", "not found")
 		return
 	}
-	defer f.Close()
-	st, _ := f.Stat()
 	w.Header().Set("Content-Type", "image/jpeg")
-	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable") // the URL carries the version
+	// Kept a year only when the URL carries the version (avatarURL adds ?v=); a bare URL is checked every time.
+	if r.URL.Query().Get("v") != "" {
+		w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "private, no-cache")
+	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	http.ServeContent(w, r, "", st.ModTime(), f)
+	serveBytes(w, r, "", mod, data)
 }

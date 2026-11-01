@@ -122,13 +122,14 @@ function status(name: Name) {
 </script>
 <template>
   <div class="sso-page">
+    <PhoneHead title="Đăng nhập Google, Microsoft, Zalo" />
     <div class="sso-top">
       <div>
         <NuxtLink to="/setting" class="sso-back">← Cài đặt</NuxtLink>
         <h1>Đăng nhập Google, Microsoft và Zalo</h1>
         <p>Cả ba đều miễn phí. Làm theo hướng dẫn bên phải, dán mã vào đây rồi bấm Lưu.</p>
       </div>
-      <Button type="button" :disabled="!manage || saving" @click="save"><Save :size="15" /> {{ saving ? "Đang lưu…" : "Lưu" }}</Button>
+      <Button type="button" :disabled="!manage || saving" @click="save"><Save :size="15" /> {{ "Lưu" }}</Button>
     </div>
 
     <LoadingState v-if="query.isPending.value" />
@@ -235,7 +236,7 @@ function status(name: Name) {
         </div>
         <ol v-if="guide === 'google'" class="sso-steps">
           <li>
-            Mở <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">Google Cloud Console <ExternalLink :size="12" /></a>, đăng nhập bằng Gmail. Bấm chọn project ở thanh trên → <b>New project</b>, đặt tên (ví dụ "3RDVN HUB") → Create.
+            Mở <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">Google Cloud Console <ExternalLink :size="12" /></a>, đăng nhập bằng Gmail. Bấm chọn project ở thanh trên → <b>New project</b>, đặt tên (ví dụ "3RDHub Vietnam") → Create.
           </li>
           <li>
             Vào menu <b>APIs &amp; Services → OAuth consent screen</b> (bản mới tên là <b>Google Auth Platform</b>) → <b>Get started</b>. Điền tên app, email hỗ trợ, chọn <b>External</b>, điền email liên hệ → Create.
@@ -260,7 +261,7 @@ function status(name: Name) {
           <li>
             Mở <a href="https://developers.zalo.me/" target="_blank" rel="noopener">Zalo for Developers <ExternalLink :size="12" /></a>, đăng nhập bằng Zalo của anh (quét QR). Lần đầu Zalo hỏi thông tin nhà phát triển, điền cho xong.
           </li>
-          <li>Bấm <b>Tạo ứng dụng mới</b> (Create App): tên hiển thị "3RDVN HUB", danh mục, mô tả ngắn → Tạo.</li>
+          <li>Bấm <b>Tạo ứng dụng mới</b> (Create App): tên hiển thị "3RDHub Vietnam", danh mục, mô tả ngắn → Tạo.</li>
           <li>
             Vào <b>Cài đặt</b> của ứng dụng → <b>Xác thực tên miền</b> (Domain verification): nhập <code>{{ origin.replace(/^https?:\/\//, "") }}</code>, chọn cách <b>tải file HTML</b>. Zalo đưa một file tên kiểu <code>zalo_verifierXXXX.html</code>: chép <b>tên file đó</b> dán vào ô "Mã xác thực tên miền" ở thẻ Zalo bên trái → <b>Lưu</b> → quay lại Zalo bấm <b>Xác thực</b>.
           </li>
@@ -277,7 +278,7 @@ function status(name: Name) {
           <li>
             Mở <a href="https://entra.microsoft.com/" target="_blank" rel="noopener">Microsoft Entra admin center <ExternalLink :size="12" /></a> và đăng nhập. Đăng ký app là miễn phí. Nếu Microsoft yêu cầu tạo tài khoản Azure, chọn gói <b>Free</b>; có thể phải xác minh thẻ nhưng việc đăng ký app không bị tính tiền.
           </li>
-          <li>Vào <b>Applications → App registrations → New registration</b>. Đặt tên (ví dụ "3RDVN HUB").</li>
+          <li>Vào <b>Applications → App registrations → New registration</b>. Đặt tên (ví dụ "3RDHub Vietnam").</li>
           <li>
             <b>Supported account types</b>: chọn <i>Accounts in any organizational directory and personal Microsoft accounts</i>. Nó ứng với lựa chọn "Mọi tài khoản Microsoft" ở đây.
           </li>

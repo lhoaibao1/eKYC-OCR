@@ -16,10 +16,11 @@ import (
 	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
 )
 
-// Channels, regions and teams (owner, 2026-09-29): a channel (Kênh) is run by a HOD, a region (Vùng) by an AM
-// inside a channel, a team by a TeamLead inside a region. Groups carry the sales line: a region's AM reports to
-// the channel's HOD, a team's TeamLead to the region's AM, and a team's members to its TeamLead. A member's
-// group is the publisher's group_code (Postgres); the groups themselves live in SQLite with the access data.
+// Channels, regions and teams (owner, 2026-09-29): a channel (Kênh), a region (Vùng) inside a channel, a team inside
+// a region, each with the person in charge. They are labels to tell members apart, nothing more (owner, 2026-10-10:
+// "Vùng kênh team t để cho có cho phân biệt" — they used to set the sales line, members got an AM / TeamLead they
+// never had and could not be taken out). Who manages whom is set on the member only (admin, or the invite link).
+// A member's group is the publisher's group_code (Postgres); the groups live in SQLite with the access data.
 // Admin and Sale Admin manage every group; a HOD or AM manages the groups under the ones they run.
 
 type memberGroup struct {
@@ -253,9 +254,10 @@ func (s *Server) mayManageGroup(r *http.Request, tenant uuid.UUID, g memberGroup
 	if d.All {
 		return true
 	}
-	me, _ := platformhttp.TenantUserID(r.Context())
+	// Channels are the admin's (owner, 2026-10-24: "HOD làm gì được tạo kênh?"); a HOD works inside the channel the
+	// admin gives them — regions and teams.
 	if g.Kind == "channel" {
-		return g.ManagerID == me.String() && s.lite.memberRoleCode(r.Context(), me) == "hod"
+		return false
 	}
 	all, err := s.lite.Groups(r.Context(), tenant)
 	if err != nil {
@@ -335,54 +337,7 @@ func (s *Server) saveGroup(w http.ResponseWriter, r *http.Request) {
 	if old.ID != "" && old.Code != g.Code { // members follow a renamed code
 		_, _ = s.pool.Exec(ctx, `UPDATE publishers SET group_code = $1, updated_at = now() WHERE tenant_id = $2 AND group_code = $3`, g.Code, tenant, old.Code)
 	}
-	s.applyGroupLine(ctx, tenant, g)
 	s.listGroups(w, r)
-}
-
-// applyGroupLine makes the sales line follow the group: the group's head reports to the head of the group it
-// sits in (AM → HOD, TeamLead → AM), the heads of the groups inside it report to this head, and a team's
-// members (Publisher / DSA / TSA) report to the team's TeamLead.
-func (s *Server) applyGroupLine(ctx context.Context, tenant uuid.UUID, g memberGroup) {
-	head, err := uuid.Parse(g.ManagerID)
-	if err != nil {
-		return
-	}
-	if g.ParentID != "" {
-		if parent, ok, _ := s.lite.Group(ctx, tenant, g.ParentID); ok {
-			if up, err := uuid.Parse(parent.ManagerID); err == nil {
-				_ = s.lite.SetManager(ctx, tenant, head, up, "group")
-			}
-		}
-	}
-	if all, err := s.lite.Groups(ctx, tenant); err == nil {
-		for _, child := range all {
-			if child.ParentID == g.ID {
-				if down, err := uuid.Parse(child.ManagerID); err == nil {
-					_ = s.lite.SetManager(ctx, tenant, down, head, "group")
-				}
-			}
-		}
-	}
-	if g.Kind != "team" {
-		return
-	}
-	rows, err := s.pool.Query(ctx, `SELECT tu.id FROM publishers p JOIN users u ON u.email = p.email JOIN tenant_users tu ON tu.user_id = u.id AND tu.tenant_id = p.tenant_id WHERE p.tenant_id = $1 AND p.group_code = $2`, tenant, g.Code)
-	if err != nil {
-		return
-	}
-	var members []uuid.UUID
-	for rows.Next() {
-		var id uuid.UUID
-		if rows.Scan(&id) == nil {
-			members = append(members, id)
-		}
-	}
-	rows.Close()
-	for _, m := range members {
-		if managerRoleFor(s.lite.memberRoleCode(ctx, m)) == "team_lead" {
-			_ = s.lite.SetManager(ctx, tenant, m, head, "group")
-		}
-	}
 }
 
 func (s *Server) deleteGroup(w http.ResponseWriter, r *http.Request) {
@@ -405,11 +360,14 @@ func (s *Server) deleteGroup(w http.ResponseWriter, r *http.Request) {
 		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "you can only manage groups inside the ones you run")
 		return
 	}
-	var members, teams int
-	_ = s.pool.QueryRow(ctx, `SELECT count(*) FROM publishers WHERE tenant_id = $1 AND group_code = $2`, tenant, g.Code).Scan(&members)
-	_ = s.lite.db.QueryRowContext(ctx, `SELECT count(*) FROM member_group WHERE parent_id = ?`, g.ID).Scan(&teams)
-	if members > 0 || teams > 0 {
-		platformhttp.WriteError(w, r, http.StatusConflict, "conflict", "move the members and groups out of this group first")
+	// A group can always go (owner, 2026-10-10: "xóa cũng đéo được"): its members are left without a group and the
+	// groups inside it stand on their own. Nobody's manager changes.
+	if _, err := s.pool.Exec(ctx, `UPDATE publishers SET group_code = '', updated_at = now() WHERE tenant_id = $1 AND group_code = $2`, tenant, g.Code); err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	if _, err := s.lite.db.ExecContext(ctx, `UPDATE member_group SET parent_id = '' WHERE parent_id = ?`, g.ID); err != nil {
+		writeInternal(w, r, err)
 		return
 	}
 	if _, err := s.lite.db.ExecContext(ctx, `DELETE FROM member_group WHERE id = ?`, g.ID); err != nil {

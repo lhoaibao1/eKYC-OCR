@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useQuery } from "@tanstack/vue-query"
 import type { Component } from "vue"
-import { Bot, Send, Columns3, Globe, ListChecks, TableProperties, FileText, ScanFace, KeyRound, LayoutList, Mail, Palette, Paintbrush, ShieldCheck, UserPlus, UserRound } from "lucide-vue-next"
+import { Banknote, Bot, Megaphone, Send, Share2, Columns3, Globe, ListChecks, TableProperties, FileText, ScanFace, KeyRound, LayoutList, Mail, Palette, Paintbrush, ShieldCheck, UserPlus, UserRound } from "lucide-vue-next"
 import { api } from "~/lib/api/client"
 
 // Settings hub: one square tile per area, grouped. Each tile opens its own page.
@@ -44,6 +44,7 @@ const groups = computed<{ title: string; tiles: Tile[] }[]>(() => [
   {
     title: "Kết nối & dữ liệu",
     tiles: [
+      { to: "/setting/ai", icon: Bot, title: "Trợ lý Ember", text: "Kết nối Studio trên VPS, quản lý AI và giọng nói", tone: "violet", show: can("settings.manage") },
       { to: "/setting/domains", icon: Globe, title: "Tên miền", text: "Domain tạo link, domain postback + API, domain endpoint", tone: "blue", show: can("settings.manage") },
       { to: "/setting/order-statuses", icon: ListChecks, title: "Trạng thái đơn", text: "Trạng thái bên mình, gán trạng thái đối tác vào đây", tone: "violet", show: can("settings.manage") },
       { to: "/setting/report-fields", icon: TableProperties, title: "Trường báo cáo đơn", text: "Trường chuẩn để gán macro đối tác, hiện chung trong báo cáo", tone: "teal", show: can("settings.manage") },
@@ -61,7 +62,10 @@ const groups = computed<{ title: string; tiles: Tile[] }[]>(() => [
     title: "Thông báo & pháp lý",
     tiles: [
       { to: "/setting/mail", icon: Send, title: "Gửi mail", text: "SMTP, Brevo API, kênh gửi theo từng loại thư", tone: "violet", show: can("settings.manage") },
-      { to: "/setting/zalo-bot", icon: Bot, title: "Zalo Bot", text: "Kết nối bot, chọn thông báo gửi qua Zalo", tone: "blue", show: can("settings.manage") },
+      { to: "/setting/zalo-bot", icon: Bot, title: "Nội dung thông báo", text: "Tiêu đề, nội dung thông báo app / điện thoại / Zalo; kết nối Zalo bot, Zalo OA", tone: "blue", show: can("settings.manage") },
+      { to: "/setting/share-meta", icon: Share2, title: "Chia sẻ link (SEO)", text: "Tiêu đề, mô tả, ảnh khi dán link lên Zalo / Facebook; link chiến dịch", tone: "sky", show: can("settings.manage") },
+      { to: "/setting/promo-banners", icon: Megaphone, title: "Banner thông báo", text: "Slider giới thiệu camp hot khi người dùng quay lại sau một thời gian", tone: "pink", show: can("settings.manage") },
+      { to: "/setting/payout-gateway", icon: Banknote, title: "Rút tiền tự động", text: "Cổng chi hộ: payOS, MoMo, VNPAY, ZaloPay, ngân hàng", tone: "green", show: can("settings.manage") },
       { to: "/setting/mail-templates", icon: Mail, title: "Email", text: "Nội dung thư, logo, màu, chữ ký", tone: "sky" },
       { to: "/setting/legal", icon: FileText, title: "Chính sách, điều khoản", text: "Trang /privacy và /terms", tone: "slate" },
       { to: "/account", icon: UserRound, title: "Tài khoản của tôi", text: "Hồ sơ, mật khẩu, giới thiệu", tone: "rose" },
@@ -71,6 +75,7 @@ const groups = computed<{ title: string; tiles: Tile[] }[]>(() => [
 </script>
 <template>
   <div class="hub">
+    <PhoneHead title="Cài đặt" sub="Chọn mục cần chỉnh." fallback="/menu" />
     <header class="hub__head">
       <h1>Cài đặt</h1>
       <p>Chọn mục cần chỉnh.</p>
@@ -128,5 +133,21 @@ const groups = computed<{ title: string; tiles: Tile[] }[]>(() => [
 .tile--sky { --tone: #0284c7; }
 .tile--slate { --tone: #475569; }
 .tile--rose { --tone: #e11d48; }
+/* Phone: each group a card of rows (icon, name, one line), like the app's menu. */
+@media (max-width: 767px) {
+  .hub { gap: 16px; }
+  .hub__head { display: none; }
+  .hub__group h2 { padding: 0 4px; }
+  .hub__grid { display: flex; flex-direction: column; gap: 0; padding: 4px 16px; border-radius: 24px; background: var(--mx-card); box-shadow: var(--mx-shadow); }
+  .tile { flex-direction: row; align-items: center; gap: 12px; aspect-ratio: auto; padding: 12px 0; border: 0; border-top: 1px solid var(--mx-line); border-radius: 0; background: transparent; display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; grid-template-areas: "icon title status" "icon text text"; row-gap: 2px; }
+  .tile:first-child { border-top: 0; }
+  .tile::after { display: none; }
+  .tile:hover { transform: none; box-shadow: none; }
+  .tile__icon { grid-area: icon; width: 44px; height: 44px; margin: 0; border-radius: 14px; }
+  .tile__icon :deep(svg) { width: 22px; height: 22px; }
+  .tile__title { grid-area: title; font-size: 14.5px; font-weight: 700; }
+  .tile__text { grid-area: text; font-size: 12px; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+  .tile__status { grid-area: status; margin: 0; }
+}
 @media (prefers-reduced-motion: reduce) { .tile { transition: none; } .tile:hover { transform: none; } }
 </style>

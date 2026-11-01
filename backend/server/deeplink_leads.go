@@ -112,7 +112,8 @@ var deeplinkFields = []string{"trans_id", "full_name", "phone_number", "nid", "d
 
 // GET /deeplink-leads — leads of the Lead & Deeplink projects, newest first.
 func (s *Server) listDeeplinkLeads(w http.ResponseWriter, r *http.Request) {
-	if !s.allow(w, r, "leads", "leads.read") {
+	// Its own permission (owner, 2026-10-09: members could not see it, and Phân quyền had nothing for it).
+	if !s.allow(w, r, "leads", "fe_leads.read") {
 		return
 	}
 	ctx := r.Context()
@@ -127,8 +128,8 @@ func (s *Server) listDeeplinkLeads(w http.ResponseWriter, r *http.Request) {
 		platformhttp.WriteData(w, http.StatusOK, out)
 		return
 	}
-	rows, err := s.pool.Query(ctx, `SELECT id, campaign_id, project_id, publisher_id, external_order_id, status, advertiser_payout, publisher_commission, metadata, created_at
-FROM conversions WHERE tenant_id = $1 AND project_id = ANY($2) ORDER BY created_at DESC LIMIT 5000`, tenant, ids)
+	rows, err := s.pool.Query(ctx, `SELECT c.id, c.campaign_id, c.project_id, c.publisher_id, c.external_order_id, c.status, c.advertiser_payout, c.publisher_commission, c.metadata, c.created_at, coalesce(p.name, '')
+FROM conversions c LEFT JOIN publishers p ON p.id = c.publisher_id WHERE c.tenant_id = $1 AND c.project_id = ANY($2) ORDER BY c.created_at DESC LIMIT 5000`, tenant, ids)
 	if err != nil {
 		writeInternal(w, r, err)
 		return
@@ -144,10 +145,10 @@ FROM conversions WHERE tenant_id = $1 AND project_id = ANY($2) ORDER BY created_
 	for rows.Next() {
 		var id, camp, project uuid.UUID
 		var pub pgtype.UUID
-		var order, status, meta string
+		var order, status, meta, pubName string
 		var payout, comm int64
 		var created time.Time
-		if err := rows.Scan(&id, &camp, &project, &pub, &order, &status, &payout, &comm, &meta, &created); err != nil {
+		if err := rows.Scan(&id, &camp, &project, &pub, &order, &status, &payout, &comm, &meta, &created, &pubName); err != nil {
 			writeInternal(w, r, err)
 			return
 		}
@@ -159,7 +160,7 @@ FROM conversions WHERE tenant_id = $1 AND project_id = ANY($2) ORDER BY created_
 		}
 		_ = json.Unmarshal([]byte(meta), &m)
 		row := map[string]any{"id": id, "campaign_id": camp, "project_id": project, "external_order_id": order, "status": status,
-			"advertiser_payout": payout, "publisher_commission": comm, "created_at": created.UTC()}
+			"advertiser_payout": payout, "publisher_commission": comm, "created_at": created.UTC(), "publisher_name": pubName, "publisher_id": uuidText(pub)}
 		// Every field the partner sent, under its own name (owner, 2026-10-02: all FE fields, titles untranslated).
 		// The app's own bookkeeping (_biz_status, _orig_…, sync_source, sub_id) is left out.
 		fe := map[string]string{}
@@ -204,7 +205,8 @@ FROM conversions WHERE tenant_id = $1 AND project_id = ANY($2) ORDER BY created_
 
 // Reading FE Credit (owner, 2026-10-02, per the HTFN document "[HTFN] API FEOL HoangThien"):
 //   - §4 GET <base>/api/feol/partners/notifications returns the unread status notifications (each read once by
-//     HTFN's design); the app reads them every 30 minutes, at most deeplinkNotificationCalls calls a round.
+//     HTFN's design; HTFN does not push them to us — FE's webhooks go to HTFN); the app reads them every minute,
+//     at most deeplinkNotificationCalls calls a round.
 //   - §3 GET <base>/api/feol/partners/leads/{id} is the only source of lead_gen_id, app_id, app_type, offer_amt,
 //     cash_amt, status_histories, …; each lead is read once, and again only when a notification says it changed.
 //   - §2 GET <base>/api/feol/partners/leads, first page only (100 newest), once a round: new leads (no notification
@@ -431,6 +433,15 @@ func (s *Server) mergeDeeplinkParams(ctx context.Context, tenant, conv uuid.UUID
 	return tx.Commit(ctx)
 }
 
+// listStatusKey: a lead-list status as kept in params._list_status. Leads FE has not given a status yet come with
+// an empty one, which the report shows as "(trống)"; an empty value is not stored, so it is kept as "-".
+func listStatusKey(v string) string {
+	if v = strings.TrimSpace(v); v == "" || v == "(trống)" {
+		return "-"
+	}
+	return v
+}
+
 // readDeeplinkRound: notifications first (§4), then the detail (§3) of every lead they name and of every lead not
 // read yet.
 func (s *Server) readDeeplinkRound(ctx context.Context, tenant, project uuid.UUID) (notes, details int, err error) {
@@ -439,6 +450,12 @@ func (s *Server) readDeeplinkRound(ctx context.Context, tenant, project uuid.UUI
 		return 0, 0, err
 	}
 	changed := map[string]bool{} // trans_id named by a notification
+	fromList := 0
+	defer func() {
+		if fromList > 0 {
+			s.log.Info("feol lead list", "project", project, "recorded", fromList)
+		}
+	}()
 	for call := 0; call < deeplinkNotificationCalls; call++ {
 		body, code, err := feolGet(ctx, src, "/notifications")
 		if err != nil {
@@ -472,12 +489,15 @@ func (s *Server) readDeeplinkRound(ctx context.Context, tenant, project uuid.UUI
 	// §2 the lead list, first page only (newest first, 100 rows), once a round (owner, 2026-10-05: new leads never
 	// came, because HTFN notifies status changes only). New leads and leads whose status moved are recorded; the
 	// others are left untouched.
-	known := map[string]string{} // trans_id → status we hold
-	if rs, err := s.pool.Query(ctx, `SELECT external_order_id, COALESCE(metadata::jsonb #>> '{params,status}', '') FROM conversions WHERE tenant_id = $1 AND campaign_id = $2`, tenant, src.camp.ID); err == nil {
+	// Compared with the status the list itself showed last time (params._list_status), not the lead's current status:
+	// the list and the lead detail word the status differently, so comparing with the current one re-read the same
+	// ~33 leads every round (owner, 2026-10-11: "FE lead về đúng chậm").
+	known := map[string]string{} // trans_id → status the list showed last time
+	if rs, err := s.pool.Query(ctx, `SELECT external_order_id, COALESCE(metadata::jsonb #>> '{params,_list_status}', metadata::jsonb #>> '{params,status}', '') FROM conversions WHERE tenant_id = $1 AND campaign_id = $2`, tenant, src.camp.ID); err == nil {
 		for rs.Next() {
 			var order, st string
 			if rs.Scan(&order, &st) == nil {
-				known[order] = st
+				known[order] = listStatusKey(st)
 			}
 		}
 		rs.Close()
@@ -493,15 +513,32 @@ func (s *Server) readDeeplinkRound(ctx context.Context, tenant, project uuid.UUI
 				continue
 			}
 			p := leadDetailParams(obj)
-			if st, seen := known[p["trans_id"]]; p["trans_id"] == "" || (seen && st == p["status"]) {
+			if st, seen := known[p["trans_id"]]; p["trans_id"] == "" || (seen && st == listStatusKey(p["status"])) {
 				continue
 			}
-			if _, err := s.ingestPostback(ctx, src.camp, p, `{"source":"feol lead list","trans_id":"`+p["trans_id"]+`"}`); err != nil {
+			p["_list_status"] = listStatusKey(p["status"])
+			out, err := s.ingestPostback(ctx, src.camp, p, `{"source":"feol lead list","trans_id":"`+p["trans_id"]+`"}`)
+			if err != nil {
 				s.log.Warn("feol lead list", "project", project, "err", err.Error())
+				continue
+			}
+			if out.aerr != nil { // refused (e.g. an approved order's amount changed): remember the list status anyway
+				_, _ = s.pool.Exec(ctx, `UPDATE conversions SET metadata = jsonb_set(metadata::jsonb, '{params,_list_status}', to_jsonb($4::text), true)::text
+WHERE tenant_id = $1 AND campaign_id = $2 AND external_order_id = $3 AND jsonb_typeof(metadata::jsonb -> 'params') = 'object'`, tenant, src.camp.ID, p["trans_id"], p["_list_status"])
+				continue
+			}
+			if out.invalid {
+				// e.g. the list still shows an older status than the lead already has: remember it so the same lead
+				// is not read again every minute.
+				_, _ = s.pool.Exec(ctx, `UPDATE conversions SET metadata = jsonb_set(metadata::jsonb, '{params,_list_status}', to_jsonb($4::text), true)::text
+WHERE tenant_id = $1 AND campaign_id = $2 AND external_order_id = $3 AND jsonb_typeof(metadata::jsonb -> 'params') = 'object'`, tenant, src.camp.ID, p["trans_id"], p["_list_status"])
+				s.log.Warn("feol lead list refused", "trans_id", p["trans_id"], "status", p["status"], "eligibility", p["eligibility"],
+					"offer_amt", p["offer_amt"], "topup_amt", p["topup_amt"], "cash_amt", p["cash_amt"])
 				continue
 			}
 			s.setLeadTime(ctx, src, p)
 			notes++
+			fromList++
 			if _, seen := known[p["trans_id"]]; seen {
 				changed[p["trans_id"]] = true
 			}
@@ -538,7 +575,7 @@ FROM conversions WHERE tenant_id = $1 AND campaign_id = $2 ORDER BY created_at D
 	return notes, details, nil
 }
 
-// RunDeeplinkLoop reads the Lead & Deeplink partners every 30 minutes, first 2 minutes after start.
+// RunDeeplinkLoop reads the Lead FE Credit partners 5 minutes after each round ends, first 2 minutes after start.
 func (s *Server) RunDeeplinkLoop(ctx context.Context) {
 	wait := 2 * time.Minute
 	for {
@@ -547,7 +584,9 @@ func (s *Server) RunDeeplinkLoop(ctx context.Context) {
 			return
 		case <-time.After(wait):
 		}
-		wait = 30 * time.Minute
+		// owner, 2026-10-09: too slow at 30 minutes; 2026-10-11: still slow at 5. A round is now two calls (unread
+		// notifications, the newest lead list) plus the leads that really changed, so once a minute is light.
+		wait = time.Minute
 		rows, err := s.pool.Query(ctx, `SELECT DISTINCT tenant_id FROM campaigns`)
 		if err != nil {
 			continue
@@ -573,6 +612,11 @@ func (s *Server) RunDeeplinkLoop(ctx context.Context) {
 			if n := s.assignByMemberCode(jctx, j.tenant); n > 0 {
 				s.log.Info("orders assigned by member code", "orders", n)
 			}
+			// A lead often turns "PL Disbursed" before FE gives its offer_amt / topup_amt: the order is approved at
+			// 0 đ and the later amount is refused as a change to an approved order (owner, 2026-10-16: "giải ngân mà
+			// hoa hồng k ghi nhận"). Orders still at 0 đ take the amount now (topup_amt if above 0, else
+			// offer_amt) and their campaign is repriced, every round instead of only at start-up.
+			s.fillZeroSales(jctx, j.tenant)
 			cancel()
 			if err != nil {
 				s.log.Warn("feol round", "project", j.project, "notifications", notes, "details", details, "err", err.Error())

@@ -1,0 +1,34 @@
+[Unit]
+Description=Ember CPU local model and LoRA worker
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=ember-studio
+Group=ember-studio
+WorkingDirectory=/opt/ember-studio
+ExecStart=/opt/ember-studio/venv/bin/python /opt/ember-studio/ml.py
+Environment=PYTHONUNBUFFERED=1
+Environment=HF_HUB_DISABLE_XET=1
+Environment=HF_HOME=/var/lib/ember-studio/models
+Environment=HF_HUB_CACHE=/var/lib/ember-studio/models
+Environment=HF_HUB_OFFLINE=1
+Environment=TOKENIZERS_PARALLELISM=false
+Environment=OMP_NUM_THREADS=2
+Environment=OPENBLAS_NUM_THREADS=2
+Restart=on-failure
+RestartSec=10
+MemoryHigh=1050M
+MemoryMax=1250M
+MemorySwapMax=3G
+CPUQuota=125%
+Nice=10
+TasksMax=48
+TimeoutStopSec=20
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ember-studio
+ReadOnlyPaths=/opt/ember-studio /etc/ember-studio
+[Install]
+WantedBy=multi-user.target

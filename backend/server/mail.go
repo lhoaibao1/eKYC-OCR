@@ -117,6 +117,9 @@ func buildMail(cfg smtpConfig, msg mailMessage) ([]byte, error) {
 }
 
 func sendMail(ctx context.Context, cfg smtpConfig, msg mailMessage) error {
+	if UATMode { // uat.go: UAT never e-mails real people
+		return errors.New("UAT không gửi email")
+	}
 	if !cfg.ready() {
 		return errors.New("smtp is not configured")
 	}

@@ -39,7 +39,14 @@ export function vnodeText(v: unknown): string {
 
 type Cell = string | number
 
-export function tableForExport(table: Table<Record<string, unknown>>) {
+/** Columns only the file carries (owner, 2026-10-18: "tuy không hiện AM hay TL là ai nhưng xuất file thì vẫn sẽ có
+ * đầy đủ"), placed after the column `after` (else at the end); one whose header the table already shows is left out. */
+export type ExportExtra = {
+  after?: string
+  columns: { header: string; value: (row: Record<string, unknown>) => Cell }[]
+}
+
+export function tableForExport(table: Table<Record<string, unknown>>, extra?: ExportExtra) {
   const columns = table.getVisibleLeafColumns().filter((c) => typeof c.columnDef.header === "string" && c.columnDef.header !== "")
   const rows: Cell[][] = table.getPrePaginationRowModel().rows.map((row) =>
     columns.map((col) => {
@@ -60,12 +67,21 @@ export function tableForExport(table: Table<Record<string, unknown>>) {
       return String(raw)
     }),
   )
-  return { columns: columns.map((c) => String(c.columnDef.header)), rows }
+  const headers = columns.map((c) => String(c.columnDef.header))
+  const more = (extra?.columns ?? []).filter((c) => !headers.includes(c.header))
+  if (!more.length) return { columns: headers, rows }
+  const found = extra?.after ? columns.findIndex((c) => c.id === extra.after) : -1
+  const at = found >= 0 ? found + 1 : headers.length
+  const originals = table.getPrePaginationRowModel().rows.map((row) => row.original)
+  return {
+    columns: [...headers.slice(0, at), ...more.map((c) => c.header), ...headers.slice(at)],
+    rows: rows.map((line, i) => [...line.slice(0, at), ...more.map((c) => c.value(originals[i] ?? {}) ?? ""), ...line.slice(at)]),
+  }
 }
 
 /** Sends the table to the API and saves the .xlsx it returns. */
-export async function downloadTable(name: string, table: Table<Record<string, unknown>>) {
-  const { columns, rows } = tableForExport(table)
+export async function downloadTable(name: string, table: Table<Record<string, unknown>>, extra?: ExportExtra) {
+  const { columns, rows } = tableForExport(table, extra)
   const res = await fetch("/api/v1/export.xlsx", {
     method: "POST",
     credentials: "include",

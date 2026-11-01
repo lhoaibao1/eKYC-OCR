@@ -42,6 +42,7 @@ type pricingLevel struct {
 }
 
 type pricingCampaign struct {
+	FirstBps   int64          `json:"first_bps"` // > 0: paid in two parts (Lịch chi), kỳ 1 up to this rate
 	ID         uuid.UUID      `json:"id"`
 	Code       string         `json:"code"`
 	Name       string         `json:"name"`
@@ -212,7 +213,7 @@ func (s *Server) writeMemberPricing(w http.ResponseWriter, r *http.Request, memb
 	}
 	out := make([]pricingCampaign, 0, len(camps))
 	for _, c := range camps {
-		row := pricingCampaign{ID: c.id, Code: c.code, Name: c.name, Status: c.status, Commission: json.RawMessage(c.comm)}
+		row := pricingCampaign{ID: c.id, Code: c.code, Name: c.name, Status: c.status, Commission: json.RawMessage(c.comm), FirstBps: s.campaignFirstBps(ctx, tenant, c.id)}
 		prices := s.lite.rateRows(ctx, "member_price", tenant, c.id, member)
 		splits := s.lite.rateRows(ctx, "member_rate", tenant, c.id, member)
 		for _, lv := range s.campaignLevels(ctx, c.id) {
@@ -242,6 +243,7 @@ type pricingChange struct {
 	Remove   bool      `json:"remove"` // take the price / split away
 	Kind     string    `json:"kind"`
 	Amount   int64     `json:"amount"`
+	First    *int64    `json:"first"` // kỳ 1 share on a campaign paid in two parts; nil = the plan's cap
 }
 
 // PUT /pricing/members/{member} {changes: [...]} — everything changed on the page, saved with one button (owner,
@@ -263,14 +265,28 @@ func (s *Server) putMemberPricing(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	tenant := s.tenantOf(r)
-	if err := s.lite.ensureSplit(ctx); err != nil {
+	problems, err := s.applyPricingChanges(ctx, tenant, member, body.Changes, "")
+	if err != nil {
 		writeInternal(w, r, err)
 		return
+	}
+	touched := make([]uuid.UUID, 0, len(body.Changes))
+	for _, ch := range body.Changes {
+		touched = append(touched, ch.Campaign)
+	}
+	s.recomputeAfterPricing(tenant, touched)
+	s.writeMemberPricing(w, r, member, problems)
+}
+
+// applyPricingChanges: one person's price / split changes, each on its own; who prefixes the problems (bulk).
+func (s *Server) applyPricingChanges(ctx context.Context, tenant, member uuid.UUID, changes []pricingChange, who string) ([]string, error) {
+	if err := s.lite.ensureSplit(ctx); err != nil {
+		return nil, err
 	}
 	admin, _ := platformhttp.TenantUserID(ctx)
 	managers, _ := s.lite.Managers(ctx, tenant)
 	var problems []string
-	for _, ch := range body.Changes {
+	for _, ch := range changes {
 		var n int
 		if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM campaigns WHERE tenant_id = $1 AND id = $2`, tenant, ch.Campaign).Scan(&n); err != nil || n == 0 {
 			continue
@@ -279,25 +295,27 @@ func (s *Server) putMemberPricing(w http.ResponseWriter, r *http.Request) {
 		if ch.Level != "" {
 			name += " · " + ch.Level
 		}
-		rate := &splitRate{Kind: ch.Kind, Amount: ch.Amount}
+		rate := &splitRate{Kind: ch.Kind, Amount: ch.Amount, First: ch.First}
+		if !ch.Split && s.campaignFirstBps(ctx, tenant, ch.Campaign) == 0 {
+			rate.First = nil
+		}
 		if !ch.Remove && !rate.valid() {
-			problems = append(problems, name+": giá không hợp lệ")
+			problems = append(problems, who+name+": giá không hợp lệ")
 			continue
 		}
 		if ch.Split {
 			mgr, ok := managers[member]
 			if !ok {
-				problems = append(problems, name+": người này chưa có quản lý")
+				problems = append(problems, who+name+": người này chưa có quản lý")
 				continue
 			}
 			if err := s.setMemberRate(ctx, tenant, ch.Campaign, ch.Level, mgr, member, admin, ch.Remove, rate); err != nil {
 				var ve splitError
 				if errors.As(err, &ve) {
-					problems = append(problems, name+": "+strings.Replace(ve.msg, "Bạn chưa có giá", "quản lý chưa có giá", 1))
+					problems = append(problems, who+name+": "+strings.Replace(ve.msg, "Bạn chưa có giá", "quản lý chưa có giá", 1))
 					continue
 				}
-				writeInternal(w, r, err)
-				return
+				return nil, err
 			}
 			continue
 		}
@@ -305,19 +323,50 @@ func (s *Server) putMemberPricing(w http.ResponseWriter, r *http.Request) {
 		if ch.Remove {
 			_, err = s.lite.db.ExecContext(ctx, `DELETE FROM member_price WHERE tenant_id = ? AND campaign_id = ? AND tenant_user_id = ? AND level = ?`, tenant.String(), ch.Campaign.String(), member.String(), ch.Level)
 		} else {
-			_, err = s.lite.db.ExecContext(ctx, `INSERT INTO member_price(tenant_id, campaign_id, tenant_user_id, level, kind, amount, updated_at) VALUES (?,?,?,?,?,?,?)
-ON CONFLICT(tenant_id, campaign_id, tenant_user_id, level) DO UPDATE SET kind = excluded.kind, amount = excluded.amount, updated_at = excluded.updated_at`,
-				tenant.String(), ch.Campaign.String(), member.String(), ch.Level, rate.Kind, rate.Amount, time.Now().Unix())
+			_, err = s.lite.db.ExecContext(ctx, `INSERT INTO member_price(tenant_id, campaign_id, tenant_user_id, level, kind, amount, first_amount, updated_at) VALUES (?,?,?,?,?,?,?,?)
+ON CONFLICT(tenant_id, campaign_id, tenant_user_id, level) DO UPDATE SET kind = excluded.kind, amount = excluded.amount, first_amount = excluded.first_amount, updated_at = excluded.updated_at`,
+				tenant.String(), ch.Campaign.String(), member.String(), ch.Level, rate.Kind, rate.Amount, rate.First, time.Now().Unix())
 		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return problems, nil
+}
+
+// PUT /pricing/bulk {members: [...], changes: [...]} — Khoán hàng loạt (owner, 2026-10-31): the same prices for
+// several people at once; the ones refused are named with the person.
+func (s *Server) putPricingBulk(w http.ResponseWriter, r *http.Request) {
+	if !s.pricingAdmin(w, r) {
+		return
+	}
+	var body struct {
+		Members []uuid.UUID     `json:"members"`
+		Changes []pricingChange `json:"changes"`
+	}
+	if platformhttp.Decode(r, &body) != nil || len(body.Members) == 0 || len(body.Members) > 500 || len(body.Changes) == 0 || len(body.Changes) > 500 {
+		badRequest(w, r, "Chọn người và giá để khoán")
+		return
+	}
+	ctx := r.Context()
+	tenant := s.tenantOf(r)
+	names, _ := s.memberNames(ctx, tenant)
+	all := []string{}
+	for _, m := range body.Members {
+		if _, ok := names[m]; !ok {
+			continue
+		}
+		problems, err := s.applyPricingChanges(ctx, tenant, m, body.Changes, names[m].Name+" · ")
 		if err != nil {
 			writeInternal(w, r, err)
 			return
 		}
+		all = append(all, problems...)
 	}
 	touched := make([]uuid.UUID, 0, len(body.Changes))
 	for _, ch := range body.Changes {
 		touched = append(touched, ch.Campaign)
 	}
 	s.recomputeAfterPricing(tenant, touched)
-	s.writeMemberPricing(w, r, member, problems)
+	platformhttp.WriteData(w, http.StatusOK, map[string]any{"members": len(body.Members), "problems": all})
 }

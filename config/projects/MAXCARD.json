@@ -3,7 +3,7 @@
   "name": "Mở thẻ tín dụng Max Card",
   "partner": "permate",
   "document": "Permate — Get List Conversion (Google Sheet 1zDNT4TzdilX-5MkweS5FZ2UDVVcAuJ6eMTRu_ctHexw, gid 1489745582) và macro postback Permate (backend/server/templates/permate-postback.json)",
-  "note": "Đơn về qua postback Permate (Permate không có macro mã đơn và trạng thái: mã đơn = {click_uuid}_{event_id}, trạng thái về là pending). Đồng bộ API Permate đang tắt, bật khi có đủ: URL thật của Permate (Advertiser đang là api.qa.permate.com), API key thật, và offer_id của dự án này điền vào sync.api.body.offer_ids — thiếu offer_id thì kéo cả đơn của các dự án Permate khác.",
+  "note": "Đơn về bằng HUB tự kéo API Permate (api.permate.com, X-Api-Key của nhà Permate) lọc offer 2728 (offer lấy từ link của dự án, pm_offer_id), và postback nếu Permate cài. Link gắn var1 = mã NV, var2 = mã click. Permate chỉ cho tra tối đa ~30 ngày mỗi lần. Trạng thái: 0 = chờ, 1 = duyệt, 2 = từ chối.",
   "report": "orders",
   "postback": {
     "fields": {
@@ -71,11 +71,11 @@
     ]
   },
   "sync": {
-    "enabled": false,
+    "enabled": true,
     "source": "json",
     "since": "2026-09-01",
     "member_sub": "var1",
-    "click_sub": "unique_id",
+    "click_sub": "var2",
     "api": {
       "endpoint": "/v1/report/external/partner/conversions",
       "method": "POST",
@@ -89,14 +89,17 @@
         "start_date": "{since}",
         "end_date": "{until}",
         "timezone": "UTC+07:00",
-        "offer_ids": []
+        "offer_ids": [
+          2728
+        ]
       },
       "order_field": "conversion_id",
       "status_field": "status",
       "payout_field": "total_revenue",
       "sale_missing_zero": true,
       "time_field": "postback_time",
-      "time_format": "local_vn"
+      "time_format": "local_vn",
+      "max_days": 29
     },
     "member_defaults": {
       "NNF": "RD260076"

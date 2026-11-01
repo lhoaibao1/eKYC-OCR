@@ -126,7 +126,7 @@ async function save() {
       </div>
       <label class="bil__check"><input v-model="draft.invoice" type="checkbox" /> Đối tác cần hóa đơn VAT trước khi thanh toán</label>
       <Field label="Ghi chú (đầu mối đối soát, file mẫu, điều kiện…)"><Textarea v-model="draft.note" rows="2" maxlength="1000" /></Field>
-      <div class="bil__save"><Button type="button" :disabled="!dirty || saving" @click="save"><Save :size="15" /> {{ saving ? "Đang lưu…" : "Lưu" }}</Button></div>
+      <div class="bil__save"><Button type="button" :disabled="!dirty || saving" @click="save"><Save :size="15" /> {{ "Lưu" }}</Button></div>
     </section>
 
     <section class="nova-card bil__card">

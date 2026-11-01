@@ -5,11 +5,11 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -41,7 +41,8 @@ func (l *liteDB) ensureAdvertiserProfile(ctx context.Context) error {
 		return err
 	}
 	// Added later: the partner's account id (pub_id …) and how the key is sent.
-	for _, col := range []string{"api_pub_id", "api_auth"} {
+	// …and the list of the partner's AMs (owner, 2026-10-22: "advertiser thường có 2-3 người AM hỗ trợ"), JSON.
+	for _, col := range []string{"api_pub_id", "api_auth", "ams"} {
 		var n int
 		_ = l.db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('advertiser_profile') WHERE name = ?`, col).Scan(&n)
 		if n == 0 {
@@ -55,24 +56,46 @@ func (l *liteDB) ensureAdvertiserProfile(ctx context.Context) error {
 }
 
 // apiAuthModes: how a partner expects the key (shown in the form; used by a future sync).
-var apiAuthModes = map[string]bool{"": true, "query:token": true, "query:api-key": true, "header:x-api-key": true, "header:authorization-token": true, "header:authorization-bearer": true, "unknown": true}
+var apiAuthModes = map[string]bool{"": true, "query:token": true, "query:token_private": true, "query:api-key": true, "header:x-api-key": true, "header:authorization-token": true, "header:authorization-bearer": true, "unknown": true}
 
 type advertiserProfile struct {
-	CompanyName string `json:"company_name"`
-	TaxCode     string `json:"tax_code"`
-	Address     string `json:"address"`
-	Website     string `json:"website"`
-	AMName      string `json:"am_name"`
-	AMPhone     string `json:"am_phone"`
-	AMEmail     string `json:"am_email"`
-	AMZalo      string `json:"am_zalo"`
-	LogoURL     string `json:"logo_url"`
-	APIURL      string `json:"api_url"`
-	APIPubID    string `json:"api_pub_id"`
-	APIAuth     string `json:"api_auth"`
-	HasAPIKey   bool   `json:"has_api_key"`
-	APIKeyTail  string `json:"api_key_tail"`
-	Note        string `json:"note"`
+	CompanyName string         `json:"company_name"`
+	TaxCode     string         `json:"tax_code"`
+	Address     string         `json:"address"`
+	Website     string         `json:"website"`
+	AMName      string         `json:"am_name"`
+	AMPhone     string         `json:"am_phone"`
+	AMEmail     string         `json:"am_email"`
+	AMZalo      string         `json:"am_zalo"`
+	LogoURL     string         `json:"logo_url"`
+	APIURL      string         `json:"api_url"`
+	APIPubID    string         `json:"api_pub_id"`
+	APIAuth     string         `json:"api_auth"`
+	HasAPIKey   bool           `json:"has_api_key"`
+	APIKeyTail  string         `json:"api_key_tail"`
+	Note        string         `json:"note"`
+	AMs         []advertiserAM `json:"ams"`
+}
+
+// advertiserAM: one AM on the partner's side. The first one is also kept in am_name … am_zalo.
+type advertiserAM struct {
+	Name  string `json:"name"`
+	Role  string `json:"role"`
+	Phone string `json:"phone"`
+	Email string `json:"email"`
+	Zalo  string `json:"zalo"`
+}
+
+// amList: the stored list, or the single AM saved before the list existed.
+func amList(raw string, p advertiserProfile) []advertiserAM {
+	var list []advertiserAM
+	if raw != "" && json.Unmarshal([]byte(raw), &list) == nil && len(list) > 0 {
+		return list
+	}
+	if p.AMName != "" || p.AMPhone != "" || p.AMEmail != "" || p.AMZalo != "" {
+		return []advertiserAM{{Name: p.AMName, Phone: p.AMPhone, Email: p.AMEmail, Zalo: p.AMZalo}}
+	}
+	return []advertiserAM{}
 }
 
 func (s *Server) advertiserProfiles(ctx context.Context, tenant uuid.UUID) map[string]advertiserProfile {
@@ -80,7 +103,7 @@ func (s *Server) advertiserProfiles(ctx context.Context, tenant uuid.UUID) map[s
 	if s.lite.ensureAdvertiserProfile(ctx) != nil {
 		return out
 	}
-	rows, err := s.lite.db.QueryContext(ctx, `SELECT advertiser_id, company_name, tax_code, address, website, am_name, am_phone, am_email, am_zalo, logo_url, api_url, api_pub_id, api_auth, api_key IS NOT NULL AND length(api_key) > 0, api_key_tail, note FROM advertiser_profile WHERE tenant_id = ?`, tenant.String())
+	rows, err := s.lite.db.QueryContext(ctx, `SELECT advertiser_id, company_name, tax_code, address, website, am_name, am_phone, am_email, am_zalo, logo_url, api_url, api_pub_id, api_auth, api_key IS NOT NULL AND length(api_key) > 0, api_key_tail, note, ams FROM advertiser_profile WHERE tenant_id = ?`, tenant.String())
 	if err != nil {
 		return out
 	}
@@ -88,7 +111,9 @@ func (s *Server) advertiserProfiles(ctx context.Context, tenant uuid.UUID) map[s
 	for rows.Next() {
 		var id string
 		var p advertiserProfile
-		if rows.Scan(&id, &p.CompanyName, &p.TaxCode, &p.Address, &p.Website, &p.AMName, &p.AMPhone, &p.AMEmail, &p.AMZalo, &p.LogoURL, &p.APIURL, &p.APIPubID, &p.APIAuth, &p.HasAPIKey, &p.APIKeyTail, &p.Note) == nil {
+		var ams string
+		if rows.Scan(&id, &p.CompanyName, &p.TaxCode, &p.Address, &p.Website, &p.AMName, &p.AMPhone, &p.AMEmail, &p.AMZalo, &p.LogoURL, &p.APIURL, &p.APIPubID, &p.APIAuth, &p.HasAPIKey, &p.APIKeyTail, &p.Note, &ams) == nil {
+			p.AMs = amList(ams, p)
 			out[id] = p
 		}
 	}
@@ -157,12 +182,46 @@ func (s *Server) putAdvertiserProfile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// The AM list wins over the single fields; empty rows are dropped, at most 10.
+	ams := make([]advertiserAM, 0, len(p.AMs))
+	for _, a := range p.AMs {
+		for _, f := range []*string{&a.Name, &a.Role, &a.Phone, &a.Email, &a.Zalo} {
+			*f = strings.TrimSpace(*f)
+			if utf8.RuneCountInString(*f) > 200 {
+				badRequest(w, r, "thông tin AM tối đa 200 ký tự mỗi ô")
+				return
+			}
+		}
+		if a.Name == "" && a.Phone == "" && a.Email == "" && a.Zalo == "" {
+			continue
+		}
+		if a.Email != "" {
+			if _, ok := validSignupEmail(a.Email); !ok {
+				badRequest(w, r, "email AM không hợp lệ: "+a.Email)
+				return
+			}
+		}
+		ams = append(ams, a)
+	}
+	if len(ams) > 10 {
+		badRequest(w, r, "tối đa 10 AM")
+		return
+	}
+	if p.AMs != nil {
+		p.AMName, p.AMPhone, p.AMEmail, p.AMZalo = "", "", "", ""
+		if len(ams) > 0 {
+			p.AMName, p.AMPhone, p.AMEmail, p.AMZalo = ams[0].Name, ams[0].Phone, ams[0].Email, ams[0].Zalo
+		}
+	} else if p.AMName != "" || p.AMPhone != "" || p.AMEmail != "" || p.AMZalo != "" {
+		ams = []advertiserAM{{Name: p.AMName, Phone: p.AMPhone, Email: p.AMEmail, Zalo: p.AMZalo}}
+	}
 	if p.AMEmail != "" {
 		if _, ok := validSignupEmail(p.AMEmail); !ok {
 			badRequest(w, r, "email AM không hợp lệ")
 			return
 		}
 	}
+	amsJSON, _ := json.Marshal(ams)
 	for _, u := range []string{p.Website, p.APIURL} {
 		if u != "" && !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
 			badRequest(w, r, "website / địa chỉ API phải bắt đầu bằng http(s)://")
@@ -171,11 +230,11 @@ func (s *Server) putAdvertiserProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	tenant, _ := platformhttp.TenantID(ctx)
-	if _, err := s.lite.db.ExecContext(ctx, `INSERT INTO advertiser_profile(advertiser_id, tenant_id, company_name, tax_code, address, website, am_name, am_phone, am_email, am_zalo, api_url, api_pub_id, api_auth, note, updated_at)
-VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	if _, err := s.lite.db.ExecContext(ctx, `INSERT INTO advertiser_profile(advertiser_id, tenant_id, company_name, tax_code, address, website, am_name, am_phone, am_email, am_zalo, api_url, api_pub_id, api_auth, note, ams, updated_at)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(advertiser_id) DO UPDATE SET company_name = excluded.company_name, tax_code = excluded.tax_code, address = excluded.address, website = excluded.website,
-  am_name = excluded.am_name, am_phone = excluded.am_phone, am_email = excluded.am_email, am_zalo = excluded.am_zalo, api_url = excluded.api_url, api_pub_id = excluded.api_pub_id, api_auth = excluded.api_auth, note = excluded.note, updated_at = excluded.updated_at`,
-		id.String(), tenant.String(), p.CompanyName, p.TaxCode, p.Address, p.Website, p.AMName, p.AMPhone, p.AMEmail, p.AMZalo, p.APIURL, p.APIPubID, p.APIAuth, p.Note, time.Now().Unix()); err != nil {
+  am_name = excluded.am_name, am_phone = excluded.am_phone, am_email = excluded.am_email, am_zalo = excluded.am_zalo, api_url = excluded.api_url, api_pub_id = excluded.api_pub_id, api_auth = excluded.api_auth, note = excluded.note, ams = excluded.ams, updated_at = excluded.updated_at`,
+		id.String(), tenant.String(), p.CompanyName, p.TaxCode, p.Address, p.Website, p.AMName, p.AMPhone, p.AMEmail, p.AMZalo, p.APIURL, p.APIPubID, p.APIAuth, p.Note, string(amsJSON), time.Now().Unix()); err != nil {
 		writeInternal(w, r, err)
 		return
 	}
@@ -275,7 +334,7 @@ func (s *Server) uploadAdvertiserLogo(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, r, err)
 		return
 	}
-	if err := os.WriteFile(filepath.Join(dir, name), buf, 0o640); err != nil {
+	if err := s.putFile(ctx, areaBrand, name, buf, 0o640); err != nil {
 		writeInternal(w, r, err)
 		return
 	}

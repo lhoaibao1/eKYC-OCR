@@ -49,6 +49,7 @@ func (s *Server) signupConfig(ctx context.Context) (signupConfig, error) {
 		return cfg, err
 	}
 	err = json.Unmarshal([]byte(raw), &cfg)
+	cfg.PublicURL = uatPublicURL(cfg.PublicURL)
 	return cfg, err
 }
 

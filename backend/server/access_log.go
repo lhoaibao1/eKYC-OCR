@@ -53,6 +53,8 @@ func signInMethod(action string) string {
 		return "microsoft"
 	case strings.Contains(action, "zalo"):
 		return "zalo"
+	case strings.Contains(action, "passkey"):
+		return "passkey"
 	case strings.Contains(action, "reset"):
 		return "reset"
 	default:

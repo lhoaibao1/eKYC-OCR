@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,30 +27,35 @@ import (
 
 const payoutSheet = "Hoa hồng"
 
-// The template's columns. Import finds columns by header text, so the owner may reorder them or drop optional ones.
+// The template's columns (owner, 2026-10-19: "làm tối giản dùm t … Thuế TNCN thì thêm dô file ai trừ thì t ghi còn k
+// thì k ghi"): who, which period, the commission, the tax the owner deducts (empty = none), a note. What the member
+// can withdraw is Hoa hồng − Thuế TNCN; nothing more is withheld when they withdraw. Import finds columns by header
+// text, so the owner may reorder them; the last ones are only read, from files made before.
 var payoutCols = []struct {
 	key, title string
 	width      float64
 }{
 	{"code", "Mã NV", 12},
-	{"name", "Họ tên", 26},
-	{"email", "Email", 30},
-	{"role", "Vai trò", 12},
-	{"id_number", "CCCD", 15},
-	{"tax_code", "Mã số thuế", 14},
-	{"bank_name", "Ngân hàng", 22},
-	{"bank_no", "Số tài khoản", 18},
-	{"bank_holder", "Chủ tài khoản", 24},
+	{"name", "Họ tên", 28},
 	{"period", "Kỳ *", 16},
-	{"gross", "Hoa hồng trước thuế", 18},
-	{"tax", "Thuế TNCN", 12},
+	{"gross", "Hoa hồng *", 18},
+	{"tax", "Thuế TNCN (%)", 16},
+	{"note", "Ghi chú", 32},
+	{"email", "Email", 30},
 	{"amount", "Số tiền khả dụng *", 18},
-	{"note", "Ghi chú", 30},
+	{"gross", "Hoa hồng trước thuế", 18},
 }
+
+// payoutTemplateCols: the columns the template is written with.
+const payoutTemplateCols = 6
+
+// noTaxText: what the template shows in Thuế TNCN for a member marked "không trừ thuế TNCN".
+const noTaxText = "Không trừ thuế"
 
 type payoutMember struct {
 	pub                                                          uuid.UUID
 	code, name, email, role, idNumber, taxCode, bank, no, holder string
+	noTax                                                        bool // marked "không trừ thuế TNCN" (member_tax)
 }
 
 // payoutMembers: every member in reach, with their RD code, role and bank details, sorted by code.
@@ -94,6 +101,10 @@ WHERE p.tenant_id = $1`, tenant)
 		}
 		out = append(out, m)
 	}
+	noTax := s.lite.noTaxMembers(ctx, tenant)
+	for i := range out {
+		out[i].noTax = noTax[out[i].pub]
+	}
 	sort.Slice(out, func(i, j int) bool {
 		if (out[i].code == "") != (out[j].code == "") {
 			return out[j].code == ""
@@ -106,17 +117,20 @@ WHERE p.tenant_id = $1`, tenant)
 	return out, rows.Err()
 }
 
-// GET /payouts/template.xlsx — the file to fill in: one row per member, amounts left empty for the owner.
+// GET /payouts/template.xlsx — the file to fill in: one row per member, the amount left for the owner, and a second
+// sheet with each member's rate on every campaign as set in Khoán / Chia hoa hồng (owner, 2026-10-11: "chỉ hiện %
+// bonus đã được set thôi chứ sao hiện sẵn hoa hồng" — the owner works the amounts out himself).
 func (s *Server) payoutTemplate(w http.ResponseWriter, r *http.Request) {
 	if !s.allow(w, r, "payments", "payments.manage") {
 		return
 	}
-	members, err := s.payoutMembers(r.Context(), r)
+	ctx := r.Context()
+	members, err := s.payoutMembers(ctx, r)
 	if err != nil {
 		writeInternal(w, r, err)
 		return
 	}
-	data, err := payoutTemplateXLSX(members)
+	data, err := payoutTemplateXLSX(members, s.memberRateSheet(ctx, s.tenantOf(r), members))
 	if err != nil {
 		writeInternal(w, r, err)
 		return
@@ -128,34 +142,117 @@ func (s *Server) payoutTemplate(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
-// payoutTemplateXLSX: the template workbook — the commission sheet (one row per member) and the instructions.
-func payoutTemplateXLSX(members []payoutMember) ([]byte, error) {
-	header := make([]xlsxCell, len(payoutCols))
-	widths := make([]float64, len(payoutCols))
-	for i, c := range payoutCols {
+// rateSheet: each member's own rate per campaign column ("Campaign" or "Campaign · level").
+type rateSheet struct {
+	columns []string
+	rates   map[uuid.UUID][]string // publisher → one text per column ("" = not set)
+}
+
+// memberRateSheet: the rates set for the members (their own price, or what their manager split to them), on the
+// campaigns that have prices; columns nobody has a rate in are left out.
+func (s *Server) memberRateSheet(ctx context.Context, tenant uuid.UUID, members []payoutMember) rateSheet {
+	out := rateSheet{rates: map[uuid.UUID][]string{}}
+	rows, err := s.pool.Query(ctx, `SELECT id, name FROM campaigns WHERE tenant_id = $1 ORDER BY name`, tenant)
+	if err != nil {
+		return out
+	}
+	type camp struct {
+		id   uuid.UUID
+		name string
+	}
+	var camps []camp
+	for rows.Next() {
+		var c camp
+		if rows.Scan(&c.id, &c.name) == nil {
+			camps = append(camps, c)
+		}
+	}
+	rows.Close()
+	memberOf := map[uuid.UUID]uuid.UUID{}
+	for _, m := range members {
+		memberOf[m.pub] = s.publisherMember(ctx, tenant, m.pub)
+	}
+	for _, c := range camps {
+		name := c.name
+		if content, err := s.lite.Content(ctx, c.id); err == nil && content.Name != "" {
+			name = content.Name
+		}
+		for _, lv := range s.campaignLevels(ctx, c.id) {
+			sc := s.splitContext(ctx, tenant, c.id, lv.Label) // once per campaign and level (same as ownRate)
+			if len(sc.prices) == 0 {
+				continue
+			}
+			col := make([]string, 0, len(members))
+			any := false
+			for _, m := range members {
+				text := ""
+				if mid := memberOf[m.pub]; mid != uuid.Nil {
+					if rate := sc.lineRates(splitLine(sc.managers, mid))[0]; rate != nil {
+						text, any = rateText(*rate), true
+					}
+				}
+				col = append(col, text)
+			}
+			if !any {
+				continue
+			}
+			title := name
+			if lv.Label != "" {
+				title += " · " + lv.Label
+			}
+			out.columns = append(out.columns, title)
+			for i, m := range members {
+				out.rates[m.pub] = append(out.rates[m.pub], col[i])
+			}
+		}
+	}
+	return out
+}
+
+// payoutTemplateXLSX: the commission sheet (one row per member, the amount left for the owner), the members' rates,
+// and the instructions.
+func payoutTemplateXLSX(members []payoutMember, rates rateSheet) ([]byte, error) {
+	header := make([]xlsxCell, payoutTemplateCols)
+	widths := make([]float64, payoutTemplateCols)
+	for i, c := range payoutCols[:payoutTemplateCols] {
 		header[i] = xlsxCell{Text: c.title, Style: 1}
 		widths[i] = c.width
 	}
 	rows := [][]xlsxCell{header}
 	for _, m := range members {
-		rows = append(rows, []xlsxCell{
-			{Text: m.code, Style: 4}, {Text: m.name}, {Text: m.email}, {Text: m.role}, {Text: m.idNumber, Style: 4}, {Text: m.taxCode, Style: 4},
-			{Text: m.bank}, {Text: m.no, Style: 4}, {Text: m.holder},
-			{Style: 4}, {Style: 2}, {Style: 2}, {Style: 2}, {},
-		})
+		tax := xlsxCell{}
+		if m.noTax {
+			tax = xlsxCell{Text: noTaxText}
+		}
+		rows = append(rows, []xlsxCell{{Text: m.code, Style: 4}, {Text: m.name}, {Style: 4}, {Style: 2}, tax, {}})
+	}
+	rateHead := []xlsxCell{{Text: "Mã NV", Style: 1}, {Text: "Họ tên", Style: 1}, {Text: "Vai trò", Style: 1}}
+	rateWidths := []float64{12, 26, 12}
+	for _, c := range rates.columns {
+		rateHead = append(rateHead, xlsxCell{Text: c, Style: 1})
+		rateWidths = append(rateWidths, 18)
+	}
+	rateRows := [][]xlsxCell{rateHead}
+	for _, m := range members {
+		line := []xlsxCell{{Text: m.code, Style: 4}, {Text: m.name}, {Text: m.role}}
+		for _, t := range rates.rates[m.pub] {
+			line = append(line, xlsxCell{Text: t})
+		}
+		rateRows = append(rateRows, line)
 	}
 	help := [][]xlsxCell{
 		{{Text: "Cách điền file hoa hồng", Style: 1}},
-		{{Text: "1. Mỗi dòng là một thành viên. Điền \"Số tiền khả dụng\" cho người có hoa hồng trong kỳ; dòng để trống ô này được bỏ qua."}},
-		{{Text: "2. Bắt buộc: Mã NV (hoặc Email), Kỳ, Số tiền khả dụng."}},
-		{{Text: "3. Kỳ ghi tự do, ví dụ: T10/2026, FE 3% tuần 41. Mỗi người chỉ một dòng cho mỗi kỳ."}},
-		{{Text: "4. Số tiền ghi bằng đồng, không có phần lẻ (ví dụ 1500000 hoặc 1.500.000)."}},
-		{{Text: "5. Có ghi Hoa hồng trước thuế và Thuế TNCN thì Trước thuế − Thuế phải bằng Số tiền khả dụng."}},
-		{{Text: "6. Tải lên xong, số tiền khả dụng được cộng vào số dư của từng người; họ thấy hoa hồng theo kỳ và tự bấm Rút tiền."}},
-		{{Text: "7. Tải lại đúng file đã nhập: các dòng đã nạp được bỏ qua, không cộng trùng. Muốn sửa số của một kỳ đã nạp thì xóa khoản đó trên HUB rồi tải lên lại."}},
-		{{Text: "8. Có thể thêm dòng cho người chưa có trong danh sách bằng Mã NV hoặc Email của họ trên HUB."}},
+		{{Text: "1. Mỗi dòng một thành viên. Điền Kỳ và Hoa hồng cho người có hoa hồng; dòng để trống được bỏ qua."}},
+		{{Text: "2. Thuế TNCN ghi theo %: 5%, 10%, 15% hoặc 20% (ghi 10 hay 10% đều được), HUB tự tính số tiền thuế trên Hoa hồng. Không trừ thì để trống. Người được đánh dấu \"Không trừ thuế\" trên HUB thì không ghi được thuế."}},
+		{{Text: "3. Số dư của thành viên cộng đủ Hoa hồng. Thuế TNCN được trừ khi thành viên rút tiền, thành viên thấy rõ số thuế bị trừ."}},
+		{{Text: "4. Số tiền ghi bằng đồng, ví dụ 1500000 hoặc 1.500.000. Kỳ ghi tự do, ví dụ T10/2026; mỗi người một dòng cho mỗi kỳ."}},
+		{{Text: "5. Tải lại đúng file đã nhập thì dòng đã nạp được bỏ qua. Muốn sửa số một kỳ đã nạp: xóa khoản đó trên HUB rồi tải lên lại."}},
 	}
-	return writeXLSX([]xlsxSheet{{Name: payoutSheet, Widths: widths, Rows: rows, Freeze: true}, {Name: "Hướng dẫn", Widths: []float64{120}, Rows: help}})
+	return writeXLSX([]xlsxSheet{
+		{Name: payoutSheet, Widths: widths, Rows: rows, Freeze: true},
+		{Name: "Mức hoa hồng", Widths: rateWidths, Rows: rateRows, Freeze: true},
+		{Name: "Hướng dẫn", Widths: []float64{140}, Rows: help},
+	})
 }
 
 func vnLocation() *time.Location {
@@ -166,16 +263,17 @@ func vnLocation() *time.Location {
 }
 
 type payoutImportRow struct {
-	Row     int    `json:"row"`
-	Code    string `json:"code"`
-	Name    string `json:"name"`
-	Period  string `json:"period"`
-	Gross   int64  `json:"gross"`
-	Tax     int64  `json:"tax"`
-	Amount  int64  `json:"amount"`
-	Note    string `json:"note"`
-	Status  string `json:"status"` // ok | duplicate | error
-	Error   string `json:"error,omitempty"`
+	Row     int     `json:"row"`
+	Code    string  `json:"code"`
+	Name    string  `json:"name"`
+	Period  string  `json:"period"`
+	Gross   int64   `json:"gross"`
+	Tax     int64   `json:"tax"`
+	TaxRate float64 `json:"tax_rate,omitempty"` // % written in Thuế TNCN; Tax = Hoa hồng × TaxRate
+	Amount  int64   `json:"amount"`
+	Note    string  `json:"note"`
+	Status  string  `json:"status"` // ok | duplicate | error
+	Error   string  `json:"error,omitempty"`
 	pub     uuid.UUID
 	idemKey string
 }
@@ -206,6 +304,38 @@ func (s *Server) importPayouts(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, r, err.Error())
 		return
 	}
+	s.payoutSheet(w, r, sheet)
+}
+
+// POST /payouts/import-rows {"rows":[{code, period, gross, tax, note}]} (?commit=1) — the same check and recording as
+// the file, for commissions typed or pasted on the web (owner, 2026-10-20: "nhập file lên hoặc là nhập trên web").
+func (s *Server) importPayoutRows(w http.ResponseWriter, r *http.Request) {
+	if !s.allow(w, r, "payments", "payments.manage") {
+		return
+	}
+	var body struct {
+		Rows []struct {
+			Code   string `json:"code"`
+			Period string `json:"period"`
+			Gross  string `json:"gross"`
+			Tax    string `json:"tax"`
+			Note   string `json:"note"`
+		} `json:"rows"`
+	}
+	if platformhttp.Decode(r, &body) != nil || len(body.Rows) == 0 || len(body.Rows) > 5000 {
+		badRequest(w, r, "Nhập ít nhất một dòng (tối đa 5000)")
+		return
+	}
+	// The rows become a sheet with the template's headers, so web and file go through one check.
+	sheet := []map[int]xlsxValue{{0: {Text: "Mã NV"}, 1: {Text: "Kỳ *"}, 2: {Text: "Hoa hồng *"}, 3: {Text: "Thuế TNCN"}, 4: {Text: "Ghi chú"}}}
+	for _, row := range body.Rows {
+		sheet = append(sheet, map[int]xlsxValue{0: {Text: strings.TrimSpace(row.Code)}, 1: {Text: strings.TrimSpace(row.Period)}, 2: {Text: strings.TrimSpace(row.Gross)}, 3: {Text: strings.TrimSpace(row.Tax)}, 4: {Text: strings.TrimSpace(row.Note)}})
+	}
+	s.payoutSheet(w, r, sheet)
+}
+
+// payoutSheet checks the rows (file or web) and, with ?commit=1 and no error, adds them to the members' balances.
+func (s *Server) payoutSheet(w http.ResponseWriter, r *http.Request, sheet []map[int]xlsxValue) {
 	ctx := r.Context()
 	tenant := s.tenantOf(r)
 	rows, problem := s.checkPayoutRows(ctx, r, tenant, sheet)
@@ -224,8 +354,21 @@ func (s *Server) importPayouts(w http.ResponseWriter, r *http.Request) {
 		platformhttp.WriteData(w, http.StatusOK, summary)
 		return
 	}
+	// ?release_at=YYYY-MM-DD: the credits are số dư tạm until 00:00 of that day (Vietnam time); none or a past day =
+	// withdrawable at once (owner, 2026-10-23).
+	var releaseAt *time.Time
+	if v := strings.TrimSpace(r.URL.Query().Get("release_at")); v != "" {
+		day, err := time.ParseInLocation("2006-01-02", v, vnLocation())
+		if err != nil {
+			badRequest(w, r, "Ngày được rút không hợp lệ")
+			return
+		}
+		if day.After(time.Now()) {
+			releaseAt = &day
+		}
+	}
 	actor, _ := platformhttp.UserID(ctx)
-	added, err := s.recordPayoutRows(ctx, tenant, actor, rows)
+	added, err := s.recordPayoutRows(ctx, tenant, actor, rows, releaseAt)
 	if err != nil {
 		writeInternal(w, r, err)
 		return
@@ -237,14 +380,18 @@ func (s *Server) importPayouts(w http.ResponseWriter, r *http.Request) {
 	})
 	link := s.appBase(r) + "/payment/wallet"
 	for _, row := range added {
-		s.notifyPublisher(tenant, row.pub, "wallet_credited", map[string]string{"ky": row.Period, "so_tien": vnd(row.Amount), "link": link})
+		state := "đã vào số dư, rút được ngay"
+		if releaseAt != nil {
+			state = "là hoa hồng tạm tính, được rút từ ngày " + releaseAt.Format("02/01/2006")
+		}
+		s.notifyPublisher(tenant, row.pub, "wallet_credited", map[string]string{"ky": row.Period, "so_tien": vnd(row.Amount), "trang_thai": state, "link": link})
 	}
 	platformhttp.WriteData(w, http.StatusOK, summary)
 }
 
 // recordPayoutRows adds the rows that passed to the members' balances, in one transaction. A row recorded already
 // (same person and period) is skipped. It returns the rows actually added.
-func (s *Server) recordPayoutRows(ctx context.Context, tenant, actor uuid.UUID, rows []payoutImportRow) ([]payoutImportRow, error) {
+func (s *Server) recordPayoutRows(ctx context.Context, tenant, actor uuid.UUID, rows []payoutImportRow, releaseAt *time.Time) ([]payoutImportRow, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -256,9 +403,9 @@ func (s *Server) recordPayoutRows(ctx context.Context, tenant, actor uuid.UUID, 
 			continue
 		}
 		var id uuid.UUID
-		err := tx.QueryRow(ctx, `INSERT INTO wallet_credits (tenant_id, publisher_id, period, gross, tax, amount, note, idempotency_key, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (tenant_id, idempotency_key) DO NOTHING RETURNING id`,
-			tenant, row.pub, row.Period, row.Gross, row.Tax, row.Amount, row.Note, row.idemKey, pgUUID(actor)).Scan(&id)
+		err := tx.QueryRow(ctx, `INSERT INTO wallet_credits (tenant_id, publisher_id, period, gross, tax, amount, note, idempotency_key, created_by, release_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (tenant_id, idempotency_key) DO NOTHING RETURNING id`,
+			tenant, row.pub, row.Period, row.Gross, row.Tax, row.Amount, row.Note, row.idemKey, pgUUID(actor), releaseAt).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue // recorded already
 		}
@@ -296,7 +443,9 @@ func (s *Server) checkPayoutRows(ctx context.Context, r *http.Request, tenant uu
 				}
 			}
 		}
-		if _, ok := found["amount"]; ok {
+		_, hasAmount := found["amount"]
+		_, hasGross := found["gross"]
+		if hasAmount || hasGross {
 			col, start = found, i+1
 			break
 		}
@@ -305,7 +454,7 @@ func (s *Server) checkPayoutRows(ctx context.Context, r *http.Request, tenant uu
 		}
 	}
 	if start < 0 {
-		return nil, "không thấy dòng tiêu đề có cột \"Số tiền khả dụng\" — hãy dùng file mẫu tải từ HUB"
+		return nil, "không thấy dòng tiêu đề có cột \"Hoa hồng\" — hãy dùng file mẫu tải từ HUB"
 	}
 	if _, ok := col["period"]; !ok {
 		return nil, "file thiếu cột bắt buộc: Kỳ"
@@ -333,8 +482,12 @@ func (s *Server) checkPayoutRows(ctx context.Context, r *http.Request, tenant uu
 	var out []payoutImportRow
 	for i := start; i < len(sheet); i++ {
 		row := sheet[i]
+		_, newFile := col["gross"]
 		amountCell := get(row, "amount")
-		if amountCell.Text == "" {
+		if newFile {
+			amountCell = get(row, "gross")
+		}
+		if n, ok := xlsxMoney(amountCell); amountCell.Text == "" || (ok && n == 0) {
 			continue // nothing for this person this period
 		}
 		p := payoutImportRow{Row: i + 1, Code: get(row, "code").Text, Name: get(row, "name").Text, Period: strings.Join(strings.Fields(get(row, "period").Text), " "), Note: get(row, "note").Text, Status: "ok"}
@@ -355,27 +508,45 @@ func (s *Server) checkPayoutRows(ctx context.Context, r *http.Request, tenant uu
 		if p.Period == "" {
 			fail("thiếu Kỳ")
 		}
-		if n, ok := xlsxMoney(amountCell); !ok || n <= 0 {
-			fail("Số tiền khả dụng không hợp lệ: " + amountCell.Text)
+		// Thuế TNCN is a % of Hoa hồng (owner, 2026-10-23: "thuế TNCN là % chứ, 5-10-15-20%"); an amount over 100 đ is
+		// still read as đồng, as files made before wrote it.
+		taxPct := 0.0
+		if v := get(row, "tax"); v.Text != "" && !strings.Contains(strings.ToLower(v.Text), "không") {
+			if pct, isPct, ok := taxPercent(v); !ok {
+				fail("Thuế TNCN không hợp lệ: " + v.Text + " — ghi theo %, ví dụ 10%")
+			} else if isPct {
+				taxPct = pct
+			} else {
+				p.Tax = int64(pct)
+			}
+		}
+		if (p.Tax > 0 || taxPct > 0) && m.noTax {
+			fail(p.Name + " được đánh dấu không trừ thuế TNCN — để trống ô Thuế TNCN")
+		}
+		if newFile {
+			n, ok := xlsxMoney(amountCell)
+			if ok && taxPct > 0 {
+				p.Tax, p.TaxRate = int64(math.Round(float64(n)*taxPct/100)), taxPct
+			}
+			if !ok || n <= 0 {
+				fail("Hoa hồng không hợp lệ: " + amountCell.Text)
+			} else if p.Tax >= n {
+				fail(fmt.Sprintf("Thuế TNCN %s không nhỏ hơn Hoa hồng %s", vnd(p.Tax), vnd(n)))
+			} else {
+				// The balance gets the whole Hoa hồng; Thuế TNCN is kept back when the member withdraws (owner,
+				// 2026-10-23: "có trừ thuế là có trừ thuế khi rút … chứ đâu phải + số dư sau trừ thuế").
+				p.Gross, p.Amount = n, n
+			}
 		} else {
-			p.Amount = n
-		}
-		if v := get(row, "gross"); v.Text != "" {
-			if n, ok := xlsxMoney(v); ok {
-				p.Gross = n
-			} else {
-				fail("Hoa hồng trước thuế không hợp lệ: " + v.Text)
+			// A file made before 2026-10-19: Số tiền khả dụng (and maybe Hoa hồng trước thuế / Thuế TNCN).
+			if taxPct > 0 {
+				fail("file cũ không có cột Hoa hồng nên không tính được thuế theo % — dùng file mẫu mới")
 			}
-		}
-		if v := get(row, "tax"); v.Text != "" {
-			if n, ok := xlsxMoney(v); ok {
-				p.Tax = n
+			if n, ok := xlsxMoney(amountCell); !ok || n <= 0 {
+				fail("Số tiền khả dụng không hợp lệ: " + amountCell.Text)
 			} else {
-				fail("Thuế TNCN không hợp lệ: " + v.Text)
+				p.Amount = n
 			}
-		}
-		if p.Gross > 0 && p.Amount > 0 && p.Gross-p.Tax != p.Amount {
-			fail(fmt.Sprintf("Trước thuế − Thuế = %s, khác Số tiền khả dụng %s", vnd(p.Gross-p.Tax), vnd(p.Amount)))
 		}
 		if p.Status == "ok" {
 			p.idemKey = creditKey(p.Period, p.pub)
@@ -396,4 +567,37 @@ func (s *Server) checkPayoutRows(ctx context.Context, r *http.Request, tenant uu
 		out = append(out, p)
 	}
 	return out, ""
+}
+
+// taxPercent reads Thuế TNCN: "10%", "10", 10 or 0.1 (a cell formatted as %) are 10 %; up to 35 %, the top bracket.
+// A number over 100 is an amount in đồng (isPct false, value in đồng) from a file made before 2026-10-23.
+func taxPercent(v xlsxValue) (value float64, isPct, ok bool) {
+	t := strings.TrimSpace(v.Text)
+	pctSign := strings.HasSuffix(t, "%")
+	var n float64
+	if v.IsNum && !pctSign {
+		n = v.Num
+	} else {
+		f, err := strconv.ParseFloat(strings.ReplaceAll(strings.TrimSpace(strings.TrimSuffix(t, "%")), ",", "."), 64)
+		if err != nil {
+			if m, mok := xlsxMoney(v); mok && m > 100 {
+				return float64(m), false, true
+			}
+			return 0, false, false
+		}
+		n = f
+	}
+	switch {
+	case n < 0:
+		return 0, false, false
+	case n > 100 && !pctSign:
+		m, mok := xlsxMoney(v)
+		return float64(m), false, mok
+	case n > 0 && n < 1 && !pctSign:
+		n *= 100 // 0.1 = 10 %
+	}
+	if n > 35 {
+		return 0, false, false
+	}
+	return math.Round(n*100) / 100, true, true
 }

@@ -114,3 +114,26 @@ func (s *Server) joinedCampaigns(w http.ResponseWriter, r *http.Request) {
 	}
 	platformhttp.WriteData(w, http.StatusOK, ids)
 }
+
+// GET /campaigns-membership — my registration status on every campaign I registered for ({campaign id: status}),
+// for the phone campaign list (owner, 2026-10-09): "Tạo link" when approved, "Chờ duyệt" while pending.
+func (s *Server) myMemberships(w http.ResponseWriter, r *http.Request) {
+	out := map[string]string{}
+	ctx := r.Context()
+	tenant, _ := platformhttp.TenantID(ctx)
+	if pub, ok := s.selfPublisher(ctx); ok {
+		rows, err := s.pool.Query(ctx, `SELECT campaign_id::text, status FROM campaign_memberships WHERE tenant_id = $1 AND publisher_id = $2`, tenant, pub)
+		if err != nil {
+			writeInternal(w, r, err)
+			return
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, st string
+			if rows.Scan(&id, &st) == nil {
+				out[id] = st
+			}
+		}
+	}
+	platformhttp.WriteData(w, http.StatusOK, out)
+}

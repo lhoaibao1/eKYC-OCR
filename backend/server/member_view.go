@@ -41,6 +41,7 @@ func (s *Server) memberView(w http.ResponseWriter, r *http.Request) {
 	}
 	applyProfile(item, profiles[row.ID])
 	s.enrichMembers(ctx, tenantID, []dbgen.Publisher{row}, []map[string]any{item})
+	item["no_tax"] = s.lite.noTaxMembers(ctx, tenantID)[row.ID]
 	out := map[string]any{"member": item, "login": nil, "kyc": nil, "access": []accessRow{}, "can_review": false}
 
 	var user dbgen.User

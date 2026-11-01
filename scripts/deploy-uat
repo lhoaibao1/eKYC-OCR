@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Build the working tree and put it on UAT (uat-app.3rdvn.io.vn, owner 2026-10-25). Prod only changes when an Admin
+# presses "Áp dụng cho Prod" on UAT (scripts/promote-uat), which copies exactly this build.
+# The version name and notes are the owner's, written on the Phiên bản page when they press Áp dụng cho Prod.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+UAT=/opt/3rdvn-uat
+scripts/heavy go build -o "$UAT/bin/api.new" ./backend/cmd/api
+rm -rf "$UAT/web.new"
+(cd frontend && HUB_OUTPUT_DIR="$UAT/web.new" ../scripts/heavy npm run build)
+rsync -a config/ "$UAT/config/"
+rm -rf "$UAT/web.old"
+[ -d "$UAT/web" ] && mv "$UAT/web" "$UAT/web.old"
+mv "$UAT/web.new" "$UAT/web"
+mv "$UAT/bin/api.new" "$UAT/bin/api"
+systemctl restart 3rdvn-uat-api.service 3rdvn-uat-web.service
+for _ in $(seq 1 40); do
+  a=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3411/healthz || true)
+  w=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3421/ || true)
+  [ "$a" = 200 ] && [ "$w" = 200 ] && break
+  sleep 1
+done
+echo "uat api=$a web=$w"
+[ "$a" = 200 ] && [ "$w" = 200 ] || exit 1
+BUILD=$(curl -s http://127.0.0.1:3421/app-version | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).build))')
+echo "$BUILD" > "$UAT/.version"
+PRODV=$(python3 -c "import json;print(json.load(open('config/release.json')).get('desktop',{}).get('version','2.0.0'))" 2>/dev/null || echo 2.0.0)
+VER=$(scripts/uat-release-note "$UAT/data/uat-release.json" "$BUILD" "$PRODV" "$UAT/data/uat-notes.json")
+echo "UAT now runs $VER (build ${BUILD:0:8}) — test on https://uat-app.3rdvn.io.vn, then Hệ thống → Phát hành → Áp dụng cho Prod"

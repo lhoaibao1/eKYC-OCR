@@ -279,7 +279,7 @@ func TestSalesLineManagers(t *testing.T) {
 	}
 }
 
-func TestGroupsCarryTheLine(t *testing.T) {
+func TestGroupsAreLabels(t *testing.T) {
 	s, _, tenant := bootSignupServer(t)
 	ctx := context.Background()
 	if err := s.lite.ensureFixedRoles(ctx, tenant); err != nil {
@@ -335,14 +335,17 @@ func TestGroupsCarryTheLine(t *testing.T) {
 	if msg != "" || team.Code != "DOI-HA-NOI-1" {
 		t.Fatalf("team: %q %q", msg, team.Code)
 	}
-	s.applyGroupLine(ctx, tenant, region)
-	s.applyGroupLine(ctx, tenant, team)
+	store(team)
+	// Groups are labels only (owner, 2026-10-10): they never put anyone under a manager.
 	managers, _ := s.lite.Managers(ctx, tenant)
-	if managers[am] != hod || managers[lead] != am {
-		t.Fatalf("line not built from the groups: am→%v lead→%v", managers[am], managers[lead])
+	if _, ok := managers[am]; ok {
+		t.Fatalf("a group gave the AM a manager: %v", managers[am])
+	}
+	if _, ok := managers[lead]; ok {
+		t.Fatalf("a group gave the TeamLead a manager: %v", managers[lead])
 	}
 	// The HOD reaches the team through channel → region → team.
-	if codes := s.lite.groupCodesRunBy(ctx, tenant, map[uuid.UUID]bool{hod: true}); len(codes) != 2 {
+	if codes := s.lite.groupCodesRunBy(ctx, tenant, map[uuid.UUID]bool{hod: true}); len(codes) != 3 {
 		t.Fatalf("HOD reach: %v", codes)
 	}
 }
@@ -836,9 +839,9 @@ func TestMembersHeadGroups(t *testing.T) {
 	if head(region) != amID.String() || head(team) != leadID.String() {
 		t.Fatal("heads not stored")
 	}
-	// The line follows: the TeamLead reports to the AM of the region the team sits in.
-	if managers, _ := s.lite.Managers(ctx, tenant); managers[leadID] != amID {
-		t.Fatalf("TeamLead not placed under the region's AM: %v", managers[leadID])
+	// Groups are labels only (owner, 2026-10-10): heading a team does not put the TeamLead under the region's AM.
+	if managers, _ := s.lite.Managers(ctx, tenant); managers[leadID] == amID {
+		t.Fatalf("heading a team gave the TeamLead a manager: %v", managers[leadID])
 	}
 	if led := s.lite.groupsHeadedBy(ctx, tenant, leadID); len(led) != 1 || led[0].ID != team {
 		t.Fatalf("groupsHeadedBy: %+v", led)

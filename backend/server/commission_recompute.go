@@ -51,6 +51,13 @@ WHERE c.tenant_id = $1 AND c.campaign_id = $2 AND c.status = 'approved' AND c.pu
 	}
 	rows.Close()
 	changed := 0
+	// Orders not approved yet carry no earnings, only the commission they would bring: it follows the prices too
+	// (owner, 2026-10-10: the price was changed, a member's pending order still showed the old amount).
+	if n, err := s.repriceOpenOrders(ctx, tenant, camp.ProjectID, campaign, spec); err != nil {
+		return changed, err
+	} else {
+		changed += n
+	}
 	for _, o := range orders {
 		ok, err := s.repriceOrder(ctx, tenant, campaign, camp.ProjectID, spec, o.id)
 		if err != nil {
@@ -63,8 +70,66 @@ WHERE c.tenant_id = $1 AND c.campaign_id = $2 AND c.status = 'approved' AND c.pu
 	return changed, nil
 }
 
+// repriceOpenOrders sets the member commission of a campaign's pending / held orders from today's prices.
+func (s *Server) repriceOpenOrders(ctx context.Context, tenant, project, campaign uuid.UUID, spec commission.Spec) (int, error) {
+	// Repricing is not a change of the order: Ngày cập nhật (updated_at) stays (owner, 2026-10-23).
+	// With no booked commission (auto earnings off) approved orders carry only this number too, so they follow the
+	// prices the same way (owner, 2026-10-23: Tổng quan showed the campaign's default 3 % for FE, not Khoán hoa hồng).
+	statuses := []string{"pending", "hold"}
+	if !s.autoEarnings(ctx, tenant) {
+		statuses = append(statuses, "approved")
+	}
+	rows, err := s.pool.Query(ctx, `SELECT c.id, c.publisher_id, c.sale_amount, c.advertiser_payout, c.publisher_commission, c.network_revenue, c.customer_group, c.metadata, coalesce(p.group_code, '')
+FROM conversions c JOIN publishers p ON p.id = c.publisher_id
+WHERE c.tenant_id = $1 AND c.campaign_id = $2 AND c.status = ANY($3) AND c.publisher_id IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM earnings e WHERE e.conversion_id = c.id AND e.status = 'settled')`, tenant, campaign, statuses)
+	if err != nil {
+		return 0, err
+	}
+	type open struct {
+		id, pub             uuid.UUID
+		sale, payout, own   int64
+		network             int64
+		customer, meta, grp string
+	}
+	var list []open
+	for rows.Next() {
+		var o open
+		if err := rows.Scan(&o.id, &o.pub, &o.sale, &o.payout, &o.own, &o.network, &o.customer, &o.meta, &o.grp); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		list = append(list, o)
+	}
+	rows.Close()
+	changed := 0
+	for _, o := range list {
+		own := campaignOwnDefault(spec, o.sale, o.grp, o.customer)
+		mine, shares := s.orderSplit(ctx, tenant, campaign, o.pub, o.sale, s.orderLevel(ctx, tenant, project, campaign, metadataParams(o.meta)))
+		if mine != nil {
+			own = *mine
+		}
+		network := o.payout - own
+		for _, sh := range shares {
+			network -= sh.Amount
+		}
+		if own == o.own && network == o.network {
+			continue
+		}
+		tag, err := s.pool.Exec(ctx, `UPDATE conversions SET publisher_commission = $2, network_revenue = $3 WHERE id = $1 AND status = ANY($4)`, o.id, own, network, statuses)
+		if err != nil {
+			return changed, err
+		}
+		changed += int(tag.RowsAffected())
+	}
+	return changed, nil
+}
+
 // repriceOrder works one approved order out again from today's prices, splits and payout plan.
 func (s *Server) repriceOrder(ctx context.Context, tenant, campaign, project uuid.UUID, spec commission.Spec, conv uuid.UUID) (bool, error) {
+	if !s.autoEarnings(ctx, tenant) { // no booked commission to reprice (money_http.go → postEarning)
+		return false, nil
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return false, err
@@ -82,7 +147,7 @@ FROM conversions c JOIN publishers p ON p.id = c.publisher_id WHERE c.id = $1 AN
 	if approved != nil {
 		at = *approved
 	}
-	want := s.orderEarnings(ctx, tenant, campaign, project, pub, sale, campaignOwnDefault(spec, sale, group, customer), metadataParams(meta), at)
+	want := s.orderEarnings(ctx, tenant, conv, campaign, project, pub, sale, campaignOwnDefault(spec, sale, group, customer), metadataParams(meta), at)
 	ok, err := syncEarnings(ctx, tx, tenant, conv, pub, payout, want, false)
 	if err != nil || !ok {
 		return false, err
@@ -178,8 +243,19 @@ func (s *Server) RunPricingCatchUp(ctx context.Context) {
 	}
 }
 
+// fillZeroSales: fillMissingSales, then the touched campaigns are repriced (member prices, splits, earning parts).
+func (s *Server) fillZeroSales(ctx context.Context, tenant uuid.UUID) {
+	for _, c := range s.fillMissingSales(ctx, tenant) {
+		if n, err := s.recomputeCampaign(ctx, tenant, c); err != nil {
+			slog.Warn("reprice", "campaign", c, "err", err.Error())
+		} else {
+			slog.Info("zero-value orders filled", "campaign", c, "orders", n)
+		}
+	}
+}
+
 // fillMissingSales gives orders still at value 0 the value their stored partner fields carry, when the project's
-// config names the value field (FE Credit "topup_amt|cash_amt", owner 2026-10-07 — the leads came in before it was
+// config names the value field (FE Credit "topup_amt|offer_amt", owner 2026-10-07 / 2026-10-09 — the leads came in before it was
 // set). The partner payout follows the campaign price; orders already paid are left alone. Returns the campaigns
 // touched, to be repriced.
 func (s *Server) fillMissingSales(ctx context.Context, tenant uuid.UUID) []uuid.UUID {
@@ -245,4 +321,38 @@ WHERE c.tenant_id = $1 AND c.sale_amount = 0 AND c.status IN ('pending', 'hold',
 		slog.Info("filled order values", "tenant", tenant, "orders", done)
 	}
 	return camps
+}
+
+// RunCommissionFollowLoop: orders approved or changed lately take today's prices and splits within minutes (with
+// auto earnings off nothing else reprices an order once it is approved), every 5 minutes.
+func (s *Server) RunCommissionFollowLoop(ctx context.Context) {
+	t := time.NewTicker(5 * time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		rows, err := s.pool.Query(ctx, `SELECT DISTINCT tenant_id, campaign_id FROM conversions WHERE updated_at > now() - interval '15 minutes' AND publisher_id IS NOT NULL`)
+		if err != nil {
+			continue
+		}
+		type pair struct{ tenant, campaign uuid.UUID }
+		var todo []pair
+		for rows.Next() {
+			var p pair
+			if rows.Scan(&p.tenant, &p.campaign) == nil {
+				todo = append(todo, p)
+			}
+		}
+		rows.Close()
+		for _, p := range todo {
+			if n, err := s.recomputeCampaign(ctx, p.tenant, p.campaign); err != nil {
+				slog.Warn("commission follow", "campaign", p.campaign, "err", err.Error())
+			} else if n > 0 {
+				slog.Info("commission follow", "campaign", p.campaign, "orders", n)
+			}
+		}
+	}
 }

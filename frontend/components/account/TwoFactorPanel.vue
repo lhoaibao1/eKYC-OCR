@@ -11,6 +11,8 @@ const query = useQuery({ queryKey: key, queryFn: () => api<{ data: State }>("/ap
 const state = computed(() => query.data.value?.data)
 
 // Turning it on: scan the code (or type the key), then prove it works with one code from the app.
+// On a phone the QR cannot be scanned by the same phone: the otpauth link adds the account straight to the app.
+const phone = usePhone()
 const setup = ref<{ secret: string; uri: string; issuer?: string; account?: string } | null>(null)
 const code = ref("")
 const busy = ref(false)
@@ -104,7 +106,8 @@ async function copyCodes() {
           <li>Nhập mã 6 số ứng dụng đang hiện để xác nhận.</li>
         </ol>
         <div class="sec__scan">
-          <BrandQR :text="setup.uri" :size="200" />
+          <a v-if="phone" :href="setup.uri" class="mx-btn mx-btn--ghost sec__open">Mở ứng dụng xác thực</a>
+          <BrandQR :text="setup.uri" :size="phone ? 150 : 200" />
           <div class="sec__key">
             <span>Khóa thiết lập</span>
             <code>{{ setup.secret.replace(/(.{4})/g, "$1 ").trim() }}</code>
@@ -145,6 +148,7 @@ async function copyCodes() {
 </template>
 <style scoped>
 .sec { display: grid; gap: 12px; }
+.sec__open { width: 100%; }
 .sec h3 { margin: 0; font-size: 16px; }
 .sec__head { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
 .sec__hint { margin: 4px 0 0; color: var(--color-text-muted, #64748b); font-size: 14px; line-height: 1.5; }

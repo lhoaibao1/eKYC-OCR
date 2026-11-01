@@ -6,6 +6,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/../frontend"
 ASSETS=/var/www/hub-nuxt-assets/_nuxt
+# Owner rule (2026-10-25): UAT first — changes reach Prod only through "Áp dụng cho Prod" (scripts/deploy-uat, then
+# the Phiên bản page). This straight-to-Prod path is for emergencies only, and the owner is told every time.
+if [ "${EMERGENCY:-}" != 1 ]; then
+  echo "deploy-web: Prod changes go through UAT — use scripts/deploy-uat (EMERGENCY=1 only for an outage, tell the owner)" >&2
+  exit 3
+fi
 ../scripts/heavy npm run build
 mkdir -p "$ASSETS"
 cp -r .output/public/_nuxt/. "$ASSETS/"

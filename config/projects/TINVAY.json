@@ -136,6 +136,7 @@
   "lead_fields": {
     "product": "product_category"
   },
+  "order_date": true,
   "approved_time": {
     "field": "confirmed_time,update_time",
     "format": "local_vn"

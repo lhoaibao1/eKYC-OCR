@@ -17,6 +17,7 @@ import (
 // a member without a bank account gets no slip.
 func TestPayoutRun(t *testing.T) {
 	s, _, tenant := bootSignupServer(t)
+	withAutoEarnings(t, s, tenant)
 	ctx := context.Background()
 	var slug string
 	if err := s.pool.QueryRow(ctx, `SELECT slug FROM tenants WHERE id = $1`, tenant).Scan(&slug); err != nil {

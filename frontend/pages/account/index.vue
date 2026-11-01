@@ -4,6 +4,11 @@ import { toast } from "~/stores/toast"
 import { useAccount } from "~/composables/useAccount"
 
 definePageMeta({ layout: "tenant", middleware: ["tenant"] })
+// Phone: tab "Tôi" (components/account/MobileMe.vue); the profile form opens from it with ?edit=1.
+const phone = usePhone()
+const route = useRoute()
+// The phone account hub is the Tôi tab now (pages/menu.vue, 2026-10-24); /account always opens the form.
+const hub = computed(() => false && phone.value && route.query.edit !== "1")
 const { form, pending, load, save } = useAccount()
 const busy = ref(false)
 const emailOpen = ref(false)
@@ -21,7 +26,8 @@ async function submit() {
 }
 </script>
 <template>
-  <div class="grid gap-4">
+  <MobileMe v-if="hub" />
+  <div v-else class="grid gap-4">
     <PageHeader eyebrow="Tài khoản" title="Thông tin cá nhân" description="Tên và số điện thoại của chính bạn." />
     <AccountNav />
     <AvatarCard />

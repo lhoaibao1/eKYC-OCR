@@ -155,7 +155,7 @@ async function save() {
 }
 const rotating = ref(false)
 async function rotate() {
-  if (!window.confirm("Tạo link postback mới? Link cũ (nếu đã gửi đối tác) sẽ ngừng nhận đơn ngay.")) return
+  if (!(await askConfirm({ kind: "key", title: "Tạo link postback mới? Link cũ (nếu đã gửi đối tác) sẽ ngừng nhận đơn ngay.", ok: "Tạo link mới" }))) return
   rotating.value = true
   try {
     await api(`/api/v1/campaigns/${cid.value}/token`, { method: "POST", body: {} })
@@ -246,10 +246,10 @@ const resultLabel: Record<string, string> = { accepted: "Đã nhận", rejected:
       <p class="pbs__muted">Trạng thái đối tác gửi trong postback được map ở tab <b>Trạng thái</b> của dự án (dùng chung với Đồng bộ API).</p>
     </section>
 
-    <div v-if="!fileMode" class="pbs__save"><Button type="button" :disabled="!dirty || saving || Boolean(parameterError)" @click="save"><Save :size="15" /> {{ saving ? "Đang lưu…" : "Lưu cấu hình postback" }}</Button></div>
+    <div v-if="!fileMode" class="pbs__save"><Button type="button" :disabled="!dirty || saving || Boolean(parameterError)" @click="save"><Save :size="15" /> {{ "Lưu cấu hình postback" }}</Button></div>
 
     <section class="nova-card pbs__card">
-      <header class="pbs__head pbs__head--row"><h2>Postback nhận gần đây</h2><NuxtLink to="/tools/postback-tester" class="pbs__link">Gửi thử</NuxtLink></header>
+      <header class="pbs__head pbs__head--row"><h2>Postback nhận gần đây</h2><NuxtLink :to="{ path: '/partner/projects/tools/postback-test', query: { campaign: cid } }" class="pbs__link">Thử postback</NuxtLink></header>
       <p v-if="!(events.data.value?.data ?? []).length" class="pbs__muted">Chưa nhận postback nào.</p>
       <ul v-else class="pbs__events">
         <li v-for="e in (events.data.value?.data ?? []).slice(0, 15)" :key="e.id" :class="e.result">

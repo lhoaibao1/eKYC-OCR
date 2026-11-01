@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/3rdvn/affiliate-saas/backend/internal/integration"
 	"io"
 	"net/http"
 	"net/url"
@@ -41,6 +42,12 @@ type genericSyncConfig struct {
 	SuccessField    string            `json:"success_field"`
 	SuccessValue    string            `json:"success_value"`
 	StatusMap       map[string]string `json:"status_map"`
+	// ValueStatus: partner status → unit status for an order that already carries a value (owner, 2026-10-24, Ecomobi
+	// for TNEX: everything not reconciled is "pending", but a pending conversion with a disbursed value is "thành
+	// công, chưa hậu kiểm" → e.g. {"pending": "da_giai_ngan"}).
+	ValueStatus map[string]string `json:"value_status,omitempty"`
+	// MaxDays: the partner answers at most this many days per call (Permate ~30); longer ranges are read in pieces.
+	MaxDays int `json:"max_days,omitempty"`
 	// Method POST sends Body as JSON (Permate, owner 2026-10-02: "Get List Conversion" is POST with start_date,
 	// end_date, timezone, page, limit, offer_ids in the body). Text values take the same {since} {until} {page}
 	// {limit} … placeholders as Query; the page / limit parameters go into the body too.
@@ -268,7 +275,38 @@ func fillBody(v any, r *strings.Replacer) any {
 }
 
 func fetchGenericSync(ctx context.Context, client *http.Client, profile advertiserProfile, key string, cfg partnerSyncConfig, since, until time.Time) ([]map[string]any, error) {
-	return fetchGenericPages(ctx, client, profile, key, cfg, since, until, false)
+	step := time.Duration(cfg.API.MaxDays) * 24 * time.Hour
+	if step <= 0 || until.Sub(since) <= step {
+		return fetchGenericPages(ctx, client, profile, key, cfg, since, until, false)
+	}
+	var all []map[string]any
+	seen := map[string]bool{} // pieces touch at their ends: an order on the boundary comes twice
+	for from := since; from.Before(until); from = from.Add(step) {
+		to := from.Add(step)
+		if to.After(until) {
+			to = until
+		}
+		rows, err := fetchGenericPages(ctx, client, profile, key, cfg, from, to, false)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			id := str(jsonPath(r, cfg.API.OrderField))
+			if id != "" && seen[id] {
+				continue
+			}
+			seen[id] = true
+			all = append(all, r)
+		}
+		if to.Before(until) {
+			select { // the partner limits how fast it is called
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(20 * time.Second):
+			}
+		}
+	}
+	return all, nil
 }
 
 func fetchGenericPages(ctx context.Context, client *http.Client, profile advertiserProfile, key string, cfg partnerSyncConfig, since, until time.Time, preview bool) ([]map[string]any, error) {
@@ -326,6 +364,9 @@ func fetchGenericPages(ctx context.Context, client *http.Client, profile adverti
 		switch profile.APIAuth {
 		case "query:token":
 			q.Set("token", key)
+		case "query:token_private":
+			// Ecomobi (ECO): the conversion list takes the account's private token as ?token_private=.
+			q.Set("token_private", key)
 		case "query:api-key":
 			// Scaleo networks (Dinos): ?api-key= on every affiliate API call.
 			q.Set("api-key", key)
@@ -375,6 +416,16 @@ func fetchGenericPages(ctx context.Context, client *http.Client, profile adverti
 				req.Header.Set("Authorization", "Bearer "+key)
 			}
 			resp, err = safeClient.Do(req)
+			// Too many calls (Permate answers 429 after a few in a minute, 2026-10-16): wait a minute, twice at most.
+			if err == nil && resp.StatusCode == http.StatusTooManyRequests && attempt < 2 {
+				resp.Body.Close()
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(65 * time.Second):
+				}
+				continue
+			}
 			if err == nil {
 				break
 			}
@@ -490,29 +541,36 @@ func normalizeGenericRowsWith(rows []map[string]any, c genericSyncConfig, added 
 			}
 		}
 		if status == "" && !c.StrictStatus && strings.TrimSpace(label) != "" {
-			added[label] = "pending"
-			status = "pending"
+			// A plain word (rejected, approved, cancelled …) is taken at its meaning; anything else waits as pending
+			// until the owner assigns it (owner, 2026-10-24: TNEX "rejected" showed as Chờ xử lý).
+			status = lookupStatus(integration.DefaultMapping().Status, strings.ToLower(strings.TrimSpace(label)))
+			if status == "" {
+				status = "pending"
+			}
+			added[label] = status
 		}
 		biz := ""
 		if b, ok := c.Bases[status]; ok && !baseStatuses[status] {
 			biz, status = status, b
 		}
-		raw, confirmed := "0", "0"
-		switch status {
-		case "cancelled":
-			raw = "2"
-		case "pending":
-		case "hold":
-			raw = "1"
-		case "approved":
-			raw, confirmed = "1", "1"
-		case "rejected":
-			raw = "2"
-		default:
-			return nil, fmt.Errorf("Trạng thái đối tác %q chưa được gán; gán ở Đồng bộ API rồi chạy lại (chưa nhập dữ liệu)", str(jsonPath(row, c.StatusField)))
+		rawOf := func(status string) (string, string, error) {
+			switch status {
+			case "cancelled", "rejected":
+				return "2", "0", nil
+			case "pending":
+				return "0", "0", nil
+			case "hold":
+				return "1", "0", nil
+			case "approved":
+				return "1", "1", nil
+			}
+			return "", "", fmt.Errorf("Trạng thái đối tác %q chưa được gán; gán ở Đồng bộ API rồi chạy lại (chưa nhập dữ liệu)", str(jsonPath(row, c.StatusField)))
+		}
+		raw, confirmed, err := rawOf(status)
+		if err != nil {
+			return nil, err
 		}
 		sale, payout := int64(0), int64(0)
-		var err error
 		if c.SaleField != "" {
 			value := jsonPath(row, c.SaleField)
 			if c.SaleMissingZero && (value == nil || str(value) == "") {
@@ -523,10 +581,23 @@ func normalizeGenericRowsWith(rows []map[string]any, c genericSyncConfig, added 
 				return nil, err
 			}
 		}
-		if c.PayoutField != "" {
-			payout, err = partnerAmount(jsonPath(row, c.PayoutField))
-			if err != nil {
+		if v := lookupStatus(c.ValueStatus, label); v != "" && sale > 0 {
+			status, biz = v, ""
+			if b, ok := c.Bases[status]; ok && !baseStatuses[status] {
+				biz, status = status, b
+			}
+			if raw, confirmed, err = rawOf(status); err != nil {
 				return nil, err
+			}
+		}
+		if c.PayoutField != "" {
+			// "a+b+c" adds fields up (Ecomobi splits one order's payout into payout_approved / _pending / _rejected).
+			for _, f := range strings.Split(c.PayoutField, "+") {
+				part, err := partnerAmount(jsonPath(row, strings.TrimSpace(f)))
+				if err != nil {
+					return nil, err
+				}
+				payout += part
 			}
 		}
 		params := scalarParams(row)

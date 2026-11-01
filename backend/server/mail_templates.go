@@ -29,7 +29,7 @@ type mailTemplate struct {
 	Footer  string `json:"footer"`
 }
 
-var mailTemplateKinds = []string{"verify", "reset", "exists", "invite", "email_change", "welcome"}
+var mailTemplateKinds = []string{"verify", "reset", "exists", "invite", "email_change", "welcome", "contract_otp", "contract_request"}
 
 func defaultMailTemplates() map[string]mailTemplate {
 	return map[string]mailTemplate{
@@ -53,6 +53,21 @@ func defaultMailTemplates() map[string]mailTemplate {
 			Body:    "Chào {{ten}},\n\nQuản trị viên đã tạo tài khoản {{thuong_hieu}} cho bạn với email {{email}}. Bấm nút dưới để đặt mật khẩu và bắt đầu. Đường dẫn có hiệu lực {{thoi_han}}.",
 			Button:  "Đặt mật khẩu",
 			Footer:  "Nếu bạn không biết về tài khoản này, hãy bỏ qua thư này.",
+		},
+		// The admin asked the member to sign the service agreement (contracts_http.go).
+		"contract_request": {
+			Subject: "Yêu cầu ký Hợp đồng dịch vụ {{thuong_hieu}}",
+			Heading: "Bạn có hợp đồng cần ký",
+			Body:    "Chào {{ten}},\n\n{{thuong_hieu}} gửi bạn Hợp đồng dịch vụ số {{so_hop_dong}}. Bấm nút dưới để mở {{thuong_hieu}}, xem hợp đồng và ký điện tử bằng mã OTP gửi về email này.",
+			Button:  "Xem và ký hợp đồng",
+			Footer:  "Hợp đồng có hiệu lực từ ngày bạn ký; công ty ký số để duyệt sau đó.",
+		},
+		// Signing the service agreement (contracts.go): the code is the signature's confirmation.
+		"contract_otp": {
+			Subject: "Mã ký hợp đồng {{thuong_hieu}}: {{ma}}",
+			Heading: "Mã xác nhận ký hợp đồng",
+			Body:    "Chào {{ten}},\n\nMã xác nhận ký Hợp đồng dịch vụ số {{so_hop_dong}} của bạn là:\n\n{{ma}}\n\nMã dùng trong {{thoi_han}}. Nhập mã trên trang Hợp đồng để hoàn tất chữ ký điện tử. Không chia sẻ mã này cho bất kỳ ai.",
+			Footer:  "Nếu bạn không yêu cầu ký hợp đồng, hãy bỏ qua thư này và đổi mật khẩu.",
 		},
 		"email_change": {
 			Subject: "Xác nhận email mới cho {{thuong_hieu}}",
@@ -160,7 +175,7 @@ func paragraphsHTML(text string) string {
 }
 
 func sampleVars(brand string) map[string]string {
-	return map[string]string{"thuong_hieu": brand, "ten": "Nguyễn Văn A", "email": "nguyenvana@example.com", "thoi_han": "24 giờ"}
+	return map[string]string{"thuong_hieu": brand, "ten": "Nguyễn Văn A", "email": "nguyenvana@example.com", "thoi_han": "24 giờ", "ma": "582014", "so_hop_dong": "PUCN/079096001234"}
 }
 
 // ---- admin API ----

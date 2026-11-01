@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { movedPath } from "~/lib/routeMoves"
 import { useQuery, useQueryClient } from "@tanstack/vue-query"
-import { ArrowLeft, Trash2, BadgeCheck, CircleAlert, Clock, IdCard, LogIn, LogOut, Mail, MonitorSmartphone, Pencil, ShieldAlert, X } from "lucide-vue-next"
+import { ArrowLeft, Trash2, BadgeCheck, CircleAlert, Clock, IdCard, KeyRound, LogIn, LogOut, Mail, MonitorSmartphone, Pencil, ShieldAlert, X } from "lucide-vue-next"
 import { resendMemberMail } from "~/lib/memberMail"
 import { api, ApiError } from "~/lib/api/client"
 import { localizeMessage } from "~/lib/copy"
@@ -32,17 +32,50 @@ const key = computed(() => [`/api/v1/publishers/${id.value}/profile`])
 const query = useQuery({ queryKey: key, queryFn: () => api<{ data: View }>(`/api/v1/publishers/${id.value}/profile`) })
 const view = computed(() => query.data.value?.data)
 const m = computed(() => view.value?.member ?? {})
+// Không trừ thuế TNCN (owner, 2026-10-19): the commission file then shows "Không trừ thuế" for this member and
+// refuses a tax amount for them.
+const taxBusy = ref(false)
+async function setNoTax(on: boolean) {
+  taxBusy.value = true
+  try {
+    await api(`/api/v1/publishers/${id.value}/no-tax`, { method: "PUT", body: { no_tax: on } })
+    await client.invalidateQueries({ queryKey: key.value })
+    toast({ tone: "success", title: on ? "Đã đánh dấu không trừ thuế TNCN" : "Đã bỏ đánh dấu không trừ thuế TNCN" })
+  } catch (err) {
+    toast({ tone: "error", title: errorMessage(err, "Không lưu được") })
+  } finally {
+    taxBusy.value = false
+  }
+}
 const tab = ref("profile")
+// Phone (owner, 2026-10-12: no squeezed desktop): gradient header with the person and four sections as a switch.
+const isPhone = usePhone()
+const sections = computed(() => [["profile", "Hồ sơ"], ["kyc", "Định danh"], ...(can("publishers.manage") ? [["access", "Truy cập"]] : []), ["stats", "Hiệu suất"]] as [string, string][])
 const editing = ref(false)
 const danger = ref(false)
 // For someone who lost their phone and recovery codes: switch their 2-step sign-in off (they set it up again themselves).
 async function reset2FA() {
-  if (!window.confirm("Tắt xác thực 2 lớp của thành viên này và đăng xuất họ khỏi mọi thiết bị? Họ sẽ tự bật lại sau.")) return
+  if (!(await askConfirm({ kind: "danger", title: "Tắt xác thực 2 lớp của thành viên này và đăng xuất họ khỏi mọi thiết bị? Họ sẽ tự bật lại sau.", ok: "Tắt 2 lớp" }))) return
   try {
     await api(`/api/v1/publishers/${id.value}/2fa/reset`, { method: "POST", body: {} })
     toast({ tone: "success", title: "Đã tắt xác thực 2 lớp của thành viên" })
   } catch (err) {
     toast({ tone: "error", title: errorMessage(err, "Không thực hiện được") })
+  }
+}
+// Quên mật khẩu mà không vào được email (owner, 2026-10-28): an Admin, after checking who is asking, makes a
+// single-use 30-minute link and sends it to them (e.g. by Zalo); they choose the new password themselves.
+async function makeResetLink() {
+  if (!(await askConfirm({ kind: "key", title: "Tạo link đặt lại mật khẩu cho thành viên này? Chỉ làm khi đã xác minh đúng người (gọi điện, đối chiếu CCCD). Link dùng một lần, hết hạn sau 30 phút; link cũ (nếu có) hết hiệu lực.", ok: "Tạo link" }))) return
+  try {
+    const res = await api<{ data: { link: string; expires_at: string } }>(`/api/v1/publishers/${id.value}/reset-link`, { method: "POST", body: {} })
+    const until = new Date(res.data.expires_at).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })
+    const picked = await askText({ kind: "info", title: `Gửi link này cho thành viên (dùng được tới ${until}). Họ mở link và tự đặt mật khẩu mới.`, ok: "Chép link", input: { label: "Link đặt lại mật khẩu", value: res.data.link } })
+    if (picked) {
+      await navigator.clipboard.writeText(picked).then(() => toast({ tone: "success", title: "Đã chép link" }), () => toast({ tone: "error", title: "Không chép được, hãy bôi đen và chép tay" }))
+    }
+  } catch (err) {
+    toast({ tone: "error", title: errorMessage(err, "Không tạo được link") })
   }
 }
 const error = computed(() => (query.error.value instanceof ApiError ? localizeMessage(query.error.value.message) : query.isError.value ? "Không mở được thành viên." : ""))
@@ -58,7 +91,7 @@ const kycState = computed(() => kycLabels[kycStatus.value] ?? kycLabels.none!)
 // Let this member in without identifying themselves (or take that back).
 async function setExempt(exempt: boolean) {
   if (!view.value?.login) return
-  if (exempt && !window.confirm("Cho thành viên này dùng hệ thống mà không cần định danh? Có thể bỏ miễn bất cứ lúc nào.")) return
+  if (exempt && !(await askConfirm({ kind: "warning", title: "Cho thành viên này dùng hệ thống mà không cần định danh? Có thể bỏ miễn bất cứ lúc nào.", ok: "Miễn định danh" }))) return
   busy.value = true
   try {
     await api(`/api/v1/tenant/kyc/${view.value.login.user_id}/exempt`, { method: "POST", body: { exempt, note: note.value } })
@@ -88,6 +121,9 @@ const pageName = (path: string) => {
 }
 const accessFilter = ref<"all" | "login" | "view">("all")
 const accessRows = computed(() => (view.value?.access ?? []).filter((a) => accessFilter.value === "all" || (accessFilter.value === "login" ? a.event !== "view" : a.event === "view")))
+// Paged on phone and computer (owner, 2026-10-24: "Truy cập… k có phân trang").
+const accessPager = usePager(accessRows, 20)
+watch(accessFilter, () => accessPager.reset())
 
 // eKYC actions (Admin / Sale Admin)
 const note = ref("")
@@ -127,6 +163,147 @@ function reject() {
   <div class="grid gap-4">
     <ErrorState v-if="error" :title="error" body="Thử tải lại trang." />
     <LoadingState v-else-if="query.isPending.value" />
+    <div v-else-if="view && isPhone" class="mx-page pm">
+      <MxHero :title="m.name || 'Thành viên'" fallback="/user_manager/members">
+        <template #right><button v-if="can('publishers.manage')" type="button" class="mx-hero__btn" @click="editing = true"><Pencil :size="16" /> Sửa</button></template>
+        <div class="pm-id">
+          <UserAvatar :src="view.login?.avatar_url" :name="m.name" :size="56" />
+          <div>
+            <p>{{ m.email }}</p>
+            <p v-if="m.phone">{{ m.phone }}</p>
+            <div class="pm-chips">
+              <span v-if="m.rd_code">{{ m.rd_code }}</span>
+              <span v-if="m.role">{{ m.role }}</span>
+              <span>{{ kycState.label }}</span>
+              <span v-if="m.status !== 'approved'">{{ statusLabel(m.status) }}</span>
+              <span v-if="view.login?.status === 'locked'">Đăng nhập bị khóa</span>
+            </div>
+          </div>
+        </div>
+        <nav class="mx-seg" aria-label="Mục">
+          <button v-for="[k, l] in sections" :key="k" type="button" :aria-pressed="tab === k" @click="tab = k">{{ l }}</button>
+        </nav>
+      </MxHero>
+      <div class="mx-body">
+        <template v-if="tab === 'profile'">
+          <div v-if="can('publishers.manage')" class="pm-acts">
+            <button type="button" class="mx-btn mx-btn--soft mx-btn--sm" @click="resendMemberMail(id, String(m.name || m.email || ''))"><Mail :size="16" /> Gửi lại email</button>
+            <button v-if="view.login" type="button" class="mx-btn mx-btn--soft mx-btn--sm" @click="reset2FA"><ShieldAlert :size="16" /> Tắt 2 lớp</button>
+            <button v-if="view.login && can('members.manage')" type="button" class="mx-btn mx-btn--soft mx-btn--sm" @click="makeResetLink"><KeyRound :size="16" /> Link đặt lại mật khẩu</button>
+            <button type="button" class="mx-btn mx-btn--danger mx-btn--sm" @click="danger = true"><Trash2 :size="16" /> {{ view.login?.status === "locked" ? "Mở khóa / xóa" : "Khóa / xóa" }}</button>
+          </div>
+          <section class="mx-card">
+            <div class="mx-sect"><h2>Thông tin cá nhân</h2></div>
+            <dl class="mx-dl pm-dl">
+              <dt>Họ và tên</dt><dd>{{ dash(m.name) }}</dd>
+              <dt>Ngày sinh</dt><dd>{{ vnDay(m.date_of_birth) }}</dd>
+              <dt>Giới tính</dt><dd>{{ dash(view.kyc?.gender) }}</dd>
+              <dt>Số CCCD</dt><dd>{{ dash(m.id_number) }}</dd>
+              <dt>Ngày cấp</dt><dd>{{ vnDay(m.id_issue_date) }}</dd>
+              <dt>Nơi cấp</dt><dd>{{ dash(m.id_issue_place) }}</dd>
+              <dt>Thường trú</dt><dd>{{ dash(m.address) }}</dd>
+            </dl>
+          </section>
+          <section class="mx-card">
+            <div class="mx-sect"><h2>Liên hệ</h2></div>
+            <a v-if="m.phone" :href="`tel:${m.phone}`" class="mx-row"><span class="mx-row__main"><b>{{ m.phone }}</b><small>Gọi điện</small></span></a>
+            <a v-if="m.email" :href="`mailto:${m.email}`" class="mx-row"><span class="mx-row__main"><b>{{ m.email }}</b><small>Gửi email</small></span></a>
+          </section>
+          <section class="mx-card">
+            <div class="mx-sect"><h2>Tổ chức</h2></div>
+            <dl class="mx-dl pm-dl">
+              <dt>Vai trò</dt><dd>{{ dash(m.role) }}</dd>
+              <dt>Quản lý trực tiếp</dt><dd>{{ dash(m.manager_name) }}</dd>
+              <dt>TeamLead</dt><dd>{{ dash(m.team_lead_name) }}</dd>
+              <dt>AM</dt><dd>{{ dash(m.am_name) }}</dd>
+              <dt>Kênh</dt><dd>{{ dash(m.channel) }}</dd>
+              <dt>Vùng</dt><dd>{{ dash(m.region) }}</dd>
+              <dt>Team</dt><dd>{{ dash(m.team) }}</dd>
+              <dt>Ngày tham gia</dt><dd>{{ vnDay(m.created_at) }}</dd>
+            </dl>
+          </section>
+          <section class="mx-card">
+            <div class="mx-sect"><h2>Thanh toán</h2></div>
+            <dl class="mx-dl pm-dl">
+              <dt>Ngân hàng</dt><dd>{{ dash(m.bank_name) }}</dd>
+              <dt>Số tài khoản</dt><dd>{{ dash(m.bank_account_number) }}</dd>
+              <dt>Chủ tài khoản</dt><dd>{{ dash(m.bank_account_name) }}</dd>
+              <dt>Mã số thuế</dt><dd>{{ dash(m.tax_code) }}</dd>
+              <dt>Thuế TNCN</dt><dd><label class="pm-notax"><input type="checkbox" :checked="Boolean(m.no_tax)" :disabled="taxBusy || !can('payments.manage')" @change="setNoTax(($event.target as HTMLInputElement).checked)" /> Không trừ thuế</label></dd>
+            </dl>
+          </section>
+          <section class="mx-card">
+            <div class="mx-sect"><h2>Đăng nhập</h2></div>
+            <dl v-if="view.login" class="mx-dl pm-dl">
+              <dt>Cách đăng nhập</dt><dd>{{ view.login.methods.map((x) => methodLabel[x] ?? x).join(", ") || "—" }}</dd>
+              <dt>Lần cuối</dt><dd>{{ vnTime(view.login.last_login_at) }}</dd>
+              <dt>Hoạt động gần nhất</dt><dd>{{ vnTime(view.login.last_seen_at) }}</dd>
+            </dl>
+            <p v-else class="mx-note">Chưa có tài khoản đăng nhập.</p>
+          </section>
+        </template>
+
+        <template v-else-if="tab === 'kyc'">
+          <section class="mx-card pm-gap">
+            <div class="mx-status">
+              <span :style="{ color: kycState.tone, background: `color-mix(in srgb, ${kycState.tone} 14%, transparent)` }"><BadgeCheck v-if="view.kyc?.status === 'approved'" :size="22" /><Clock v-else-if="view.kyc?.status === 'pending'" :size="22" /><CircleAlert v-else :size="22" /></span>
+              <div><b>{{ kycState.label }}</b><small v-if="view.kyc?.submitted_at">Gửi lúc {{ vnTime(view.kyc.submitted_at) }}</small></div>
+            </div>
+            <p v-if="!view.login" class="mx-note">Chưa có tài khoản đăng nhập nên chưa định danh được.</p>
+            <p v-if="view.kyc?.note && view.kyc.status !== 'approved'" class="mx-alert">{{ view.kyc.status === "requested" ? "Nội dung yêu cầu" : "Lý do" }}: {{ view.kyc.note }}</p>
+          </section>
+          <template v-if="view.login && view.kyc && view.kyc.submitted_at">
+            <div v-if="view.can_review" class="pm-shots">
+              <figure v-for="s in shots" :key="s.side"><img :src="photo(s.side)" :alt="s.label" @click="zoom = photo(s.side)" /><figcaption>{{ s.label }}</figcaption></figure>
+            </div>
+            <p v-else class="mx-note">Ảnh định danh chỉ Admin và Sale Admin xem được.</p>
+            <section class="mx-card">
+              <dl class="mx-dl pm-dl">
+                <dt>Số CCCD</dt><dd>{{ view.kyc.id_number }}</dd>
+                <dt>Họ và tên</dt><dd>{{ view.kyc.full_name }}</dd>
+                <dt>Ngày sinh</dt><dd>{{ vnDay(view.kyc.date_of_birth) }}</dd>
+                <dt>Giới tính</dt><dd>{{ dash(view.kyc.gender) }}</dd>
+                <dt>Ngày cấp</dt><dd>{{ vnDay(view.kyc.issue_date) }}</dd>
+                <dt>Thường trú</dt><dd>{{ dash(view.kyc.address) }}</dd>
+                <dt>Thiết bị gửi</dt><dd>{{ view.kyc.device ? device(view.kyc.device) : "—" }} · {{ view.kyc.ip || "—" }}</dd>
+                <dt>Nguồn dữ liệu</dt><dd>{{ view.kyc.from_qr ? "Mã QR trên thẻ" : "Đọc chữ trên thẻ" }}</dd>
+              </dl>
+            </section>
+          </template>
+          <p v-else-if="view.login" class="mx-empty">Thành viên chưa gửi định danh.</p>
+          <section v-if="view.login && view.can_review" class="mx-card pm-gap">
+            <label class="mx-field"><span>Ghi chú (bắt buộc khi trả lại)</span><textarea v-model="note" rows="2" maxlength="500" placeholder="Ví dụ: ảnh mặt trước bị lóa, chụp lại giúp" /></label>
+            <template v-if="view.kyc?.status === 'pending'">
+              <button type="button" class="mx-btn" :disabled="busy" @click="kycAction('review', { decision: 'approved', note })"><BadgeCheck :size="18" /> Phê duyệt</button>
+              <button type="button" class="mx-btn mx-btn--danger" :disabled="busy" @click="reject">Trả lại</button>
+            </template>
+            <button v-if="view.kyc?.status !== 'requested'" type="button" class="mx-btn mx-btn--ghost" :disabled="busy" @click="kycAction('request', { note })"><IdCard :size="18" /> Yêu cầu định danh lại</button>
+            <button v-if="!view.kyc_exempt && view.kyc?.status !== 'approved'" type="button" class="mx-btn mx-btn--ghost" :disabled="busy" @click="setExempt(true)">Miễn định danh</button>
+            <button v-if="view.kyc_exempt" type="button" class="mx-btn mx-btn--ghost" :disabled="busy" @click="setExempt(false)">Bỏ miễn định danh</button>
+            <p class="mx-note">Yêu cầu định danh lại: lần tới mở hệ thống, người này phải làm lại eKYC. Miễn định danh: người này dùng luôn, không bị bắt định danh hay bổ sung tài khoản ngân hàng.</p>
+          </section>
+        </template>
+
+        <template v-else-if="tab === 'access'">
+          <div class="mx-chips">
+            <button v-for="f in (['all', 'login', 'view'] as const)" :key="f" type="button" class="mx-chip" :aria-pressed="accessFilter === f" @click="accessFilter = f">{{ { all: "Tất cả", login: "Đăng nhập", view: "Trang đã mở" }[f] }}</button>
+          </div>
+          <section class="mx-card">
+            <div v-for="(a, i) in accessPager.rows" :key="i" class="mx-row">
+              <span class="mx-row__icon pm-ev" :class="`mv-ev--${a.event}`"><LogIn v-if="a.event === 'login'" :size="20" /><LogOut v-else-if="a.event === 'logout'" :size="20" /><ShieldAlert v-else-if="a.event === 'login_failed'" :size="20" /><MonitorSmartphone v-else :size="20" /></span>
+              <span class="mx-row__main"><b>{{ a.event === "view" && a.path ? pageName(a.path) : eventLabel(a) }}</b><small>{{ vnTime(a.at) }} · {{ device(a.user_agent) }} · {{ a.ip || "—" }}</small></span>
+            </div>
+            <p v-if="!accessRows.length" class="mx-note">Chưa có lượt truy cập nào được ghi. Hệ thống bắt đầu ghi từ ngày 29/09/2026.</p>
+          </section>
+          <AuPager :pager="accessPager" />
+        </template>
+
+        <MemberStats v-else :id="id" :row="m" />
+      </div>
+      <MemberEditDialog v-if="editing" :id="id" @close="editing = false; query.refetch()" />
+      <MemberDangerDialog v-model:open="danger" :id="id" :name="m.name ?? ''" :email="m.email ?? ''" :code="m.rd_code" :locked="view.login?.status === 'locked'" @deleted="navigateTo('/user_manager/members')" @changed="query.refetch()" />
+      <div v-if="zoom" class="mv-zoom" @click="zoom = ''"><img :src="zoom" alt="" /><button type="button" aria-label="Đóng ảnh"><X :size="20" /></button></div>
+    </div>
     <template v-else-if="view">
       <NuxtLink to="/user_manager/members" class="mv-back"><ArrowLeft :size="16" /> Thành viên</NuxtLink>
       <section class="nova-card mv-head">
@@ -147,6 +324,7 @@ function reject() {
           <Button v-if="can('publishers.manage')" type="button" @click="editing = true"><Pencil :size="15" /> Sửa</Button>
           <Button v-if="can('publishers.manage')" type="button" variant="outline" @click="resendMemberMail(id, String(m.name || m.email || ''))"><Mail :size="15" /> Gửi lại email</Button>
           <Button v-if="can('publishers.manage') && view.login" type="button" variant="outline" @click="reset2FA"><ShieldAlert :size="15" /> Tắt 2 lớp</Button>
+          <Button v-if="can('members.manage') && view.login" type="button" variant="outline" @click="makeResetLink"><KeyRound :size="15" /> Link đặt lại mật khẩu</Button>
           <Button v-if="can('publishers.manage')" type="button" variant="outline" class="mv-danger" @click="danger = true"><Trash2 :size="15" /> {{ view.login?.status === "locked" ? "Mở khóa / xóa" : "Khóa / xóa" }}</Button>
         </div>
       </section>
@@ -211,6 +389,7 @@ function reject() {
                   <div><span>Số tài khoản</span><b class="mv-mono">{{ dash(m.bank_account_number) }}</b></div>
                   <div><span>Chủ tài khoản</span><b>{{ dash(m.bank_account_name) }}</b></div>
                   <div><span>Mã số thuế</span><b class="mv-mono">{{ dash(m.tax_code) }}</b></div>
+                  <div><span>Thuế TNCN</span><label class="pm-notax"><input type="checkbox" :checked="Boolean(m.no_tax)" :disabled="taxBusy || !can('payments.manage')" @change="setNoTax(($event.target as HTMLInputElement).checked)" /> Không trừ thuế TNCN</label></div>
                 </div>
               </section>
               <section class="nova-card mv-sec">
@@ -289,7 +468,7 @@ function reject() {
               <table class="nova-table">
                 <thead><tr><th>Thời gian</th><th>Hoạt động</th><th>Trang</th><th>IP</th><th>Thiết bị</th></tr></thead>
                 <tbody>
-                  <tr v-for="(a, i) in accessRows" :key="i">
+                  <tr v-for="(a, i) in accessPager.rows" :key="i">
                     <td class="mv-nowrap">{{ vnTime(a.at) }}</td>
                     <td class="mv-nowrap">
                       <span class="mv-ev" :class="`mv-ev--${a.event}`">
@@ -304,6 +483,7 @@ function reject() {
                 </tbody>
               </table>
             </div>
+            <ListPager v-if="accessRows.length" :pager="accessPager" />
           </section>
         </TabsContent>
 
@@ -374,4 +554,48 @@ function reject() {
 .mv-zoom img { max-width: calc(100vw - 48px); max-height: calc(100vh - 96px); object-fit: contain; border-radius: 12px; }
 .mv-zoom button { position: fixed; top: 16px; right: 16px; z-index: 1; display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .9); color: #111; cursor: pointer; box-shadow: 0 4px 14px rgba(0, 0, 0, .3); }
 @media (max-width: 760px) { .mv-box .mv-dl3 { grid-template-columns: 110px minmax(0, 1fr); } }
+/* Phone (concept N04, 2026-10-11): gradient head card, actions in a grid, tabs that scroll, one field per row. */
+@media (max-width: 767px) {
+  .mv-back { display: none; }
+  .mv-head { flex-direction: column; align-items: stretch; gap: 12px; padding: 18px; border: 0; border-radius: 24px; background: var(--mx-grad, linear-gradient(135deg, #6a4bff, #a24bff 55%, #ff6fa8)); color: #fff; }
+  .mv-head > :first-child { align-self: center; }
+  .mv-id { text-align: center; justify-items: center; }
+  .mv-id h1 { color: #fff !important; font-size: 1.3rem; }
+  .mv-id p { color: rgba(255, 255, 255, .85); }
+  .mv-chips { justify-content: center; }
+  .mv-chip { color: #fff !important; border-color: rgba(255, 255, 255, .45) !important; background: rgba(255, 255, 255, .12); }
+  .mv-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .mv-actions :deep(button) { width: 100%; height: 42px; justify-content: center; background: rgba(255, 255, 255, .18) !important; color: #fff !important; border-color: transparent !important; }
+  :deep([role="tablist"]) { flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; }
+  :deep([role="tablist"] > *) { flex-shrink: 0; }
+  .mv-main .mv-sec { padding: 14px 16px; }
+  .mv-fields { grid-template-columns: minmax(0, 1fr) !important; gap: 0; }
+  .mv-fields div { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-top: 1px solid var(--hub-line, var(--color-border-default)); }
+  .mv-fields div:first-child { border-top: 0; }
+  .mv-fields b { text-align: right; }
+  .mv-box dl, .mv-box .mv-dl3 { grid-template-columns: auto minmax(0, 1fr); }
+  .mv-box dd { text-align: right; }
+  .mv-shots img { width: 100%; }
+}
+/* Phone layout */
+.pm-id { display: flex; gap: 12px; align-items: center; margin-top: 12px; }
+.pm-id > div { min-width: 0; }
+.pm-id p { margin: 0; font-size: 13.5px; color: rgba(255, 255, 255, .9); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pm-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.pm-chips span { height: 22px; padding: 0 8px; border-radius: 7px; background: rgba(255, 255, 255, .2); font-size: 11.5px; font-weight: 700; display: inline-flex; align-items: center; }
+.pm-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pm-acts > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+.pm-dl { margin-top: 10px; }
+.pm-dl dd { word-break: normal; overflow-wrap: anywhere; }
+.pm-gap { gap: 12px; }
+.pm-shots { display: flex; gap: 10px; overflow-x: auto; margin: 0 -16px; padding: 0 16px 4px; scroll-snap-type: x mandatory; scrollbar-width: none; }
+.pm-shots figure { flex: 0 0 78%; margin: 0; scroll-snap-align: start; }
+.pm-shots img { width: 100%; aspect-ratio: 1.58; object-fit: cover; border-radius: 16px; background: var(--mx-line); }
+.pm-shots figcaption { margin-top: 4px; font-size: 12px; color: var(--mx-muted); text-align: center; }
+.pm-ev { color: var(--mx-blue); background: var(--mx-blue-t); }
+.pm-ev.mv-ev--login { color: var(--mx-green); background: var(--mx-green-t); }
+.pm-ev.mv-ev--login_failed { color: var(--mx-red); background: var(--mx-red-t); }
+.pm-ev.mv-ev--logout { color: var(--mx-muted); background: color-mix(in srgb, var(--mx-muted) 12%, transparent); }
+.pm-more { margin-top: 10px; align-self: center; }
+.pm-notax { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; }
 </style>

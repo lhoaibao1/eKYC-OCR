@@ -13,10 +13,12 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/3rdvn/affiliate-saas/backend/internal/click"
@@ -25,7 +27,6 @@ import (
 	"github.com/3rdvn/affiliate-saas/backend/internal/integration"
 	"github.com/3rdvn/affiliate-saas/backend/internal/ledger"
 	"github.com/3rdvn/affiliate-saas/backend/internal/licensing"
-	"github.com/3rdvn/affiliate-saas/backend/internal/payment"
 	"github.com/3rdvn/affiliate-saas/backend/internal/usage"
 	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
 	dbgen "github.com/3rdvn/affiliate-saas/sql/generated"
@@ -66,17 +67,27 @@ func (s *Server) trackClick(w http.ResponseWriter, r *http.Request) {
 		"member_code": memberCode, "agent_code": agentMark + memberCode,
 		"sub1": sub("sub1", link.Sub1), "sub2": sub("sub2", link.Sub2), "sub3": sub("sub3", link.Sub3),
 		"sub4": sub("sub4", link.Sub4), "sub5": sub("sub5", link.Sub5),
-		"utm_source": link.UtmSource, "utm_medium": link.UtmMedium, "utm_campaign": link.UtmCampaign,
-		"utm_content": link.UtmContent, "utm_term": link.UtmTerm,
+		// A partner that pulled the link appends its own tracking (Tài liệu API → Gắn tracking): sub1…sub5 and
+		// utm_* on the link override what the link was created with, are kept on the click and come back in the
+		// Partner API and postbacks.
+		"utm_source": sub("utm_source", link.UtmSource), "utm_medium": sub("utm_medium", link.UtmMedium),
+		"utm_campaign": sub("utm_campaign", link.UtmCampaign), "utm_content": sub("utm_content", link.UtmContent),
+		"utm_term": sub("utm_term", link.UtmTerm),
 	}
 	// The campaign's current partner link, so editing the campaign updates every Publisher link already handed out.
 	dest := expandURL(camp.DestinationUrl, values)
+	// Internal projects (Lotte DS, SFinance TSA): the link opens our own landing form instead of the partner's site,
+	// and the customer's form comes back as a lead of this click — this link, this member (intake_leads.go).
+	if s.intakeProjects(r.Context(), link.TenantID)[link.ProjectID] != "" {
+		dest = strings.TrimRight(s.appBase(r), "/") + "/dk/" + publicID
+	}
 	row, err := s.q.InsertClick(r.Context(), dbgen.InsertClickParams{
 		PublicID: publicID, TenantID: link.TenantID, TrackingLinkID: link.ID, PublisherID: link.PublisherID,
 		CampaignID: link.CampaignID, ProjectID: link.ProjectID, Ip: platformhttp.ClientIP(r),
 		UserAgent: trim(r.UserAgent(), 300), Referer: trim(r.Referer(), 500), Destination: dest,
 		Sub1: values["sub1"], Sub2: values["sub2"], Sub3: values["sub3"], Sub4: values["sub4"], Sub5: values["sub5"],
-		UtmSource: link.UtmSource, UtmMedium: link.UtmMedium, UtmCampaign: link.UtmCampaign, UtmContent: link.UtmContent, UtmTerm: link.UtmTerm,
+		UtmSource: trim(values["utm_source"], 255), UtmMedium: trim(values["utm_medium"], 255), UtmCampaign: trim(values["utm_campaign"], 255),
+		UtmContent: trim(values["utm_content"], 255), UtmTerm: trim(values["utm_term"], 255),
 	})
 	if err != nil {
 		writeInternal(w, r, err)
@@ -119,6 +130,16 @@ func (s *Server) receivePostback(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, r, err)
 		return
 	}
+	// A partner's "test postback" button sends its macros unfilled: answer 200 so the partner marks the link as
+	// working; nothing is recorded as an order (event "test").
+	if out.test {
+		platformhttp.WriteData(w, http.StatusOK, map[string]any{"test": true, "recorded": false, "message": out.msg})
+		return
+	}
+	if out.sync {
+		platformhttp.WriteData(w, http.StatusOK, map[string]any{"accepted": true, "sync": true})
+		return
+	}
 	if out.invalid {
 		if out.msg != "" {
 			badRequest(w, r, out.msg)
@@ -149,6 +170,9 @@ type ingestOutcome struct {
 	result    map[string]any
 	aerr      error // the order was refused; status / code / msg say how
 	invalid   bool  // no order id or no known status: recorded as a rejected event
+	test      bool  // the partner's macros are unfilled (a "test" button): answered 200, recorded as a test event
+	norm      integration.Normalized
+	sync      bool // answered by running the project's ACCESSTRADE sync (postbackRingsSync)
 	status    int
 	code, msg string
 }
@@ -213,6 +237,22 @@ func (s *Server) ingestPostback(ctx context.Context, camp dbgen.GetCampaignByTok
 			norm.Params["_biz_status"] = biz
 		}
 	}
+	out.norm = norm
+	// A project that takes its orders from the ACCESSTRADE API (owner, 2026-10-19: AT pushed postbacks with
+	// click_id=aff_sub and its conversion id, which the order rows keep as "at:<id>"): the postback only rings the
+	// bell — the API sync runs now and brings the order in the one way it always does (no second copy).
+	if unfilledMacro(payload, mapping) == "" && s.postbackRingsSync(ctx, camp) {
+		out.sync = true
+		out.msg = "Dự án lấy đơn qua API ACCESSTRADE: đã nhận postback và chạy đồng bộ API ngay; đơn cập nhật theo dữ liệu API."
+		if dry, _ := ctx.Value(dryRunKey{}).(bool); dry {
+			return out, nil
+		}
+		_, _ = s.q.InsertPostbackEvent(ctx, dbgen.InsertPostbackEventParams{
+			TenantID: camp.TenantID, CampaignID: camp.ID, RawBody: trim(raw, 8000), Normalized: `{"sync":"accesstrade"}`, Result: "accepted",
+		})
+		s.ringSync(camp.TenantID, camp.ProjectID)
+		return out, nil
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return out, err
@@ -221,18 +261,18 @@ func (s *Server) ingestPostback(ctx context.Context, camp dbgen.GetCampaignByTok
 	q := s.q.WithTx(tx)
 	// The postback link opened as it is (a browser, a "test" button): the partner's macros are still there.
 	if macro := unfilledMacro(payload, mapping); macro != "" {
-		out.invalid, out.msg = true, "Đây là link postback mẫu: "+macro+" chưa được đối tác điền giá trị. Postback thật từ đối tác sẽ có giá trị và được ghi nhận."
+		out.test, out.invalid, out.msg = true, true, "Đã nhận postback thử: "+macro+" chưa được đối tác điền giá trị nên không ghi thành đơn. Postback thật từ đối tác sẽ có giá trị và được ghi nhận."
 		_, _ = q.InsertPostbackEvent(ctx, dbgen.InsertPostbackEventParams{
 			TenantID: camp.TenantID, CampaignID: camp.ID, RawBody: trim(raw, 8000), Result: "test", Error: out.msg,
 		})
-		return out, tx.Commit(ctx)
+		return out, endPostbackTx(ctx, tx)
 	}
 	if nerr != nil {
 		_, _ = q.InsertPostbackEvent(ctx, dbgen.InsertPostbackEventParams{
 			TenantID: camp.TenantID, CampaignID: camp.ID, RawBody: trim(raw, 8000), Result: "rejected", Error: nerr.Error(),
 		})
-		out.invalid = true
-		return out, tx.Commit(ctx)
+		out.invalid, out.msg = true, nerr.Error()
+		return out, endPostbackTx(ctx, tx)
 	}
 	if _, err := tx.Exec(ctx, "SAVEPOINT apply"); err != nil {
 		return out, err
@@ -263,10 +303,55 @@ func (s *Server) ingestPostback(ctx context.Context, camp dbgen.GetCampaignByTok
 	}); err != nil {
 		return out, err
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := endPostbackTx(ctx, tx); err != nil {
 		return out, err
 	}
 	return out, nil
+}
+
+// postbackRingsSync: the project reads its orders from the ACCESSTRADE API and that sync is on.
+func (s *Server) postbackRingsSync(ctx context.Context, camp dbgen.GetCampaignByTokenHashRow) bool {
+	cfg, _ := s.partnerSyncView(ctx, camp.TenantID, camp.ProjectID)
+	return cfg.Enabled && (cfg.Source == "accesstrade" || (cfg.Source == "" && cfg.Merchant != ""))
+}
+
+var (
+	ringMu   sync.Mutex
+	ringLast = map[uuid.UUID]time.Time{}
+)
+
+// ringSync runs one project's API sync now, at most once every 45 s (a batch of postbacks rings once; ACCESSTRADE
+// rate-limits its API). A sync already running (the scheduled round) is left alone.
+func (s *Server) ringSync(tenant, project uuid.UUID) {
+	ringMu.Lock()
+	if time.Since(ringLast[project]) < 45*time.Second {
+		ringMu.Unlock()
+		return
+	}
+	ringLast[project] = time.Now()
+	ringMu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+		defer cancel()
+		if _, err := s.syncProject(ctx, tenant, project); err != nil {
+			s.log.Info("postback sync", "project", project, "err", err)
+		}
+	}()
+}
+
+// A dry run (Tích hợp → Thử postback) goes through every step of a real postback in its one transaction and rolls
+// it back at the end: nothing is recorded, not even the postback event.
+type dryRunKey struct{}
+
+func withDryRun(ctx context.Context) context.Context {
+	return context.WithValue(ctx, dryRunKey{}, true)
+}
+
+func endPostbackTx(ctx context.Context, tx pgx.Tx) error {
+	if dry, _ := ctx.Value(dryRunKey{}).(bool); dry {
+		return tx.Rollback(ctx)
+	}
+	return tx.Commit(ctx)
 }
 
 var macroValue = regexp.MustCompile(`^\{[A-Za-z0-9_]+\}$`)
@@ -326,6 +411,19 @@ func (s *Server) applyOrder(ctx context.Context, q *dbgen.Queries, camp dbgen.Ge
 			mem, err := q.GetMembershipPair(ctx, dbgen.GetMembershipPairParams{TenantID: view.TenantID, CampaignID: view.ID, PublisherID: publisherID})
 			if err != nil || mem.Status != "approved" {
 				return nil, errors.New("publisher is not approved for this campaign")
+			}
+		}
+	}
+	// An update that names no member or click (a lead processed by hand, a partner status without our click id)
+	// keeps the ones the order already has — they were written over with nothing (owner, 2026-10-10: a rejected
+	// lead lost its member).
+	if publisherID == uuid.Nil && clickID == uuid.Nil {
+		if prev, err := q.GetConversionByOrder(ctx, dbgen.GetConversionByOrderParams{TenantID: view.TenantID, CampaignID: view.ID, ExternalOrderID: in.ExternalOrderID}); err == nil {
+			if prev.PublisherID.Valid {
+				publisherID = uuid.UUID(prev.PublisherID.Bytes)
+			}
+			if prev.ClickID.Valid {
+				clickID = uuid.UUID(prev.ClickID.Bytes)
 			}
 		}
 	}
@@ -417,6 +515,18 @@ func (s *Server) applyOrder(ctx context.Context, q *dbgen.Queries, camp dbgen.Ge
 			return map[string]any{"id": existing.ID, "status": in.Status, "idempotent": existing.Status == in.Status, "publisher_commission": calc.PublisherCommission}, nil
 		}
 	}
+	// A refused / cancelled order the partner moves on again (owner, 2026-10-24: an FE lead mapped to Từ chối at "App
+	// download" went on to PL Disbursed but stayed refused) opens again — as long as it never earned anything.
+	if (existing.Status == conversion.Rejected || existing.Status == conversion.Cancelled) &&
+		(in.Status == conversion.Pending || in.Status == conversion.Hold || in.Status == conversion.Approved) {
+		if _, err := q.GetEarningByConversion(ctx, dbgen.GetEarningByConversionParams{TenantID: view.TenantID, ConversionID: existing.ID}); isNotFound(err) {
+			if n, err := q.SetConversionStatus(ctx, dbgen.SetConversionStatusParams{ID: existing.ID, TenantID: view.TenantID, Status: conversion.Pending, Status_2: existing.Status}); err != nil {
+				return nil, err
+			} else if n == 1 {
+				existing.Status = conversion.Pending
+			}
+		}
+	}
 	if !conversion.CanTransition(existing.Status, in.Status) {
 		return nil, errors.New("illegal status transition")
 	}
@@ -496,6 +606,34 @@ func (s *Server) postEarning(ctx context.Context, q *dbgen.Queries, row dbgen.Co
 		return errors.New("missing publisher")
 	}
 	pub := uuid.UUID(row.PublisherID.Bytes)
+	// No commission is booked when an order is approved (owner, 2026-10-11: "t chưa cộng hoa hồng mà nó chỉ cần duyệt
+	// là tự có hoa hồng dô ví"): members are paid what the owner uploads per period (payout_import.go).
+	if s.autoEarnings(ctx, row.TenantID) {
+		if err := s.bookEarning(ctx, q, row, pub); err != nil {
+			return err
+		}
+	}
+	pubRow, err := q.GetPublisher(ctx, dbgen.GetPublisherParams{ID: pub, TenantID: row.TenantID})
+	if err == nil && pubRow.PostbackUrl != "" {
+		payload, _ := json.Marshal(map[string]any{
+			"url": pubRow.PostbackUrl, "conversion_id": row.ID, "external_order_id": row.ExternalOrderID,
+			"status": row.Status, "publisher_commission": row.PublisherCommission,
+		})
+		_ = q.InsertOutbox(ctx, dbgen.InsertOutboxParams{TenantID: row.TenantID, Kind: "publisher_postback", Payload: string(payload), IdempotencyKey: "publisher-postback:" + row.ID.String()})
+	}
+	_, _ = q.AddUsage(ctx, dbgen.AddUsageParams{TenantID: row.TenantID, Metric: "conversions", WindowStart: pgTime(usage.Day(time.Now())), Amount: 1})
+	return nil
+}
+
+// autoEarnings: book a commission (ledger + earnings, "Có thể chi") for every approved order. Off unless the unit
+// switches it on (setting auto_earnings = "on").
+func (s *Server) autoEarnings(ctx context.Context, tenant uuid.UUID) bool {
+	v, _ := s.lite.TenantSetting(ctx, tenant, "auto_earnings")
+	return v == "on"
+}
+
+// bookEarning: the ledger entry and the member's and managers' earnings of one approved order (earning_plan.go).
+func (s *Server) bookEarning(ctx context.Context, q *dbgen.Queries, row dbgen.Conversion, pub uuid.UUID) error {
 	if _, err := q.InsertLedger(ctx, dbgen.InsertLedgerParams{
 		TenantID: row.TenantID, PublisherID: row.PublisherID, ConversionID: pgUUID(row.ID), Kind: ledger.Earning,
 		AdvertiserAmount: row.AdvertiserPayout, PublisherAmount: row.PublisherCommission, NetworkAmount: row.NetworkRevenue,
@@ -512,20 +650,9 @@ func (s *Server) postEarning(ctx context.Context, q *dbgen.Queries, row dbgen.Co
 	if q.Conn().QueryRow(ctx, `SELECT approved_at FROM conversions WHERE id = $1`, row.ID).Scan(&at) == nil && at != nil {
 		approved = *at
 	}
-	want := s.orderEarnings(ctx, row.TenantID, row.CampaignID, row.ProjectID, pub, row.SaleAmount, row.PublisherCommission, metadataParams(row.Metadata), approved)
-	if _, err := syncEarnings(ctx, q.Conn(), row.TenantID, row.ID, pub, row.AdvertiserPayout, want, true); err != nil {
-		return err
-	}
-	pubRow, err := q.GetPublisher(ctx, dbgen.GetPublisherParams{ID: pub, TenantID: row.TenantID})
-	if err == nil && pubRow.PostbackUrl != "" {
-		payload, _ := json.Marshal(map[string]any{
-			"url": pubRow.PostbackUrl, "conversion_id": row.ID, "external_order_id": row.ExternalOrderID,
-			"status": row.Status, "publisher_commission": row.PublisherCommission,
-		})
-		_ = q.InsertOutbox(ctx, dbgen.InsertOutboxParams{TenantID: row.TenantID, Kind: "publisher_postback", Payload: string(payload), IdempotencyKey: "publisher-postback:" + row.ID.String()})
-	}
-	_, _ = q.AddUsage(ctx, dbgen.AddUsageParams{TenantID: row.TenantID, Metric: "conversions", WindowStart: pgTime(usage.Day(time.Now())), Amount: 1})
-	return nil
+	want := s.orderEarnings(ctx, row.TenantID, row.ID, row.CampaignID, row.ProjectID, pub, row.SaleAmount, row.PublisherCommission, metadataParams(row.Metadata), approved)
+	_, err := syncEarnings(ctx, q.Conn(), row.TenantID, row.ID, pub, row.AdvertiserPayout, want, true)
+	return err
 }
 
 func (s *Server) reverseApproved(ctx context.Context, q *dbgen.Queries, row dbgen.Conversion) (map[string]any, error) {
@@ -593,13 +720,6 @@ func (s *Server) listConversions(w http.ResponseWriter, r *http.Request) {
 	s.writeConversionList(w, r, false)
 }
 
-func (s *Server) listLeads(w http.ResponseWriter, r *http.Request) {
-	if !s.allow(w, r, "leads", "leads.read") {
-		return
-	}
-	s.writeConversionList(w, r, true)
-}
-
 // writeConversionList: the orders report, or (approvedOnly) the Lead report — only the cases that were approved
 // (owner, 2026-10-03: "Lead là những case đã duyệt rồi qua đó đi cho giảm bớt rối").
 func (s *Server) writeConversionList(w http.ResponseWriter, r *http.Request, approvedOnly bool) {
@@ -610,10 +730,46 @@ func (s *Server) writeConversionList(w http.ResponseWriter, r *http.Request, app
 		return
 	}
 	scope := s.dataScope(r)
-	// Lead & Deeplink projects (FE Credit) have their own report and stay out of orders / leads.
-	deeplink := s.deeplinkProjects(r.Context(), tenantID)
+	// Lead & Deeplink projects (FE Credit) keep their own report and stay out of the Lead report; since 2026-10-23
+	// they are in Đơn hàng too (owner: "t mún nhập cái FE dô Đơn hàng").
+	deeplink := map[uuid.UUID]bool{}
+	if approvedOnly {
+		deeplink = s.deeplinkProjects(r.Context(), tenantID)
+	}
+	// ?limit=N: only the newest N (the phone home's "Đơn gần đây"), with the campaign name.
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit < 0 || limit > 50 {
+		limit = 0
+	}
+	// Ngày cập nhật (owner, 2026-10-23): when the order last changed (status, amount, member).
+	// Ngày duyệt / giải ngân (2026-10-23): when the order became approved — the partner's approval time, else
+	// approvalMomentSQL (never HUB's updated_at: 2026-10-24, TinVay's whole approved list sat on 23/10).
+	updated, approvedOn := map[uuid.UUID]time.Time{}, map[uuid.UUID]time.Time{}
+	real := s.realApprovalProjects(r.Context(), tenantID)
+	if real == nil {
+		real = []uuid.UUID{}
+	}
+	if res, err := s.pool.Query(r.Context(), `SELECT c.id, c.updated_at, CASE WHEN c.status IN ('approved', 'paid') OR (c.metadata ~ '^\s*\{' AND c.metadata::jsonb #>> '{params,_biz_status}' IN ('da_duyet', 'da_giai_ngan'))
+  THEN CASE WHEN c.project_id = ANY($3) THEN c.created_at WHEN c.project_id = ANY($2) THEN coalesce(c.approved_at, `+approvalMomentSQL+`) ELSE `+approvalMomentSQL+` END END
+FROM conversions c WHERE c.tenant_id = $1`, tenantID, real, s.orderDateProjects(r.Context(), tenantID)); err == nil {
+		for res.Next() {
+			var id uuid.UUID
+			var at time.Time
+			var ok *time.Time
+			if res.Scan(&id, &at, &ok) == nil {
+				updated[id] = at.UTC()
+				if ok != nil {
+					approvedOn[id] = ok.UTC()
+				}
+			}
+		}
+		res.Close()
+	}
 	out := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
+		if limit > 0 && len(out) >= limit {
+			break
+		}
 		if !scope.Order(row.PublisherID, row.ProjectID) || deeplink[row.ProjectID] {
 			continue
 		}
@@ -625,11 +781,35 @@ func (s *Server) writeConversionList(w http.ResponseWriter, r *http.Request, app
 			"publisher_id": uuidText(row.PublisherID), "external_order_id": row.ExternalOrderID, "status": row.Status,
 			"sale_amount": row.SaleAmount, "advertiser_payout": row.AdvertiserPayout,
 			"publisher_commission": row.PublisherCommission, "network_revenue": row.NetworkRevenue,
-			"created_at": row.CreatedAt.Time.UTC(),
+			"created_at": row.CreatedAt.Time.UTC(), "updated_at": updated[row.ID],
 		})
+		if at, ok := approvedOn[row.ID]; ok {
+			out[len(out)-1]["approved_on"] = at
+		}
+	}
+	if limit > 0 {
+		names := map[uuid.UUID]string{}
+		if res, err := s.pool.Query(r.Context(), `SELECT id, name FROM campaigns WHERE tenant_id = $1`, tenantID); err == nil {
+			for res.Next() {
+				var id uuid.UUID
+				var name string
+				if res.Scan(&id, &name) == nil {
+					names[id] = name
+				}
+			}
+			res.Close()
+		}
+		for _, item := range out {
+			if id, ok := item["campaign_id"].(uuid.UUID); ok {
+				item["campaign_name"] = names[id]
+			}
+		}
 	}
 	// An Advertiser's own customers are shown in full to someone the admin let process leads.
 	s.attachLeadFields(r.Context(), tenantID, out, !scope.All && !(scope.Advertiser && s.can(r, "leads.manage")))
+	// Internal leads: phone and ID number in full only for the admin and the assignee (intake_leads.go).
+	s.maskIntakeRows(r, tenantID, out)
+	s.attachLineCuts(r, tenantID, out)
 	platformhttp.WriteData(w, http.StatusOK, out)
 }
 
@@ -641,6 +821,12 @@ func (s *Server) listEarnings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tenantID, _ := platformhttp.TenantID(r.Context())
+	// Booked commission is off (postEarning): what was booked before stays for the admin to look at, members no longer
+	// see it — their commission is what the owner uploads per period.
+	if !s.autoEarnings(r.Context(), tenantID) && !s.isUnitAdmin(r) {
+		platformhttp.WriteData(w, http.StatusOK, []map[string]any{})
+		return
+	}
 	rows, err := s.pool.Query(r.Context(), `SELECT e.id, e.conversion_id, e.publisher_id, e.amount, e.status, e.kind, e.created_at,
   c.campaign_id, ca.name, c.external_order_id, c.created_at, c.approved_at, ca.commission::text, e.part, e.due_on
 FROM earnings e JOIN conversions c ON c.id = e.conversion_id JOIN campaigns ca ON ca.id = c.campaign_id
@@ -698,146 +884,6 @@ func (s *Server) listLedgerHTTP(w http.ResponseWriter, r *http.Request) {
 			continue // network-only entries (no publisher) are unit-wide
 		}
 		out = append(out, map[string]any{"id": row.ID, "kind": row.Kind, "publisher_amount": row.PublisherAmount, "advertiser_amount": row.AdvertiserAmount, "network_amount": row.NetworkAmount, "idempotency_key": row.IdempotencyKey})
-	}
-	platformhttp.WriteData(w, http.StatusOK, out)
-}
-
-func (s *Server) createPayout(w http.ResponseWriter, r *http.Request) {
-	if !s.allow(w, r, "payments", "payments.manage") {
-		return
-	}
-	var body struct {
-		PublisherID uuid.UUID `json:"publisher_id"`
-		Amount      *int64    `json:"amount"`
-	}
-	if err := platformhttp.Decode(r, &body); err != nil || body.PublisherID == uuid.Nil {
-		badRequest(w, r, "publisher_id is required")
-		return
-	}
-	if !s.dataScope(r).Publisher(body.PublisherID) {
-		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "outside your data scope")
-		return
-	}
-	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
-	if len(key) < 8 || len(key) > 80 {
-		badRequest(w, r, "Idempotency-Key is required")
-		return
-	}
-	tenantID, _ := platformhttp.TenantID(r.Context())
-	if _, err := s.q.GetPublisher(r.Context(), dbgen.GetPublisherParams{ID: body.PublisherID, TenantID: tenantID}); isNotFound(err) {
-		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", "publisher not found")
-		return
-	}
-	tx, err := s.pool.Begin(r.Context())
-	if err != nil {
-		writeInternal(w, r, err)
-		return
-	}
-	defer tx.Rollback(r.Context())
-	if _, err := tx.Exec(r.Context(), `SELECT pg_advisory_xact_lock(hashtext($1))`, tenantID.String()+":"+key); err != nil {
-		writeInternal(w, r, err)
-		return
-	}
-	q := s.q.WithTx(tx)
-	if existing, err := q.GetPayoutByKey(r.Context(), dbgen.GetPayoutByKeyParams{TenantID: tenantID, IdempotencyKey: key}); err == nil {
-		if body.Amount != nil && *body.Amount != existing.Amount {
-			platformhttp.WriteError(w, r, http.StatusConflict, "conflict", "idempotency key was used with a different total")
-			_ = tx.Commit(r.Context())
-			return
-		}
-		_ = tx.Commit(r.Context())
-		platformhttp.WriteData(w, http.StatusOK, map[string]any{"id": existing.ID, "amount": existing.Amount, "status": existing.Status, "idempotent": true})
-		return
-	}
-	rows, err := q.LockPayableEarnings(r.Context(), dbgen.LockPayableEarningsParams{TenantID: tenantID, PublisherID: body.PublisherID})
-	if err != nil {
-		writeInternal(w, r, err)
-		return
-	}
-	var sum int64
-	for _, row := range rows {
-		sum += row.Amount
-	}
-	if sum <= 0 || len(rows) == 0 {
-		platformhttp.WriteError(w, r, http.StatusUnprocessableEntity, "nothing_payable", "no payable earnings")
-		return
-	}
-	if body.Amount != nil && *body.Amount != sum {
-		platformhttp.WriteError(w, r, http.StatusUnprocessableEntity, "total_mismatch", "server total does not match the requested amount")
-		return
-	}
-	payout, err := q.InsertPayout(r.Context(), dbgen.InsertPayoutParams{
-		TenantID: tenantID, PublisherID: body.PublisherID, Status: payment.Processing, Amount: sum, IdempotencyKey: key,
-	})
-	if err != nil {
-		writeInternal(w, r, err)
-		return
-	}
-	for _, row := range rows {
-		if _, err := q.MarkEarning(r.Context(), dbgen.MarkEarningParams{ID: row.ID, TenantID: tenantID, Status: "settled", Status_2: "payable"}); err != nil {
-			writeInternal(w, r, err)
-			return
-		}
-		if err := q.InsertPayoutLine(r.Context(), dbgen.InsertPayoutLineParams{TenantID: tenantID, PayoutID: payout.ID, EarningID: row.ID, Amount: row.Amount}); err != nil {
-			writeInternal(w, r, err)
-			return
-		}
-		n, err := q.SetConversionStatus(r.Context(), dbgen.SetConversionStatusParams{ID: row.ConversionID, TenantID: tenantID, Status: conversion.Paid, Status_2: conversion.Approved})
-		if err != nil || n != 1 {
-			writeInternal(w, r, errors.New("conversion was not approved"))
-			return
-		}
-		if _, err := q.InsertLedger(r.Context(), dbgen.InsertLedgerParams{
-			TenantID: tenantID, PublisherID: pgUUID(body.PublisherID), ConversionID: pgUUID(row.ConversionID), PayoutID: pgUUID(payout.ID),
-			Kind: ledger.Payout, PublisherAmount: -row.Amount, IdempotencyKey: "payout:" + payout.ID.String() + ":" + row.ID.String(),
-		}); err != nil {
-			writeInternal(w, r, err)
-			return
-		}
-	}
-	if !payment.CanTransition(payment.Processing, payment.Paid) {
-		writeInternal(w, r, errors.New("illegal payout transition"))
-		return
-	}
-	n, err := q.SetPayoutStatus(r.Context(), dbgen.SetPayoutStatusParams{
-		ID: payout.ID, TenantID: tenantID, Status: payment.Paid, Status_2: payment.Processing,
-	})
-	if err != nil || n != 1 {
-		writeInternal(w, r, errors.New("could not mark payout paid"))
-		return
-	}
-	payout.Status = payment.Paid
-	actor, _ := platformhttp.UserID(r.Context())
-	_ = q.InsertTenantAudit(r.Context(), dbgen.InsertTenantAuditParams{
-		TenantID: tenantID, ActorUserID: pgUUID(actor), Action: "payout.create", Target: payout.ID.String(), Metadata: "{}", RequestID: platformhttp.RequestID(r.Context()),
-	})
-	if err := tx.Commit(r.Context()); err != nil {
-		writeInternal(w, r, err)
-		return
-	}
-	if u, name := s.userOfPublisher(r.Context(), tenantID, body.PublisherID); u != uuid.Nil {
-		s.notifyUsers(tenantID, "payout_created", []uuid.UUID{u}, map[string]string{"so_tien": vnd(payout.Amount), "ten": name, "link": s.appBase(r) + "/payment/commission"})
-	}
-	platformhttp.WriteData(w, http.StatusCreated, map[string]any{"id": payout.ID, "amount": payout.Amount, "status": payout.Status, "idempotent": false})
-}
-
-func (s *Server) listPayouts(w http.ResponseWriter, r *http.Request) {
-	if !s.allow(w, r, "payments", "payments.manage") {
-		return
-	}
-	tenantID, _ := platformhttp.TenantID(r.Context())
-	rows, err := s.q.ListPayouts(r.Context(), tenantID)
-	if err != nil {
-		writeInternal(w, r, err)
-		return
-	}
-	scope := s.dataScope(r)
-	out := make([]map[string]any, 0, len(rows))
-	for _, row := range rows {
-		if !scope.Publisher(row.PublisherID) {
-			continue
-		}
-		out = append(out, map[string]any{"id": row.ID, "publisher_id": row.PublisherID, "amount": row.Amount, "status": row.Status})
 	}
 	platformhttp.WriteData(w, http.StatusOK, out)
 }
@@ -1047,24 +1093,86 @@ func (s *Server) listClicks(w http.ResponseWriter, r *http.Request) {
 	if !s.allow(w, r, "clicks", "clicks.read") {
 		return
 	}
-	tenantID, _ := platformhttp.TenantID(r.Context())
-	rows, err := s.q.ListClicks(r.Context(), tenantID)
+	ctx := r.Context()
+	tenantID, _ := platformhttp.TenantID(ctx)
+	// Báo cáo Click (owner, 2026-10-11): time, click code, campaign, device, IP and how it came — Trực tiếp when the
+	// link was opened straight (no page sent the visitor: typed, pasted, Zalo/Messenger chat), Gián tiếp when another
+	// page (Facebook, Google…) led to it. Links carry no names (owner: "Link làm gì có tên").
+	// ?publisher=<id>: one member's clicks (their Hiệu suất tab), so the newest-20000 cap covers only theirs.
+	var only *uuid.UUID
+	if v := r.URL.Query().Get("publisher"); v != "" {
+		id, err := uuid.Parse(v)
+		if err != nil {
+			badRequest(w, r, "invalid publisher")
+			return
+		}
+		only = &id
+	}
+	rows, err := s.pool.Query(ctx, `SELECT c.id, c.public_id, c.campaign_id, c.tracking_link_id, c.publisher_id, c.occurred_at, c.ip, c.user_agent, c.referer, coalesce(p.name, '')
+FROM clicks c LEFT JOIN publishers p ON p.id = c.publisher_id AND p.tenant_id = c.tenant_id
+WHERE c.tenant_id = $1 AND ($2::uuid IS NULL OR c.publisher_id = $2) ORDER BY c.occurred_at DESC LIMIT 20000`, tenantID, only)
 	if err != nil {
 		writeInternal(w, r, err)
 		return
 	}
+	defer rows.Close()
 	scope := s.dataScope(r)
-	out := make([]map[string]any, 0, len(rows))
-	for _, row := range rows {
-		if !scope.Click(row.PublisherID, row.CampaignID) {
+	out := make([]map[string]any, 0, 256)
+	for rows.Next() {
+		var id, camp, link, pub uuid.UUID
+		var public, ip, ua, ref, pubName string
+		var at pgtype.Timestamptz
+		if err := rows.Scan(&id, &public, &camp, &link, &pub, &at, &ip, &ua, &ref, &pubName); err != nil {
+			writeInternal(w, r, err)
+			return
+		}
+		if !scope.Click(pub, camp) {
 			continue
 		}
+		via := "Trực tiếp"
+		if strings.TrimSpace(ref) != "" {
+			via = "Gián tiếp"
+		}
 		out = append(out, map[string]any{
-			"id": row.ID, "click_id": row.PublicID, "campaign_id": row.CampaignID, "link_id": row.TrackingLinkID,
-			"publisher_id": row.PublisherID, "destination": row.Destination, "occurred_at": row.OccurredAt.Time.UTC(),
+			"id": id, "click_id": public, "campaign_id": camp, "link_id": link,
+			"publisher_id": pub, "publisher_name": pubName, "occurred_at": at.Time.UTC(), "ip": ip, "device": deviceOf(ua), "via": via,
 		})
 	}
 	platformhttp.WriteData(w, http.StatusOK, out)
+}
+
+// deviceOf: the kind of device and its system, from the browser's user agent ("Điện thoại · Android").
+func deviceOf(ua string) string {
+	u := strings.ToLower(ua)
+	if u == "" {
+		return ""
+	}
+	osName := ""
+	switch {
+	case strings.Contains(u, "android"):
+		osName = "Android"
+	case strings.Contains(u, "iphone") || strings.Contains(u, "ipad") || strings.Contains(u, "ipod"):
+		osName = "iOS"
+	case strings.Contains(u, "windows"):
+		osName = "Windows"
+	case strings.Contains(u, "mac os x") || strings.Contains(u, "macintosh"):
+		osName = "macOS"
+	case strings.Contains(u, "linux"):
+		osName = "Linux"
+	}
+	kind := "Máy tính"
+	switch {
+	case strings.Contains(u, "bot") || strings.Contains(u, "crawl") || strings.Contains(u, "spider") || strings.Contains(u, "facebookexternalhit"):
+		kind = "Bot"
+	case strings.Contains(u, "ipad") || strings.Contains(u, "tablet") || (strings.Contains(u, "android") && !strings.Contains(u, "mobile")):
+		kind = "Máy tính bảng"
+	case strings.Contains(u, "mobi") || strings.Contains(u, "iphone") || strings.Contains(u, "ipod"):
+		kind = "Điện thoại"
+	}
+	if osName == "" {
+		return kind
+	}
+	return kind + " · " + osName
 }
 
 func (s *Server) publisherBalance(w http.ResponseWriter, r *http.Request) {
@@ -1136,14 +1244,6 @@ func approvedAt(status string) pgtype.Timestamptz {
 		return pgtype.Timestamptz{}
 	}
 	return pgTime(time.Now())
-}
-
-func sameMoney(row dbgen.Conversion, in integration.Normalized, calc commission.Result) bool {
-	payout := calc.AdvertiserPayout
-	if in.AdvertiserPayout != nil {
-		payout = *in.AdvertiserPayout
-	}
-	return row.SaleAmount == in.SaleAmount && row.AdvertiserPayout == payout && row.PublisherCommission == calc.PublisherCommission
 }
 
 // expandURL fills {click_id}, {sub1}, {utm_source}… in the partner link. A query parameter whose whole value is a

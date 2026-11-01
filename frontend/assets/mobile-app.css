@@ -1,0 +1,299 @@
+/* Phone app look (owner approved the "sinh động" concepts on 2026-10-09: gradient purple → pink headers, a colour per
+   category / status, floating white cards, big numbers). Shared by every phone screen (components/mx, Mobile*.vue)
+   and copied as-is into the Zalo Mini App. Classes start with mx-. Colours of cards / text follow the unit's theme
+   (light and dark); the gradient and the category colours stay the same everywhere. */
+:root {
+  --mx-grad: linear-gradient(135deg, var(--hub-accent, #6a4bff) 0%, #a24bff 55%, #ff6fa8 100%);
+  --mx-grad-h: linear-gradient(90deg, var(--hub-accent, #6a4bff) 0%, #a24bff 55%, #ff6fa8 100%);
+  --mx-gold: #ffc93c;
+  --mx-violet: #7b4dff; --mx-violet-t: #efeaff;
+  --mx-orange: #ff8a00; --mx-orange-t: #fff1e0;
+  --mx-blue: #2f7bff; --mx-blue-t: #e7f0ff;
+  --mx-green: #00a870; --mx-green-t: #e2f7ef;
+  --mx-pink: #ff4d8d; --mx-pink-t: #ffe8f1;
+  --mx-teal: #00a8b5; --mx-teal-t: #e0f6f8;
+  --mx-red: #f04461; --mx-red-t: #fde8ec;
+  --mx-card: var(--hub-card, #fff);
+  --mx-text: var(--hub-text, #17142e);
+  --mx-muted: var(--hub-muted, #6b6880);
+  --mx-line: var(--hub-line, #efedf6);
+  --mx-shadow: 0 2px 6px rgba(40, 20, 90, .05), 0 12px 32px rgba(40, 20, 90, .08);
+}
+html[data-mode="dark"] {
+  --mx-violet-t: rgba(123, 77, 255, .18); --mx-orange-t: rgba(255, 138, 0, .16); --mx-blue-t: rgba(47, 123, 255, .18);
+  --mx-green-t: rgba(0, 168, 112, .18); --mx-pink-t: rgba(255, 77, 141, .16); --mx-teal-t: rgba(0, 168, 181, .18); --mx-red-t: rgba(240, 68, 97, .16);
+  --mx-shadow: 0 2px 6px rgba(0, 0, 0, .3), 0 12px 32px rgba(0, 0, 0, .35);
+}
+
+/* A phone screen with its own gradient header runs edge to edge (no page padding, no back bar: the header has one). */
+@media (max-width: 767px) {
+  html .hub-astra .nova-content:has(.mx-page) { padding: 0 !important; }
+  /* Pages without a phone layout of their own: PageHeader turns into the gradient header (full width), the rest
+     keeps a 16px gutter and room for the bottom bar. */
+  html .hub-astra .nova-content:has(.ph-hero) { padding: 0 0 calc(110px + env(safe-area-inset-bottom)) !important; }
+  html .hub-astra .nova-content:has(.ph-hero) > * { padding-left: 16px; padding-right: 16px; }
+  html .hub-astra .nova-content:has(.ph-hero) .ph-hero { margin-left: -16px; margin-right: -16px; }
+  html .hub-astra .nova-content:has(.ph-hero) .nova-pagehead { display: block; }
+  html .hub-astra .m-back:has(+ .nova-content .ph-hero) { display: none !important; }
+  html .hub-astra .m-back:has(+ .nova-content .mx-page) { display: none !important; }
+}
+.mx-page { display: flex; flex-direction: column; min-height: 100%; color: var(--mx-text); padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
+.mx-body { display: flex; flex-direction: column; gap: 16px; padding: 18px 16px 0; min-width: 0; }
+.mx-body > * { min-width: 0; }
+
+/* Gradient header */
+.mx-hero { position: relative; overflow: hidden; padding: calc(16px + var(--sat, 0px)) 18px 70px; background: var(--mx-grad); color: #fff; border-radius: 0 0 32px 32px; }
+.mx-hero--short { padding-bottom: 26px; }
+.mx-hero::before, .mx-hero::after { content: ""; position: absolute; border-radius: 50%; pointer-events: none; }
+.mx-hero::before { right: -70px; top: -80px; width: 230px; height: 230px; background: rgba(255, 255, 255, .14); }
+.mx-hero::after { left: -60px; bottom: -110px; width: 220px; height: 220px; background: rgba(255, 255, 255, .1); }
+.mx-hero > * { position: relative; z-index: 1; }
+.mx-hero__row { display: flex; align-items: center; gap: 12px; }
+.mx-hero h1 { flex: 1; min-width: 0; margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -.02em; color: #fff !important; }
+.mx-hero__sub { margin: 4px 0 0; font-size: 13.5px; color: rgba(255, 255, 255, .88); }
+.mx-hero__big { display: flex; flex-direction: column; gap: 2px; margin-top: 14px; }
+.mx-hero__big small { font-size: 13px; color: rgba(255, 255, 255, .85); }
+.mx-hero__big b { font-size: 30px; font-weight: 900; letter-spacing: -.02em; line-height: 1.15; }
+.mx-iconbtn { flex-shrink: 0; width: 40px; height: 40px; border: 0; border-radius: 13px; background: rgba(255, 255, 255, .22); color: #fff; display: grid; place-items: center; text-decoration: none; cursor: pointer; }
+.mx-hero__btn { flex-shrink: 0; height: 40px; padding: 0 14px; border: 0; border-radius: 13px; background: #fff; color: var(--mx-violet); font: inherit; font-size: 13.5px; font-weight: 800; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; cursor: pointer; }
+/* Pinned title (owner, 2026-10-09: the title must not scroll away with the data). Once the header starts to scroll
+   off, this bar takes over in the same place with the same back button and title; only the content moves. */
+.mx-bar { position: fixed; top: 0; left: 0; right: 0; z-index: 45; display: flex; align-items: center; gap: 12px; padding: calc(16px + var(--sat, 0px)) 18px 12px; background: var(--mx-grad-h); color: #fff; box-shadow: 0 6px 18px rgba(90, 40, 180, .22); }
+.mx-bar[hidden] { display: none; }
+.mx-bar h1 { flex: 1; min-width: 0; margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -.02em; color: #fff !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mx-overlap { position: relative; z-index: 2; margin: -50px 16px 0; }
+
+/* Search inside a header */
+.mx-search { position: relative; display: flex; align-items: center; gap: 10px; height: 50px; margin-top: 16px; padding: 0 16px; border-radius: 16px; background: #fff; color: #9c99af; box-shadow: 0 8px 20px rgba(40, 10, 90, .18); }
+.mx-search input { flex: 1; min-width: 0; height: 100%; border: 0 !important; outline: none; background: transparent !important; box-shadow: none !important; padding: 0 !important; font: inherit; font-size: 16px; color: #17142e !important; }
+
+/* Cards, sections */
+.mx-card { background: var(--mx-card); border-radius: 24px; padding: 16px; box-shadow: var(--mx-shadow); display: flex; flex-direction: column; min-width: 0; }
+.mx-card--flush { padding: 6px 16px; }
+.mx-sect { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.mx-sect h2 { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 18px; font-weight: 800; color: var(--mx-text) !important; }
+.mx-sect a, .mx-sect button { font-size: 13px; font-weight: 700; color: var(--mx-violet); text-decoration: none; background: none; border: 0; cursor: pointer; }
+.mx-sect__icon { width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; }
+
+/* Rows inside a card */
+.mx-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--mx-line); text-decoration: none; color: inherit; background: none; border-left: 0; border-right: 0; border-bottom: 0; width: 100%; text-align: left; font: inherit; cursor: pointer; }
+.mx-row:first-child, .mx-sect + .mx-row { border-top: 0; }
+.mx-row__icon { flex-shrink: 0; width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; }
+.mx-row__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.mx-row__main b { font-size: 14px; font-weight: 700; color: var(--mx-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mx-row__main small { font-size: 12px; color: var(--mx-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mx-row__end { flex-shrink: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.mx-money { font-size: 14.5px; font-weight: 800; color: var(--mx-text); white-space: nowrap; letter-spacing: -.01em; }
+.mx-money--plus { color: var(--mx-green); }
+.mx-money--void { color: var(--mx-muted); text-decoration: line-through; }
+
+/* Pills, tags, chips */
+.mx-pill { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 999px; font-size: 11.5px; font-weight: 700; white-space: nowrap; align-self: flex-start; }
+.mx-tag { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 7px; font-size: 11px; font-weight: 700; white-space: nowrap; color: var(--mx-muted); background: color-mix(in srgb, var(--mx-muted) 12%, transparent); }
+.mx-chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 2px 16px 6px; }
+.mx-chips::-webkit-scrollbar { display: none; }
+.mx-chip { flex-shrink: 0; height: 38px; padding: 0 16px; border-radius: 999px; border: 0; background: var(--mx-card); color: var(--mx-muted); font: inherit; font-size: 13.5px; font-weight: 700; box-shadow: var(--mx-shadow); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.mx-chip[aria-pressed="true"] { background: var(--mx-grad) !important; color: #fff !important; box-shadow: 0 6px 14px rgba(162, 75, 255, .3); }
+.mx-chip b { opacity: .75; }
+
+/* Segmented control (inside a header) */
+.mx-seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0; padding: 5px; margin-top: 14px; border-radius: 16px; background: rgba(255, 255, 255, .18); }
+.mx-seg a, .mx-seg button { height: 38px; border: 0; border-radius: 12px; background: transparent; color: #fff; font: inherit; font-size: 13.5px; font-weight: 800; display: grid; place-items: center; text-decoration: none; white-space: nowrap; cursor: pointer; padding: 0 6px; }
+.mx-seg [aria-current="page"], .mx-seg [aria-pressed="true"] { background: #fff; color: var(--mx-violet); }
+
+/* Stat tiles */
+.mx-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.mx-tiles--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.mx-tile { display: flex; flex-direction: column; gap: 4px; padding: 14px 12px; border-radius: 20px; min-width: 0; }
+.mx-tile small { font-size: 11.5px; font-weight: 700; }
+.mx-tile b { font-size: 15px; font-weight: 800; color: var(--mx-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mx-tile span { font-size: 11px; color: var(--mx-muted); }
+
+/* Buttons */
+.mx-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 52px; padding: 0 20px; border: 0; border-radius: 16px; background: var(--mx-grad); color: #fff !important; font: inherit; font-size: 15.5px; font-weight: 800; text-decoration: none; cursor: pointer; box-shadow: 0 10px 22px rgba(162, 75, 255, .35); }
+.mx-btn:disabled { opacity: .55; box-shadow: none; }
+.mx-btn--soft { background: var(--mx-violet-t); color: var(--mx-violet) !important; box-shadow: none; }
+.mx-btn--sm { min-height: 36px; padding: 0 14px; border-radius: 12px; font-size: 13px; }
+.mx-btn--white { background: #fff; color: #3b1fa8 !important; box-shadow: none; }
+.mx-fab { position: fixed; right: 18px; bottom: calc(102px + env(safe-area-inset-bottom)); z-index: 35; height: 56px; padding: 0 20px; border: 0; border-radius: 20px; background: var(--mx-grad); color: #fff; font: inherit; font-size: 15px; font-weight: 800; display: inline-flex; align-items: center; gap: 8px; box-shadow: 0 12px 26px rgba(162, 75, 255, .45); cursor: pointer; }
+
+/* Empty / note */
+.mx-empty { margin: 0; padding: 28px 16px; text-align: center; font-size: 14px; color: var(--mx-muted); border-radius: 20px; border: 1.5px dashed var(--mx-line); }
+
+/* Bottom sheet */
+.mx-sheet { position: fixed; inset: 0; z-index: 70; display: flex; align-items: flex-end; background: rgba(8, 10, 20, .45); }
+.mx-sheet__panel { width: 100%; max-height: 88dvh; overflow-y: auto; padding: 10px 18px calc(24px + env(safe-area-inset-bottom)); border-radius: 26px 26px 0 0; background: var(--mx-card); color: var(--mx-text); display: flex; flex-direction: column; gap: 14px; }
+.mx-sheet__grip { align-self: center; width: 42px; height: 5px; border-radius: 999px; background: var(--mx-line); }
+.mx-sheet__head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.mx-sheet__head b { font-size: 17px; font-weight: 800; }
+.mx-dl { display: grid; grid-template-columns: auto 1fr; gap: 10px 14px; margin: 0; font-size: 14px; }
+.mx-dl dt { color: var(--mx-muted); }
+.mx-dl dd { margin: 0; text-align: right; font-weight: 700; word-break: break-all; }
+
+/* Campaign cover (colour block with a logo / image) */
+.mx-cover { position: relative; display: block; overflow: hidden; border-radius: 18px; background: linear-gradient(140deg, var(--c1, #7b4dff), var(--c2, #ff4d8d)); }
+.mx-cover::before, .mx-cover::after { content: ""; position: absolute; border-radius: 50%; }
+.mx-cover::before { right: -24px; bottom: -30px; width: 110px; height: 110px; background: rgba(255, 255, 255, .18); }
+.mx-cover::after { left: -20px; top: -26px; width: 80px; height: 80px; background: rgba(255, 255, 255, .12); }
+.mx-cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; }
+.mx-cover__logo { position: absolute; left: 10px; bottom: 10px; z-index: 2; width: 44px; height: 44px; border-radius: 14px; background: #fff; color: var(--c1, #7b4dff); display: grid; place-items: center; font-size: 14px; font-weight: 900; box-shadow: 0 6px 14px rgba(0, 0, 0, .15); }
+.mx-cover__badge { position: absolute; right: 10px; top: 10px; z-index: 2; height: 26px; padding: 0 10px; border-radius: 999px; background: var(--mx-gold); color: #5a3b00; font-size: 12px; font-weight: 800; display: inline-flex; align-items: center; box-shadow: 0 4px 10px rgba(232, 168, 0, .4); }
+.mx-gradtext { background: var(--mx-grad); -webkit-background-clip: text; background-clip: text; color: transparent !important; }
+
+/* The Astra sheet colours every h1/h2 and styles every input with !important; these win over it. */
+html[data-mode] .hub-astra .mx-hero h1, html .mx-hero h1 { color: #fff !important; }
+html[data-mode] .hub-astra .mx-sect h2 { color: var(--mx-text) !important; }
+html[data-mode] .hub-astra .mx-search input, html[data-mode] .hub-astra .mx-search input:focus, html[data-mode] .hub-astra .mx-search input:focus-visible {
+  border: 0 !important; border-radius: 0 !important; box-shadow: none !important; outline: 0 !important; background: transparent !important; color: #17142e !important; -webkit-appearance: none; appearance: none; height: 100%; padding: 0 !important;
+}
+
+/* Phone forms and pages made from desktop ones (owner, 2026-10-11: đợt 1 bản điện thoại). */
+.mx-form { display: flex; flex-direction: column; gap: 12px; }
+.mx-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.mx-field > span { font-size: 12.5px; font-weight: 600; color: var(--mx-muted); }
+.mx-field input, .mx-field select, .mx-field textarea { width: 100%; min-height: 48px; padding: 0 14px; border-radius: 14px; border: 1.5px solid var(--mx-line); background: color-mix(in srgb, var(--mx-muted) 6%, var(--mx-card)); color: var(--mx-text); font: inherit; font-size: 16px; outline: none; }
+.mx-field textarea { padding: 12px 14px; min-height: 90px; }
+.mx-field input:focus, .mx-field select:focus, .mx-field textarea:focus { border-color: var(--mx-violet); }
+.mx-field small { font-size: 12px; color: var(--mx-muted); }
+.mx-field__in { position: relative; display: flex; align-items: center; }
+.mx-field__in input { padding-right: 46px; }
+.mx-field__in button { position: absolute; right: 4px; width: 40px; height: 40px; border: 0; background: none; color: var(--mx-muted); display: grid; place-items: center; cursor: pointer; }
+.mx-actionbar { position: fixed; z-index: 30; left: 12px; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 90px); display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; padding: 10px; border-radius: 20px; background: var(--mx-card); box-shadow: 0 -6px 24px rgba(22, 19, 43, .14); }
+.mx-page--bar { padding-bottom: calc(190px + env(safe-area-inset-bottom)); }
+.mx-steps { display: flex; flex-direction: column; gap: 14px; margin: 0; padding: 0; list-style: none; }
+.mx-steps > li { display: flex; gap: 12px; }
+.mx-steps > li > b:first-child { width: 28px; height: 28px; border-radius: 50%; background: var(--mx-grad); color: #fff; display: grid; place-items: center; font-size: 13px; font-weight: 800; flex-shrink: 0; }
+.mx-steps > li > div { flex: 1; min-width: 0; font-size: 13px; line-height: 1.45; color: var(--mx-muted); }
+.mx-steps > li > div > strong { display: block; font-size: 14px; color: var(--mx-text); }
+.mx-note { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--mx-muted); }
+.mx-alert { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 16px; font-size: 13px; line-height: 1.45; background: color-mix(in srgb, #f59e0b 14%, var(--mx-card)); color: #92400e; }
+.mx-alert--ok { background: color-mix(in srgb, #16a34a 14%, var(--mx-card)); color: #166534; }
+.mx-alert--bad { background: color-mix(in srgb, #dc2626 12%, var(--mx-card)); color: #991b1b; }
+.mx-alert > svg { flex-shrink: 0; margin-top: 1px; }
+.mx-status { display: flex; gap: 12px; align-items: center; }
+.mx-status > span:first-child { width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center; flex-shrink: 0; }
+.mx-status b { display: block; font-size: 15px; color: var(--mx-text); }
+.mx-status small { font-size: 12.5px; color: var(--mx-muted); }
+.mx-btn--ghost { background: var(--mx-card); color: var(--mx-violet) !important; border: 1.5px solid var(--mx-line); box-shadow: none; }
+.mx-btn--danger { background: color-mix(in srgb, #dc2626 12%, var(--mx-card)); color: #b91c1c !important; box-shadow: none; }
+
+/* Every dialog on a phone is a bottom sheet (owner, 2026-10-12: desktop pop-ups in the middle of a phone screen):
+   full width, rounded top, grip, room for the home bar, inputs 16px (no iOS zoom) and 48px tall. */
+@media (max-width: 767px) {
+  html.hub-astra .nova-modal__panel, html.hub-astra .nova-modal__panel--lg {
+    top: auto !important; bottom: 0 !important; left: 0 !important; right: 0 !important; transform: none !important;
+    width: 100% !important; max-width: none !important; max-height: 92dvh !important;
+    border: 0 !important; border-radius: 26px 26px 0 0 !important; background: var(--mx-card) !important; color: var(--mx-text);
+    padding-bottom: env(safe-area-inset-bottom); animation: mx-sheet-in .22s ease-out;
+  }
+  html.hub-astra .nova-modal__panel::before { content: ""; align-self: center; flex-shrink: 0; width: 42px; height: 5px; margin-top: 10px; border-radius: 999px; background: var(--mx-line); }
+  html.hub-astra .nova-modal__header { padding: 10px 18px 12px; border-bottom: 1px solid var(--mx-line); }
+  html.hub-astra .nova-modal__title { font-size: 17px; font-weight: 800; }
+  html.hub-astra .nova-modal__close { width: 36px; height: 36px; border-radius: 12px; background: color-mix(in srgb, var(--mx-muted) 12%, transparent); display: grid; place-items: center; }
+  html.hub-astra .nova-modal__body { padding: 16px 18px 20px; }
+  html.hub-astra .nova-modal__panel input:not([type="checkbox"]):not([type="radio"]), html.hub-astra .nova-modal__panel select { min-height: 48px; font-size: 16px !important; border-radius: 14px !important; }
+  html.hub-astra .nova-modal__panel textarea { font-size: 16px !important; border-radius: 14px !important; }
+  html.hub-astra .nova-modal__panel [class*="grid-cols-2"], html.hub-astra .nova-modal__panel [class*="grid-cols-3"], html.hub-astra .nova-modal__panel [class*="sm:grid-cols"], html.hub-astra .nova-modal__panel [class*="md:grid-cols"] { grid-template-columns: minmax(0, 1fr) !important; }
+  html.hub-astra .nova-modal__body button, html.hub-astra .nova-modal__body .nova-button { min-height: 44px; }
+}
+@keyframes mx-sheet-in { from { transform: translateY(24px); opacity: .6; } to { transform: none; opacity: 1; } }
+
+/* Pages still built from desktop parts (settings and the like) take the phone app's look on a phone (owner,
+   2026-10-12): floating rounded cards, one column, 48px inputs at 16px, tabs as scrolling chips, full-width buttons. */
+@media (max-width: 767px) {
+  html .hub-astra .nova-content:has(.ph-hero) { --ph-g: 16px; }
+  html .hub-astra .nova-content:has(.ph-hero) > .grid, html .hub-astra .nova-content:has(.ph-hero) > div { gap: 14px !important; }
+  html .hub-astra .nova-content:has(.ph-hero) .nova-card, html .hub-astra .nova-content:has(.ph-hero) .nova-kpi {
+    border: 0 !important; border-radius: 24px !important; background: var(--mx-card) !important; box-shadow: var(--mx-shadow); padding: 16px !important; min-width: 0;
+  }
+  html[data-ui="perspective"] .hub-astra .nova-content:has(.ph-hero) .nova-card { border-radius: 24px !important; }
+  /* Multi-column grids → one column; KPI rows → two. */
+  html .hub-astra .nova-content:has(.ph-hero) :is([class*="grid-cols-2"], [class*="grid-cols-3"], [class*="grid-cols-4"], [class*="grid-cols-5"], [class*="grid-cols-6"]) { grid-template-columns: minmax(0, 1fr) !important; }
+  html .hub-astra .nova-content:has(.ph-hero) :is(.grid, div):has(> .nova-kpi + .nova-kpi) { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 10px !important; }
+  html .hub-astra .nova-content:has(.ph-hero) .nova-kpi { padding: 14px 12px !important; border-radius: 20px !important; gap: 4px; }
+  html .hub-astra .nova-content:has(.ph-hero) .nova-kpi__label { font-size: 11.5px; font-weight: 700; color: var(--mx-muted); }
+  html .hub-astra .nova-content:has(.ph-hero) .nova-kpi__value { font-size: 17px; font-weight: 800; overflow-wrap: anywhere; }
+  /* Fields */
+  html .hub-astra .nova-content:has(.ph-hero) .nova-field__label { font-size: 12.5px; font-weight: 600; color: var(--mx-muted); }
+  html .hub-astra .nova-content:has(.ph-hero) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="file"]), select) { min-height: 48px; font-size: 16px !important; border-radius: 14px !important; }
+  html .hub-astra .nova-content:has(.ph-hero) textarea { font-size: 16px !important; border-radius: 14px !important; }
+  /* Tabs → chips that scroll */
+  html .hub-astra .nova-content:has(.ph-hero) [role="tablist"] { display: flex !important; flex-wrap: nowrap !important; height: auto !important; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 2px 16px 6px; border: 0 !important; background: transparent !important; max-width: none; }
+  html .hub-astra .nova-content:has(.ph-hero) [role="tablist"]::-webkit-scrollbar { display: none; }
+  html .hub-astra .nova-content:has(.ph-hero) [role="tablist"] > [role="tab"] { flex-shrink: 0; height: 38px; padding: 0 16px; border-radius: 999px; background: var(--mx-card); color: var(--mx-muted); font-size: 13.5px; font-weight: 700; box-shadow: var(--mx-shadow); border: 0; }
+  html .hub-astra .nova-content:has(.ph-hero) [role="tablist"] > [role="tab"]:is([data-state="active"], [aria-selected="true"]) { background: var(--mx-grad) !important; color: #fff !important; }
+  /* Action rows: buttons share the width, at least 44px tall */
+  html .hub-astra .nova-content:has(.ph-hero) .nova-pagehead__actions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+  html .hub-astra .nova-content:has(.ph-hero) button.h-9:not(.size-9) { height: 44px; padding: 0 16px; border-radius: 14px; font-size: 14px; font-weight: 700; }
+  /* Raw tables that are left scroll sideways inside their card instead of stretching the page. */
+  html .hub-astra .nova-content:has(.ph-hero) .nova-table-wrap { overflow-x: auto; margin: 0 -16px; padding: 0 16px; }
+}
+/* Pages with PhoneHead: their own computer title block (a div holding the h1, with the "← Cài đặt" link) is hidden. */
+@media (max-width: 767px) {
+  html .hub-astra .nova-content:has(.ph-hero) div:has(> h1):not(.mx-hero__row) { display: none !important; }
+  html .hub-astra .nova-content:has(.ph-hero) [class$="-top"], html .hub-astra .nova-content:has(.ph-hero) [class$="__top"] { display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
+}
+
+/* ── Giao diện 2.0 (owner, 2026-10-24: "áp dụng UI mới cho MobileApp như bản design", canvas 3RDVN HUB Redesign) ──
+   One flat accent instead of the purple → pink gradient, no decorative circles, cards with a thin line and a soft
+   shadow, solid chips and buttons. Shared with the Zalo Mini App (copied as-is). */
+:root {
+  --mx-grad: var(--hub-accent, #6d4aff);
+  --mx-grad-h: var(--hub-accent, #6d4aff);
+  --mx-violet: var(--hub-accent, #6d4aff);
+  --mx-violet-t: color-mix(in srgb, var(--hub-accent, #6d4aff) 12%, #fff);
+  --mx-line: var(--hub-line, #e4dff0);
+  --mx-shadow: 0 1px 2px rgba(40, 20, 90, .04), 0 4px 14px rgba(40, 20, 90, .05);
+}
+html[data-mode="dark"] { --mx-violet-t: color-mix(in srgb, var(--hub-accent, #6d4aff) 22%, transparent); --mx-shadow: 0 1px 2px rgba(0, 0, 0, .3); }
+.mx-hero { background: var(--mx-grad); border-radius: 0 0 26px 26px; }
+.mx-hero::before, .mx-hero::after { display: none; }
+.mx-bar { background: var(--mx-grad-h); box-shadow: 0 2px 10px rgba(40, 20, 90, .14); }
+.mx-card { border-radius: 18px; border: 1px solid var(--mx-line); box-shadow: var(--mx-shadow); }
+.mx-chip { height: 36px; border: 1px solid var(--mx-line); box-shadow: none; color: var(--mx-text); font-weight: 600; }
+.mx-chip[aria-pressed="true"] { border-color: transparent; box-shadow: none; font-weight: 700; }
+.mx-btn { min-height: 48px; border-radius: 14px; box-shadow: none; }
+.mx-fab { border-radius: 16px; box-shadow: 0 6px 16px rgba(40, 20, 90, .2); }
+.mx-search { height: 46px; border-radius: 14px; box-shadow: none; }
+.mx-tile { border-radius: 16px; }
+.mx-sheet__panel { border-radius: 22px 22px 0 0; }
+.mx-gradtext { background: none; color: var(--mx-violet) !important; }
+@media (max-width: 767px) {
+  html .hub-astra .nova-content:has(.ph-hero) .nova-card, html .hub-astra .nova-content:has(.ph-hero) .nova-kpi { border: 1px solid var(--mx-line) !important; border-radius: 18px !important; }
+}
+
+/* Who made a step: the customer in the partner's app or the partner (order cards and history). */
+.mx-actor { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; font-weight: 600; color: #6d28d9; }
+.mx-actor--customer { color: #0369a1; }
+html[data-mode="dark"] .mx-actor { color: #c4b5fd; }
+html[data-mode="dark"] .mx-actor--customer { color: #7dd3fc; }
+.mx-actor > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mx-steplist { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.mx-step { --actor: #6d28d9; position: relative; display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 10px; }
+.mx-step--customer { --actor: #0369a1; }
+html[data-mode="dark"] .mx-step { --actor: #c4b5fd; }
+html[data-mode="dark"] .mx-step--customer { --actor: #7dd3fc; }
+.mx-step::after { content: ""; position: absolute; left: 15px; top: 36px; bottom: -12px; width: 2px; border-radius: 2px; background: var(--mx-line); }
+.mx-step:last-child::after { display: none; }
+.mx-step__ico { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; color: var(--actor); background: color-mix(in srgb, var(--actor) 14%, transparent); }
+.mx-step__body { display: grid; gap: 3px; min-width: 0; }
+.mx-step__top { display: flex; align-items: baseline; gap: 8px; }
+.mx-step__top b { font-size: 12px; font-weight: 800; color: var(--actor); }
+.mx-step__top time { margin-left: auto; font-size: 12px; color: var(--mx-muted); white-space: nowrap; }
+.mx-step__text { font-size: 14px; font-weight: 600; color: var(--mx-text); overflow-wrap: anywhere; }
+.mx-step__chip { justify-self: start; padding: 1px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; color: var(--tone); background: color-mix(in srgb, var(--tone) 13%, transparent); }
+
+/* A phone page never grows wider than the screen (owner, 2026-10-24: Hiệu suất cut off on the right): pages sit in
+   grid wrappers whose auto column grew to the widest chip row. */
+.mx-page, .au { min-width: 0; max-width: 100vw; }
+@media (max-width: 767px) {
+  /* Grid wrappers of phone pages never grow past the screen (Duyệt định danh, Hiệu suất cut off on the right). */
+  html.phone .nova-content .grid > *, html.phone .nova-content > * { min-width: 0; }
+  /* Dialogs on the dark phone app are solid, not see-through glass over the page (Duyệt định danh). */
+  html.aurora .nova-modal__panel, html.aurora .nova-modal__panel--lg { background: #14122b !important; color: var(--au-text); border-top: 1px solid rgba(255, 255, 255, .18); }
+}
+@media (max-width: 767px) {
+  /* Every phone module: its filter chips stay on screen while the list scrolls (owner, 2026-10-24). */
+  html.aurora .mx-body > .mx-chips:first-child { position: sticky; top: 0; z-index: 15; padding-top: 8px; background: rgba(7, 6, 15, .92); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+  .mx-stick { margin-top: 10px; }
+}

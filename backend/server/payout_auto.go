@@ -26,7 +26,22 @@ import (
 const payoutSettingKey = "payout_settings"
 
 type payoutSettings struct {
-	MinAmount int64 `json:"min_amount"`
+	MinAmount int64  `json:"min_amount"`
+	TaxBps    *int64 `json:"tax_bps,omitempty"` // personal income tax withheld on a withdrawal; unset = 10%
+}
+
+// taxBps: the share withheld as personal income tax (thuế TNCN) when a member withdraws (owner, 2026-10-11: "khi user
+// bắt đầu rút tiền sẽ khấu trừ 10% thuế tncn"), in basis points.
+//
+// Since 2026-10-19 the tax is written per person in the commission file ("ai trừ thì t ghi còn k thì k ghi") and taken
+// off the credit; nothing more is withheld on a withdrawal.
+func (ps payoutSettings) taxBps() int64 {
+	return 0
+}
+
+// withholding: the tax kept back from a withdrawal of amount, rounded to the đồng.
+func withholding(amount, bps int64) int64 {
+	return (amount*bps + 5000) / 10000
 }
 
 func (s *Server) payoutSettings(ctx context.Context, tenant uuid.UUID) payoutSettings {
@@ -408,16 +423,21 @@ func (s *Server) getPayoutSettings(w http.ResponseWriter, r *http.Request) {
 	tenant := s.tenantOf(r)
 	var held, waiting int64
 	_ = s.pool.QueryRow(ctx, `SELECT coalesce(sum(amount) FILTER (WHERE on_hold), 0), coalesce(sum(amount) FILTER (WHERE NOT on_hold AND coalesce(due_on, current_date) > current_date), 0) FROM earnings WHERE tenant_id = $1 AND status = 'payable'`, tenant).Scan(&held, &waiting)
-	platformhttp.WriteData(w, http.StatusOK, map[string]any{"settings": s.payoutSettings(ctx, tenant), "held": held, "not_due": waiting})
+	ps := s.payoutSettings(ctx, tenant)
+	platformhttp.WriteData(w, http.StatusOK, map[string]any{"settings": ps, "tax_bps": ps.taxBps(), "held": held, "not_due": waiting})
 }
 
 func (s *Server) putPayoutSettings(w http.ResponseWriter, r *http.Request) {
 	if !s.allow(w, r, "payments", "payments.manage") {
 		return
 	}
-	var body payoutSettings
+	body := s.payoutSettings(r.Context(), s.tenantOf(r)) // fields not sent keep their value
 	if platformhttp.Decode(r, &body) != nil || body.MinAmount < 0 {
 		badRequest(w, r, "Số tiền tối thiểu không hợp lệ")
+		return
+	}
+	if body.TaxBps != nil && (*body.TaxBps < 0 || *body.TaxBps > 5000) {
+		badRequest(w, r, "Tỷ lệ thuế TNCN từ 0 đến 50%")
 		return
 	}
 	b, _ := json.Marshal(body)

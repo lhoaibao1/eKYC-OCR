@@ -405,50 +405,6 @@ func (s *Server) createTenantDomain(w http.ResponseWriter, r *http.Request) {
 	platformhttp.WriteData(w, http.StatusCreated, domainJSON(row))
 }
 
-func (s *Server) listNotifications(w http.ResponseWriter, r *http.Request) {
-	if !s.can(r, "notifications.read") {
-		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "missing permission")
-		return
-	}
-	if !s.moduleAllowed(w, r, "notifications") {
-		return
-	}
-	tenantID, _ := platformhttp.TenantID(r.Context())
-	userID, _ := platformhttp.UserID(r.Context())
-	rows, err := s.q.ListNotifications(r.Context(), dbgen.ListNotificationsParams{TenantID: tenantID, UserID: pgUUID(userID)})
-	if err != nil {
-		writeInternal(w, r, err)
-		return
-	}
-	out := make([]map[string]any, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, map[string]any{
-			"id": row.ID, "title": row.Title, "body": row.Body,
-			"created_at": timePtr(row.CreatedAt), "read_at": timePtr(row.ReadAt),
-		})
-	}
-	platformhttp.WriteData(w, http.StatusOK, out)
-}
-
-func (s *Server) readNotification(w http.ResponseWriter, r *http.Request) {
-	if !s.can(r, "notifications.read") {
-		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "missing permission")
-		return
-	}
-	id, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		badRequest(w, r, "invalid id")
-		return
-	}
-	tenantID, _ := platformhttp.TenantID(r.Context())
-	userID, _ := platformhttp.UserID(r.Context())
-	if _, err := s.q.MarkNotificationRead(r.Context(), dbgen.MarkNotificationReadParams{ID: id, TenantID: tenantID, UserID: pgUUID(userID)}); err != nil {
-		writeInternal(w, r, err)
-		return
-	}
-	platformhttp.WriteData(w, http.StatusOK, map[string]any{"id": id})
-}
-
 func (s *Server) listTenantAudit(w http.ResponseWriter, r *http.Request) {
 	if !s.can(r, "audit.read") {
 		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "missing permission")

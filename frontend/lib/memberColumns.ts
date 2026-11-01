@@ -29,6 +29,7 @@ export const memberColumns: MemberColumn[] = [
   { key: "manager_name", label: "Quản lý trực tiếp" },
   { key: "team_lead_name", label: "TeamLead" },
   { key: "am_name", label: "AM" },
+  { key: "hod_name", label: "HOD" },
   { key: "team", label: "Team" },
   { key: "region", label: "Vùng" },
   { key: "channel", label: "Kênh" },

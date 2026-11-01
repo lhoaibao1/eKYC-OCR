@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# UAT = Prod, as it runs now (owner, 2026-10-26: "bê nguyên PROD qua UAT để có bản dev"): the API binary, the web
+# output(s) and config Prod runs, then a fresh copy of Prod's data (scripts/uat-refresh). Prod is only read.
+set -euo pipefail
+REPO=/opt/3rdvn-affiliate-saas
+UAT=/opt/3rdvn-uat
+exec > "$UAT/data/copy.log" 2>&1
+echo "$(date '+%F %T') UAT = Prod (bởi ${HUB_BY:-?})"
+systemctl stop 3rdvn-uat-web.service 3rdvn-uat-api.service || true
+cp "$REPO/bin/api" "$UAT/bin/api"
+rsync -a --delete "$REPO/frontend/.output/" "$UAT/web/"
+rsync -a "$REPO/config/" "$UAT/config/"
+curl -s http://127.0.0.1:3420/app-version | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).build))' > "$UAT/.version"
+"$REPO/scripts/uat-refresh"
+systemctl restart 3rdvn-uat-web.service 3rdvn-uat-api.service
+for _ in $(seq 1 40); do
+  a=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3411/healthz || true)
+  w=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3421/ || true)
+  [ "$a" = 200 ] && [ "$w" = 200 ] && break
+  sleep 1
+done
+echo "uat api=$a web=$w build=$(cut -c1-8 "$UAT/.version")"
+[ "$a" = 200 ] && [ "$w" = 200 ] && echo "done $(date -Iseconds)"

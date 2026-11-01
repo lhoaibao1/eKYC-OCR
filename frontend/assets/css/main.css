@@ -271,3 +271,24 @@ html body .hub-astra .nova-shell:not(.nova-shell--collapsed) .nova-sidebar__bran
   html .hub-astra .nova-table-wrap { -webkit-overflow-scrolling: touch; }
   html .hub-astra .nova-table th, html .hub-astra .nova-table td { padding: 10px 10px !important; font-size: .84rem !important; }
 }
+
+/* Dialog close in light mode (owner screenshot 2026-10-23: a black dot, no X): the theme's hover/focus fill is dark. */
+html[data-mode="light"].hub-astra .nova-modal__close:is(:hover, :focus-visible, [data-focus]) { background: #efeaff !important; color: #3b22a8 !important; }
+html[data-mode="light"].hub-astra .nova-modal__close { color: #655d78 !important; }
+
+/* Tall dialogs (2026-10-23): the header stays, the body scrolls, and the panel uses the screen's height. */
+@media (min-width: 768px) {
+  html.hub-astra .nova-modal__panel { max-height: calc(100dvh - 48px) !important; overflow: hidden !important; display: flex; flex-direction: column; }
+  html.hub-astra .nova-modal__body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+}
+
+/* One field shape on the computer (2026-10-23 review): typed inputs matched the selects next to them — same corners,
+   same height — instead of a pill beside a box. */
+@media (min-width: 768px) {
+  html.hub-astra input.rounded-md:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]) { border-radius: 0.5rem !important; height: 2.5rem !important; }
+  html.hub-astra textarea.rounded-md { border-radius: 0.5rem !important; }
+}
+
+/* A unit order status in its chosen colour (useOrderStatuses().badge). */
+.st-chip { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 999px; background: color-mix(in srgb, var(--tone) 13%, transparent); color: var(--tone); font-size: 12px; font-weight: 700; white-space: nowrap; }
+html[data-mode="dark"] .st-chip { color: color-mix(in srgb, var(--tone) 60%, #fff); }

@@ -1,0 +1,28 @@
+Mode: Built-in image_gen.imagegen
+Final asset: ember-ai-dark.png
+
+Use case: precise promotional-image palette and lighting edit.
+Create the DARK companion version of the supplied finished light Ember AI product-introduction image. This is the second of two versions explicitly requested by the user.
+
+Image 1 /root/.codex/generated_images/01a0f642-4b8b-7211-88df-a3bf59fc49f8/exec-ef3511da-8fd5-40cf-a15d-35b7b146e2ad.png is the authoritative EDIT TARGET: preserve composition, the real 3RDVN/3RDHub interface identity, desktop app window, mobile voice screen, text hierarchy and the product demonstration conversation.
+Image 2 /opt/3rdvn-affiliate-saas/frontend/public/ember/ember-avatar-v2.png is the established Ember avatar; preserve its recognizable winking 3-shaped white/cyan robot identity, do not invent a new mascot.
+
+Design the outside presentation as a premium graphite/navy product introduction: deep near-black navy background, beautifully restrained violet/cyan ambient illumination, clean high-contrast white typography and a violet or cyan accent on the "AI" word. Subtle rim highlights around the desktop-window and phone edges, soft realistic ambient shadow and considerable visual breathing room. Feel sophisticated and product-focused, not a neon gaming poster.
+Keep the desktop application itself in its authentic light theme with the 3RDVN logo, left navigation and campaign context. Keep the mobile Ember voice interface dark, matching the actual app. Do not turn the whole desktop screenshot into an invented dark dashboard. The clean light app window against the graphite backdrop should create a premium focal point.
+
+EXACT poster copy:
+"Ember AI"
+"Trợ lý thông minh trong 3RDHub Vietnam"
+"Trò chuyện · Báo cáo · Tạo link · Tra cứu web"
+"app.3rdvn.io.vn"
+
+Keep inside-screen demonstration as in Image 1:
+"Tổng hợp báo cáo team giúp tôi."
+"Giao đây. Ember sẽ tổng hợp theo quyền của bạn."
+"Tải báo cáo Excel"
+"Tạo link chiến dịch"
+"Ember đang nghe"
+
+CRITICAL: no "UAT", test badges, beta labels, preview stamps, account names or notification counts ANYWHERE. No giant mascot or extra robots. No extra marketing paragraphs, floating sticker callouts, gratuitous icon strips, cyberpunk circuits, excessive neon, mirrored/glowing text, 3D laptop keyboards, fabricated financial metrics, new campaigns, testimonials or performance promises. Preserve the genuine product identity and actual desktop/mobile capabilities.
+
+One complete high-resolution landscape 3:2 finished artwork, same aspect ratio as the light version. Match the light version's framing so the two work as a coordinated launch pair. All Vietnamese accents must be precise. No watermark or cropped devices.

@@ -251,3 +251,51 @@ func (s *Server) sendInvite(ctx context.Context, user uuid.UUID, email, name str
 	s.sendKind("invite", mailCfg, renderMail(s.mailTemplates(ctx)["invite"], s.mailFrame(ctx), email, link, vars))
 	return nil
 }
+
+// adminResetTTL: how long a reset link made by an Admin works (owner, 2026-10-28).
+const adminResetTTL = 30 * time.Minute
+
+// adminResetLink: POST /publishers/{id}/reset-link — a single-use, 30-minute link for a member who forgot their
+// password and can no longer open their email (owner, 2026-10-28: "user mà quên mk với mail k dô được … bay acc
+// luôn à"). Admin only: they check who is asking first, then send the link (e.g. by Zalo); the member picks the new
+// password, so the Admin never knows it. Any earlier reset link stops working; 2FA still applies at sign-in.
+func (s *Server) adminResetLink(w http.ResponseWriter, r *http.Request) {
+	if !s.can(r, "members.manage") {
+		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "Chỉ Admin tạo được link đặt lại mật khẩu")
+		return
+	}
+	t, ok := s.memberTargetFor(w, r)
+	if !ok {
+		return
+	}
+	if !t.hasLogin {
+		platformhttp.WriteError(w, r, http.StatusConflict, "no_login", "thành viên này chưa có tài khoản đăng nhập")
+		return
+	}
+	if t.isSelf {
+		platformhttp.WriteError(w, r, http.StatusConflict, "self", "đổi mật khẩu của chính bạn ở Tài khoản → Mật khẩu")
+		return
+	}
+	ctx := r.Context()
+	token, err := newToken()
+	if err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	if err := s.lite.SaveReset(ctx, t.user, tokenHex(token), adminResetTTL); err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	expires := time.Now().Add(adminResetTTL)
+	tenant, _ := platformhttp.TenantID(ctx)
+	actor, _ := platformhttp.UserID(ctx)
+	_ = s.q.InsertTenantAudit(ctx, dbgen.InsertTenantAuditParams{
+		TenantID: tenant, ActorUserID: pgUUID(actor), Action: "member.reset_link", Target: t.row.Email,
+		Metadata: "{}", RequestID: platformhttp.RequestID(ctx),
+	})
+	platformhttp.WriteData(w, http.StatusOK, map[string]any{
+		"link":       s.appBase(r) + "/reset-password?token=" + url.QueryEscape(token),
+		"expires_at": expires.UTC().Format(time.RFC3339),
+		"email":      t.row.Email,
+	})
+}

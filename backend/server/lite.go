@@ -280,26 +280,6 @@ func (l *liteDB) Overrides(ctx context.Context, member uuid.UUID) ([]liteOverrid
 	return out, rows.Err()
 }
 
-func (l *liteDB) ListRoles(ctx context.Context, tenant uuid.UUID) ([]liteRole, error) {
-	rows, err := l.db.QueryContext(ctx, `SELECT id, tenant_id, name, scope, protected FROM roles WHERE tenant_id = ? ORDER BY name`, tenant.String())
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []liteRole
-	for rows.Next() {
-		var id, tenantID, name, scope string
-		var protected int
-		if err := rows.Scan(&id, &tenantID, &name, &scope, &protected); err != nil {
-			return nil, err
-		}
-		rid, _ := uuid.Parse(id)
-		tid, _ := uuid.Parse(tenantID)
-		out = append(out, liteRole{ID: rid, TenantID: tid, Name: name, Scope: scope, Protected: protected == 1})
-	}
-	return out, rows.Err()
-}
-
 func (l *liteDB) CreateRole(ctx context.Context, id, tenant uuid.UUID, name, scope string, protected bool, perms []string) error {
 	flag := 0
 	if protected {
@@ -371,11 +351,6 @@ func (l *liteDB) ReplaceRoles(ctx context.Context, member uuid.UUID, roles []uui
 
 func (l *liteDB) AssignRole(ctx context.Context, member, role uuid.UUID) error {
 	_, err := l.db.ExecContext(ctx, `INSERT OR IGNORE INTO user_roles(tenant_user_id, role_id) VALUES (?,?)`, member.String(), role.String())
-	return err
-}
-
-func (l *liteDB) UpsertOverride(ctx context.Context, member uuid.UUID, permission, effect string) error {
-	_, err := l.db.ExecContext(ctx, `INSERT OR REPLACE INTO user_permission_overrides(tenant_user_id, permission_key, effect) VALUES (?,?,?)`, member.String(), permission, effect)
 	return err
 }
 

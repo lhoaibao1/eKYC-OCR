@@ -1,4 +1,4 @@
-/* Shared presentation contract. Astra dark keeps the existing sheet. */
+/* Shared presentation contract. */
 html[data-ui="astra"][data-mode="light"] {
   --hub-bg: #f6f4fb;
   --hub-side: #ffffff;
@@ -8,6 +8,21 @@ html[data-ui="astra"][data-mode="light"] {
   --hub-line: #e4dff0;
   --hub-accent: #6d4aff;
   --hub-top: #ffffff;
+  --hub-radius: 18px;
+  --hub-side-w: 223px;
+}
+/* Astra dark keeps its own sheet for the old pages, but newer pages (Tổng quan, phone home, Công cụ, Thông báo…)
+   read these: without them they fell back to light cards and a dark title on the dark page (owner, 2026-10-09).
+   Same colours as the Astra dark tokens (astra.css .hub-astra). */
+html[data-ui="astra"][data-mode="dark"] {
+  --hub-bg: #0b0914;
+  --hub-side: #0a0118;
+  --hub-card: #120b22;
+  --hub-text: #f4f2fb;
+  --hub-muted: #9b96b0;
+  --hub-line: #281c40;
+  --hub-accent: #713dff;
+  --hub-top: #0a0118;
   --hub-radius: 18px;
   --hub-side-w: 223px;
 }

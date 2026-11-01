@@ -1,1 +1,0 @@
-Integration coverage is in tests/integration. Pure rules are next to the packages they protect. Affiliate, finance, and payment behavior is not implemented, so those folders have no passing business tests yet.

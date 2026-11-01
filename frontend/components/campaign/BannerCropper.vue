@@ -140,7 +140,7 @@ const tooSmall = computed(() => natural.w > 0 && outWidth.value < 2400)
     <p class="bc__note">Ảnh xuất ra {{ outSize }}.<template v-if="tooSmall"> Phần ảnh trong khung chỉ rộng {{ outWidth }} px — trên màn hình lớn/Retina sẽ hơi mờ. Dùng ảnh gốc rộng ≥ 2400 px (tốt nhất 3840 px) hoặc thu nhỏ bớt.</template></p>
     <div class="bc__actions">
       <Button type="button" variant="outline" :disabled="busy" @click="emit('cancel')">Hủy</Button>
-      <Button type="button" :disabled="busy || !natural.w" @click="finish">{{ busy ? "Đang tải lên…" : "Xong, dùng ảnh này" }}</Button>
+      <Button type="button" :disabled="busy || !natural.w" @click="finish">{{ "Xong, dùng ảnh này" }}</Button>
     </div>
   </div>
 </template>

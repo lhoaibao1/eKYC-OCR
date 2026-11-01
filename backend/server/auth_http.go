@@ -64,7 +64,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 
 // finishLogin opens the session after every check has passed and answers like a plain sign-in.
 func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, user dbgen.User) {
-	token, err := s.startSession(w, r, user, "auth.login")
+	s.finishLoginAs(w, r, user, "auth.login")
+}
+
+// finishLoginAs is finishLogin with the audit action naming how the person signed in (password, passkey).
+func (s *Server) finishLoginAs(w http.ResponseWriter, r *http.Request, user dbgen.User, action string) {
+	token, err := s.startSession(w, r, user, action)
 	if err != nil {
 		writeInternal(w, r, err)
 		return

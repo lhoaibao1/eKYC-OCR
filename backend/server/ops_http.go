@@ -37,151 +37,6 @@ func maskOpsPhone(phone string, full bool) string {
 	return s[:3] + "****" + s[len(s)-2:]
 }
 
-func (s *Server) listUPL(w http.ResponseWriter, r *http.Request) {
-	s.listIntake(w, r, "upl_records")
-}
-
-func (s *Server) listTKTT(w http.ResponseWriter, r *http.Request) {
-	s.listIntake(w, r, "tktt_records")
-}
-
-func (s *Server) listIntake(w http.ResponseWriter, r *http.Request, table string) {
-	if table != "upl_records" && table != "tktt_records" {
-		badRequest(w, r, "invalid intake")
-		return
-	}
-	if !s.allow(w, r, "leads", "leads.read") || !s.tenantWide(w, r) {
-		return
-	}
-	tenantID, _ := platformhttp.TenantID(r.Context())
-	full := s.can(r, "settings.manage")
-	rows, err := s.pool.Query(r.Context(), `SELECT id, dossier_code, campaign_name, full_name, cccd, phone, amount, employee_code, employee_name, occurred_at, status, created_at FROM `+table+` WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT 500`, tenantID)
-	if err != nil {
-		writeInternal(w, r, err)
-		return
-	}
-	defer rows.Close()
-	out := make([]map[string]any, 0)
-	for rows.Next() {
-		var id uuid.UUID
-		var dossier, camp, name, cccd, phone, emp, empName, status string
-		var amount int64
-		var occurred *time.Time
-		var created time.Time
-		if err := rows.Scan(&id, &dossier, &camp, &name, &cccd, &phone, &amount, &emp, &empName, &occurred, &status, &created); err != nil {
-			writeInternal(w, r, err)
-			return
-		}
-		item := map[string]any{
-			"id": id, "dossier_code": dossier, "campaign_name": camp, "full_name": name,
-			"cccd": cccd, "phone": maskOpsPhone(phone, full), "amount": amount,
-			"employee_code": emp, "employee_name": empName, "status": status, "created_at": created.UTC(),
-		}
-		if occurred != nil {
-			item["occurred_at"] = occurred.UTC()
-		}
-		out = append(out, item)
-	}
-	platformhttp.WriteData(w, http.StatusOK, out)
-}
-
-type intakeBody struct {
-	DossierCode  string `json:"dossier_code"`
-	CampaignName string `json:"campaign_name"`
-	FullName     string `json:"full_name"`
-	CCCD         string `json:"cccd"`
-	Phone        string `json:"phone"`
-	Amount       int64  `json:"amount"`
-	EmployeeCode string `json:"employee_code"`
-	EmployeeName string `json:"employee_name"`
-	Status       string `json:"status"`
-}
-
-func (s *Server) createUPL(w http.ResponseWriter, r *http.Request) {
-	s.createIntake(w, r, "upl_records")
-}
-
-func (s *Server) createTKTT(w http.ResponseWriter, r *http.Request) {
-	s.createIntake(w, r, "tktt_records")
-}
-
-func (s *Server) createIntake(w http.ResponseWriter, r *http.Request, table string) {
-	if !s.allow(w, r, "leads", "settings.manage") {
-		return
-	}
-	var body intakeBody
-	if err := platformhttp.Decode(r, &body); err != nil {
-		badRequest(w, r, "invalid json")
-		return
-	}
-	if strings.TrimSpace(body.FullName) == "" && strings.TrimSpace(body.DossierCode) == "" {
-		badRequest(w, r, "dossier_code or full_name is required")
-		return
-	}
-	status := strings.TrimSpace(body.Status)
-	if status == "" {
-		status = "Chờ duyệt"
-	}
-	if _, ok := intakeStatuses[status]; !ok {
-		badRequest(w, r, "invalid status")
-		return
-	}
-	tenantID, _ := platformhttp.TenantID(r.Context())
-	var id uuid.UUID
-	err := s.pool.QueryRow(r.Context(), `INSERT INTO `+table+` (tenant_id, dossier_code, campaign_name, full_name, cccd, phone, amount, employee_code, employee_name, status)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
-		tenantID, strings.TrimSpace(body.DossierCode), strings.TrimSpace(body.CampaignName), strings.TrimSpace(body.FullName),
-		strings.TrimSpace(body.CCCD), strings.TrimSpace(body.Phone), body.Amount,
-		strings.ToUpper(strings.TrimSpace(body.EmployeeCode)), strings.TrimSpace(body.EmployeeName), status,
-	).Scan(&id)
-	if err != nil {
-		writeInternal(w, r, err)
-		return
-	}
-	platformhttp.WriteData(w, http.StatusCreated, map[string]any{"id": id, "status": status})
-}
-
-func (s *Server) patchUPL(w http.ResponseWriter, r *http.Request) {
-	s.patchIntakeStatus(w, r, "upl_records")
-}
-
-func (s *Server) patchTKTT(w http.ResponseWriter, r *http.Request) {
-	s.patchIntakeStatus(w, r, "tktt_records")
-}
-
-func (s *Server) patchIntakeStatus(w http.ResponseWriter, r *http.Request, table string) {
-	if !s.allow(w, r, "leads", "settings.manage") {
-		return
-	}
-	id, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		badRequest(w, r, "invalid id")
-		return
-	}
-	var body struct {
-		Status string `json:"status"`
-	}
-	if err := platformhttp.Decode(r, &body); err != nil {
-		badRequest(w, r, "invalid json")
-		return
-	}
-	if _, ok := intakeStatuses[body.Status]; !ok {
-		badRequest(w, r, "invalid status")
-		return
-	}
-	tenantID, _ := platformhttp.TenantID(r.Context())
-	tag, err := s.pool.Exec(r.Context(), `UPDATE `+table+` SET status=$3, updated_at=now() WHERE tenant_id=$1 AND id=$2`, tenantID, id, body.Status)
-	if err != nil {
-		writeInternal(w, r, err)
-		return
-	}
-	if tag.RowsAffected() == 0 {
-		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", "not found")
-		return
-	}
-	platformhttp.WriteData(w, http.StatusOK, map[string]any{"id": id, "status": body.Status})
-}
-
 func (s *Server) listLostOrders(w http.ResponseWriter, r *http.Request) {
 	if !s.can(r, "lost_orders.manage") && !s.allow(w, r, "leads", "leads.read") {
 		return
@@ -197,28 +52,42 @@ func (s *Server) listLostOrders(w http.ResponseWriter, r *http.Request) {
 		members = append(members, m)
 	}
 	names := s.scopeCampaignNames(r.Context(), tenantID, scope)
-	rows, err := s.pool.Query(r.Context(), `SELECT id, code, order_code, customer_phone, campaign_name, occurred_at, sale_amount, description, status, status_label, created_at
-FROM lost_order_tickets WHERE tenant_id=$1 AND ($2 OR created_by_member = ANY($3) OR lower(trim(campaign_name)) = ANY($4)) ORDER BY created_at DESC LIMIT 500`, tenantID, scope.All, members, names)
+	// The member who filed the ticket (their member record): the report file carries their sales line (useLineExport).
+	rows, err := s.pool.Query(r.Context(), `SELECT t.id, t.code, t.order_code, t.customer_phone, t.campaign_name, t.occurred_at, t.sale_amount, t.description, t.status, t.status_label, t.created_at,
+  (SELECT p.id FROM tenant_users tu JOIN users u ON u.id = tu.user_id JOIN publishers p ON p.email = u.email AND p.tenant_id = t.tenant_id WHERE tu.id = t.created_by_member LIMIT 1)
+FROM lost_order_tickets t WHERE t.tenant_id=$1 AND ($2 OR t.created_by_member = ANY($3) OR lower(trim(t.campaign_name)) = ANY($4)) ORDER BY t.created_at DESC LIMIT 500`, tenantID, scope.All, members, names)
 	if err != nil {
 		writeInternal(w, r, err)
 		return
 	}
 	defer rows.Close()
 	out := make([]map[string]any, 0)
+	var ids []uuid.UUID
 	for rows.Next() {
 		var id uuid.UUID
 		var code, order, phone, camp, occurred, desc, status, label string
 		var amount int64
 		var created time.Time
-		if err := rows.Scan(&id, &code, &order, &phone, &camp, &occurred, &amount, &desc, &status, &label, &created); err != nil {
+		var pub pgtype.UUID
+		if err := rows.Scan(&id, &code, &order, &phone, &camp, &occurred, &amount, &desc, &status, &label, &created, &pub); err != nil {
 			writeInternal(w, r, err)
 			return
 		}
 		out = append(out, map[string]any{
 			"id": id, "code": code, "order_code": order, "customer_phone": maskOpsPhone(phone, full || scope.Advertiser),
 			"campaign_name": camp, "occurred_at": occurred, "sale_amount": amount, "description": desc,
-			"status": status, "status_label": label, "created_at": created.UTC(),
+			"status": status, "status_label": label, "created_at": created.UTC(), "publisher_id": uuidText(pub),
 		})
+		ids = append(ids, id)
+	}
+	rows.Close()
+	files := s.lostTicketFiles(r.Context(), ids)
+	for i, id := range ids {
+		list := files[id]
+		if list == nil {
+			list = []uuid.UUID{}
+		}
+		out[i]["files"] = list
 	}
 	platformhttp.WriteData(w, http.StatusOK, out)
 }

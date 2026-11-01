@@ -5,8 +5,8 @@ import { api } from "~/lib/api/client"
 import { errorMessage } from "~/lib/feedback"
 import { toast } from "~/stores/toast"
 
-// Kênh (run by a HOD) → Vùng (run by an AM) → Team (run by a TeamLead). Groups carry the sales line: a region's
-// AM reports to the channel's HOD, a team's TeamLead to the region's AM, a team's members to its TeamLead.
+// Kênh (HOD in charge) → Vùng (AM) → Team (TeamLead): labels to tell members apart, nothing more (owner, 2026-10-10).
+// They never set who manages whom — that is chosen on the member. Deleting a group leaves its members without one.
 // Admin / Sale Admin manage everything; a HOD manages the regions and teams in their channel.
 definePageMeta({ layout: "tenant", middleware: ["tenant"] })
 type Kind = "channel" | "region" | "team"
@@ -20,6 +20,9 @@ const kinds: Record<Kind, { label: string; head: string; role: string; parent: K
 }
 const { can } = useAccess()
 const manage = computed(() => can("publishers.manage") || can("members.manage"))
+// Only the unit admin makes channels (2026-10-24); a HOD works inside theirs.
+const tenantStore = useTenantStore()
+const unitAdmin = computed(() => tenantStore.context?.scope === "TENANT")
 const client = useQueryClient()
 const key = ["/api/v1/tenant/groups"]
 const groups = useQuery({ queryKey: key, queryFn: () => api<{ data: Group[] }>("/api/v1/tenant/groups") })
@@ -75,7 +78,7 @@ async function save() {
   }
 }
 async function remove(g: Group) {
-  if (!window.confirm(`Xóa ${kinds[g.kind].label.toLowerCase()} "${g.name}"?`)) return
+  if (!(await askConfirm({ kind: "delete", title: `Xóa ${kinds[g.kind].label.toLowerCase()} "${g.name}"? Thành viên trong đó sẽ không thuộc nhóm nào; người quản lý của họ giữ nguyên.` }))) return
   try {
     const res = await api<{ data: Group[] }>(`/api/v1/tenant/groups/${g.id}`, { method: "DELETE" })
     client.setQueryData(key, res)
@@ -84,18 +87,51 @@ async function remove(g: Group) {
     toast({ tone: "error", title: errorMessage(err, "Không xóa được") })
   }
 }
+// Phone (concept M12, 2026-10-11): one tab per kind, a "+" that creates the kind shown.
+const phone = usePhone()
+const tab = ref<Kind>("channel")
+const tabList = computed(() => (tab.value === "channel" ? byKind("channel") : tab.value === "region" ? byKind("region") : byKind("team")))
 const iconOf = (k: Kind) => (k === "channel" ? Network : k === "region" ? MapPinned : Users)
 const line = (g: Group) => `${kinds[g.kind].head}: ${g.manager_name || "chưa có"}${g.kind === "team" ? ` · ${g.members} thành viên` : ""}`
 </script>
 <template>
-  <div class="gp">
+  <div v-if="phone" class="mx-page">
+    <MxHero title="Kênh · Vùng · Team" sub="Nhãn để phân nhóm, không tự gán quản lý" fallback="/menu">
+      <div class="mx-seg">
+        <button v-for="k in (['channel', 'region', 'team'] as Kind[])" :key="k" type="button" :aria-pressed="tab === k" @click="tab = k">{{ kinds[k].label }} {{ byKind(k).length }}</button>
+      </div>
+    </MxHero>
+    <div class="mx-body">
+      <p v-if="groups.isError.value" class="mx-empty">{{ errorMessage(groups.error.value, "Không tải được") }}</p>
+      <p v-else-if="groups.data.value && !tabList.length" class="mx-empty">Chưa có {{ kinds[tab].label.toLowerCase() }} nào.{{ manage ? " Bấm + để tạo." : "" }}</p>
+      <section v-for="g in tabList" :key="g.id" class="mx-card gp-channel gp-phone">
+        <GroupNode :group="g" :kinds="kinds" :children-of="childrenOf" :icon-of="iconOf" :line="line" :manage="manage" @add="(k, p) => startNew(k, p)" @edit="edit" @remove="remove" />
+      </section>
+      <p class="mx-note">Kênh do HOD quản lý, Vùng do AM, Team do TeamLead. Nhóm chỉ để phân biệt, không đổi người quản lý của ai.</p>
+    </div>
+    <button v-if="manage" type="button" class="mx-fab gp-fab" :aria-label="`Tạo ${kinds[tab].label.toLowerCase()}`" @click="startNew(tab)"><Plus :size="26" /></button>
+    <FormDialog v-model:open="open" :title="form.id ? `Sửa ${meta.label.toLowerCase()}` : `Tạo ${meta.label.toLowerCase()}`">
+      <form class="gp-form" @submit.prevent="save">
+        <Field label="Tên"><Input v-model="form.name" maxlength="80" :placeholder="meta.example" /></Field>
+        <Field label="Mã (để trống sẽ tự tạo từ tên)"><Input v-model="form.code" maxlength="24" /></Field>
+        <Field :label="`${meta.head} quản lý ${meta.label.toLowerCase()}`">
+          <Select v-model="form.manager_id" :options="managerOptions" searchable :placeholder="managerOptions.length ? 'Chọn người' : `Chưa có ${meta.head} nào`" />
+        </Field>
+        <Field v-if="meta.parent" :label="`Thuộc ${kinds[meta.parent].label.toLowerCase()}`"><Select v-model="form.parent_id" :options="parentOptions" :searchable="parentOptions.length > 8" /></Field>
+        <p class="gp-muted">Chỉ để phân biệt, không đổi người quản lý của ai.</p>
+        <Alert v-if="error" tone="danger" :title="error" />
+        <Button type="submit" :disabled="saving || !form.name.trim()">Lưu</Button>
+      </form>
+    </FormDialog>
+  </div>
+  <div v-else class="gp">
     <div class="gp-top">
       <div>
         <h1>Kênh · Vùng · Team</h1>
-        <p><b>Kênh</b> do <b>HOD</b> quản lý, <b>Vùng</b> do <b>AM</b> quản lý và nằm trong một kênh, <b>Team</b> do <b>TeamLead</b> quản lý và nằm trong một vùng. Xếp người vào team là họ tự nằm dưới TeamLead, AM và HOD tương ứng.</p>
+        <p><b>Kênh</b> do <b>HOD</b> quản lý, <b>Vùng</b> do <b>AM</b> quản lý và nằm trong một kênh, <b>Team</b> do <b>TeamLead</b> quản lý và nằm trong một vùng. Nhóm chỉ để phân biệt, không đổi người quản lý của ai; người quản lý chọn ở hồ sơ thành viên.</p>
       </div>
       <div v-if="manage" class="gp-actions">
-        <Button type="button" variant="outline" @click="startNew('channel')"><Network :size="15" /> Tạo kênh</Button>
+        <Button v-if="unitAdmin" type="button" variant="outline" @click="startNew('channel')"><Network :size="15" /> Tạo kênh</Button>
         <Button type="button" variant="outline" @click="startNew('region')"><MapPinned :size="15" /> Tạo vùng</Button>
         <Button type="button" @click="startNew('team')"><Plus :size="15" /> Tạo team</Button>
       </div>
@@ -112,7 +148,7 @@ const line = (g: Group) => `${kinds[g.kind].head}: ${g.manager_name || "chưa c�
         <GroupNode :group="c" :kinds="kinds" :children-of="childrenOf" :icon-of="iconOf" :line="line" :manage="manage" @add="(k, p) => startNew(k, p)" @edit="edit" @remove="remove" />
       </section>
       <section v-if="loose.length" class="nova-card gp-channel">
-        <header class="gp-head"><div class="gp-title"><strong>Chưa gắn vào cấp trên</strong><small>Gán vùng vào một kênh, team vào một vùng để người quản lý nằm đúng tuyến.</small></div></header>
+        <header class="gp-head"><div class="gp-title"><strong>Chưa gắn vào cấp trên</strong><small>Gán vùng vào một kênh, team vào một vùng để dễ phân biệt.</small></div></header>
         <GroupNode v-for="g in loose" :key="g.id" :group="g" :kinds="kinds" :children-of="childrenOf" :icon-of="iconOf" :line="line" :manage="manage" @add="(k, p) => startNew(k, p)" @edit="edit" @remove="remove" />
       </section>
     </template>
@@ -125,15 +161,17 @@ const line = (g: Group) => `${kinds[g.kind].head}: ${g.manager_name || "chưa c�
           <Select v-model="form.manager_id" :options="managerOptions" searchable :placeholder="managerOptions.length ? 'Chọn người' : `Chưa có ${meta.head} nào`" />
         </Field>
         <Field v-if="meta.parent" :label="`Thuộc ${kinds[meta.parent].label.toLowerCase()}`"><Select v-model="form.parent_id" :options="parentOptions" :searchable="parentOptions.length > 8" /></Field>
-        <p class="gp-muted">{{ meta.parent ? `${meta.head} của ${meta.label.toLowerCase()} sẽ tự nằm dưới ${kinds[meta.parent].head} của ${kinds[meta.parent].label.toLowerCase()}.` : "Các vùng trong kênh sẽ do HOD này quản lý." }}</p>
+        <p class="gp-muted">Chỉ để phân biệt, không đổi người quản lý của ai.</p>
         <Alert v-if="error" tone="danger" :title="error" />
-        <Button type="submit" :disabled="saving || !form.name.trim()">{{ saving ? "Đang lưu…" : "Lưu" }}</Button>
+        <Button type="submit" :disabled="saving || !form.name.trim()">Lưu</Button>
       </form>
     </FormDialog>
   </div>
 </template>
 <style scoped>
 .gp { display: grid; gap: 16px; }
+.gp-phone :deep(.gp-tools button) { width: 38px; height: 38px; }
+.gp-fab { position: fixed; right: 18px; bottom: calc(env(safe-area-inset-bottom) + 100px); z-index: 30; }
 .gp-top { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; }
 .gp-top h1 { margin: 0; font-size: 1.6rem; font-weight: 600; }
 .gp-top p { margin: 6px 0 0; max-width: 56rem; color: var(--hub-muted, var(--color-body-subtle)); font-size: .92rem; }

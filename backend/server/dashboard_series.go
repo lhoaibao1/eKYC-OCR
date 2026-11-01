@@ -21,7 +21,8 @@ import (
 //	GET /dashboard/series?…&metric=clicks|orders|approved|commission|sale&group=none|campaign|project|member|status
 //
 // Everything counts on the day the order came in (owner, 2026-10-08: the partners' approval / reconciliation times
-// are not approval days — ACCESSTRADE reconciles weeks of orders in one batch). Commission counts only orders that
+// are not approval days — ACCESSTRADE reconciles weeks of orders in one batch), except approvals of projects whose
+// partner sends its real approval time (FE Credit's PL Disbursed, 2026-10-23): those count on that day. Commission counts only orders that
 // belong to a member: an unassigned order earns nobody anything.
 
 type dashRange struct {
@@ -99,6 +100,84 @@ type dashOrder struct {
 	sale, commission  int64
 	created           time.Time
 	approved          *time.Time
+	byApproval        bool   // the partner sends its real approval time (FE: PL Disbursed): approvals count on that day
+	biz               string // the unit's own status (_biz_status)
+}
+
+// approvedBiz: unit statuses the dashboard counts as approved besides the money state approved / paid (owner,
+// 2026-10-23: "lấy đơn duyệt là Đã duyệt và Đã giải ngân luôn") — Đã duyệt sits on "hold" money-wise.
+var approvedBiz = map[string]bool{"da_duyet": true, "da_giai_ngan": true}
+
+// ok: the order counts as approved on the dashboard.
+func (o dashOrder) ok() bool { return isApproved(o.status) || approvedBiz[o.biz] }
+
+// decided: no longer waiting (approved either way, or refused).
+func (o dashOrder) decided() bool { return o.ok() || (o.status != "pending" && o.status != "hold") }
+
+// approvedDay: the time an approval counts on the dashboard — the partner's real approval time for projects whose
+// config file reads it (owner, 2026-10-23: FE "giải ngân tính theo ngày GN"), else the day the order came in
+// (2026-10-08: ACCESSTRADE's confirmed_time is a reconciliation time, not an approval).
+func (o dashOrder) approvedDay() time.Time {
+	if o.byApproval && o.approved != nil {
+		return *o.approved
+	}
+	return o.created
+}
+
+// approvalMomentSQL: when an order (alias c) became approved — the first Đã duyệt / Đã giải ngân step of its status
+// log, dated by the partner's time sent with it (2026-10-24: the same time as Ngày cập nhật), a live step never later
+// than HUB saw it; a starting step counts only with a partner time (its own time is HUB's bookkeeping). Without one,
+// the earlier of the partner's approval time and HUB's last change, or the day the order came in.
+const approvalMomentSQL = `coalesce((SELECT min(CASE WHEN h.seeded THEN hub_partner_ts(h.partner_time)
+    ELSE LEAST(coalesce(hub_partner_ts(h.partner_time), h.at), h.at) END)
+  FROM conversion_status_history h WHERE h.conversion_id = c.id
+  AND (h.status IN ('approved', 'paid') OR h.biz_status IN ('da_duyet', 'da_giai_ngan'))),
+  CASE WHEN c.approved_at IS NOT NULL THEN LEAST(c.approved_at, c.updated_at) ELSE c.created_at END)`
+
+// orderDateProjects: projects whose config file says every date of an order is its order date (OrderDate).
+func (s *Server) orderDateProjects(ctx context.Context, tenant uuid.UUID) []uuid.UUID {
+	out := []uuid.UUID{}
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT project_id FROM campaigns WHERE tenant_id = $1`, tenant)
+	if err != nil {
+		return out
+	}
+	var all []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if rows.Scan(&id) == nil {
+			all = append(all, id)
+		}
+	}
+	rows.Close()
+	for _, id := range all {
+		if f := s.projectConfigOK(ctx, tenant, id); f != nil && f.OrderDate {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// realApprovalProjects: projects whose config file names where the partner says when it approved.
+func (s *Server) realApprovalProjects(ctx context.Context, tenant uuid.UUID) []uuid.UUID {
+	var out []uuid.UUID
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT project_id FROM campaigns WHERE tenant_id = $1`, tenant)
+	if err != nil {
+		return out
+	}
+	var all []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if rows.Scan(&id) == nil {
+			all = append(all, id)
+		}
+	}
+	rows.Close()
+	for _, id := range all {
+		if f := s.projectConfigOK(ctx, tenant, id); f != nil && f.ApprovedTime != nil {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 type dashClick struct {
@@ -108,21 +187,65 @@ type dashClick struct {
 }
 
 // dashData loads the orders and clicks touching [from, to) for the viewer's scope.
+// Filters (owner, 2026-10-18: "không có bộ lọc chiến dịch này kia"): ?campaign=<id>[,<id>…], ?publisher=<id>, ?team=, ?branch=,
+// inside the viewer's own scope.
 func (s *Server) dashData(ctx context.Context, r *http.Request, tenant uuid.UUID, from, to time.Time) ([]dashOrder, []dashClick, error) {
 	scope := s.dataScope(r)
-	rows, err := s.pool.Query(ctx, `SELECT campaign_id, project_id, publisher_id, status, sale_amount, publisher_commission, created_at, approved_at
-FROM conversions WHERE tenant_id = $1 AND created_at >= $2 AND created_at < $3`, tenant, from, to)
+	camps := map[uuid.UUID]bool{}
+	for _, v := range strings.Split(r.URL.Query().Get("campaign"), ",") {
+		if id, err := uuid.Parse(strings.TrimSpace(v)); err == nil {
+			camps[id] = true
+		}
+	}
+	var member *uuid.UUID
+	if id, err := uuid.Parse(strings.TrimSpace(r.URL.Query().Get("publisher"))); err == nil {
+		member = &id
+	}
+	// ?team= / ?branch= (dashboard_sales.go): a TeamLead's or an AM's people.
+	var inLine func(pub uuid.UUID, hasPub bool) bool
+	if r.URL.Query().Get("team") != "" || r.URL.Query().Get("branch") != "" {
+		lines, err := s.salesLines(ctx, tenant)
+		if err != nil {
+			return nil, nil, err
+		}
+		inLine = lineFilter(r, lines)
+	}
+	keep := func(campaign uuid.UUID, pub uuid.UUID, hasPub bool) bool {
+		if len(camps) > 0 && !camps[campaign] {
+			return false
+		}
+		if inLine != nil && !inLine(pub, hasPub) {
+			return false
+		}
+		return member == nil || (hasPub && pub == *member)
+	}
+	real := s.realApprovalProjects(ctx, tenant)
+	if real == nil {
+		real = []uuid.UUID{}
+	}
+	// The unit admin sees the whole commission of an order — the member's and each manager's share (Chia hoa hồng),
+	// i.e. payout − network; everyone else sees the member's own (owner, 2026-10-23: "hoa hồng admin đang xem bị sai").
+	whole := scope.All
+	// Approvals count on the day they happened (owner, 2026-10-23: "tính dữ liệu giải ngân theo ngày cập nhật" — a
+	// VPBank order made on 30/9 was disbursed in October): FE's own PL Disbursed time, else when HUB saw the order
+	// become Đã duyệt / Đã giải ngân (approvalMomentSQL).
+	rows, err := s.pool.Query(ctx, `SELECT c.campaign_id, c.project_id, c.publisher_id, c.status, c.sale_amount,
+  CASE WHEN $5 AND c.publisher_id IS NOT NULL THEN GREATEST(c.publisher_commission, c.advertiser_payout - c.network_revenue) ELSE c.publisher_commission END, c.created_at, a.at,
+  CASE WHEN c.metadata ~ '^\s*\{' THEN coalesce(c.metadata::jsonb #>> '{params,_biz_status}', '') ELSE '' END
+FROM conversions c, LATERAL (SELECT CASE WHEN c.project_id = ANY($6) THEN c.created_at WHEN c.project_id = ANY($4) THEN coalesce(c.approved_at, `+approvalMomentSQL+`) ELSE `+approvalMomentSQL+` END AS at) a
+WHERE c.tenant_id = $1 AND ((c.created_at >= $2 AND c.created_at < $3) OR (a.at >= $2 AND a.at < $3))`, tenant, from, to, real, whole, s.orderDateProjects(ctx, tenant))
 	if err != nil {
 		return nil, nil, err
 	}
 	var orders []dashOrder
 	for rows.Next() {
 		var o dashOrder
-		if err := rows.Scan(&o.campaign, &o.project, &o.publisher, &o.status, &o.sale, &o.commission, &o.created, &o.approved); err != nil {
+		if err := rows.Scan(&o.campaign, &o.project, &o.publisher, &o.status, &o.sale, &o.commission, &o.created, &o.approved, &o.biz); err != nil {
 			rows.Close()
 			return nil, nil, err
 		}
-		if scope.Order(o.publisher, o.project) {
+		o.byApproval = true // o.approved is the approval moment (see the query)
+		if scope.Order(o.publisher, o.project) && keep(o.campaign, uuid.UUID(o.publisher.Bytes), o.publisher.Valid) {
 			orders = append(orders, o)
 		}
 	}
@@ -138,7 +261,7 @@ FROM conversions WHERE tenant_id = $1 AND created_at >= $2 AND created_at < $3`,
 		if err := crows.Scan(&c.campaign, &c.project, &c.publisher, &c.at); err != nil {
 			return nil, nil, err
 		}
-		if scope.Click(c.publisher, c.campaign) {
+		if scope.Click(c.publisher, c.campaign) && keep(c.campaign, c.publisher, c.publisher != uuid.Nil) {
 			clicks = append(clicks, c)
 		}
 	}
@@ -176,17 +299,17 @@ func dashCount(d dashRange, orders []dashOrder, clicks []dashClick) (dashTotals,
 		if i := d.index(o.created); i >= 0 {
 			series["orders"][i]++
 			t.Orders++
-			if o.status != "pending" && o.status != "hold" {
+			if o.decided() {
 				decided[i]++
 				dec++
-				if isApproved(o.status) {
+				if o.ok() {
 					approvedIn[i]++
 					appr++
 				}
 			}
 		}
-		if isApproved(o.status) {
-			if i := d.index(o.created); i >= 0 {
+		if o.ok() {
+			if i := d.index(o.approvedDay()); i >= 0 {
 				series["approved"][i]++
 				series["sale"][i] += float64(o.sale)
 				t.Approved++
@@ -420,9 +543,10 @@ func (s *Server) dashboardSeries(w http.ResponseWriter, r *http.Request) {
 			v := 1.0
 			switch metric {
 			case "approved", "commission", "sale":
-				if !isApproved(o.status) || (metric == "commission" && !o.publisher.Valid) {
+				if !o.ok() || (metric == "commission" && !o.publisher.Valid) {
 					continue
 				}
+				at = o.approvedDay()
 				if metric == "commission" {
 					v = float64(o.commission)
 				} else if metric == "sale" {

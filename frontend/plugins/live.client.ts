@@ -30,6 +30,18 @@ function refresh(changed: string[] | "all") {
 
 export default defineNuxtPlugin(() => {
   const session = useSessionStore()
+  const tenant = useTenantStore()
+  // Rights (owner, 2026-10-10: a member given "Xử lý lead" did not see it — the app kept the rights it loaded at
+  // start). They load again when the server says roles or permissions changed ("access"), after a dropped stream,
+  // and when the app comes back to the screen after a while (an installed app is rarely reloaded).
+  const reloadRights = () => {
+    if (tenant.loaded && session.user) void tenant.load(true)
+  }
+  let hiddenAt = 0
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) hiddenAt = Date.now()
+    else if (hiddenAt && Date.now() - hiddenAt > 30_000) reloadRights()
+  })
   const route = useRoute()
   let source: EventSource | null = null
   let ready = false // a reconnect after a drop reloads everything once: changes may have been missed
@@ -40,7 +52,10 @@ export default defineNuxtPlugin(() => {
     if (source || !session.user || route.path.startsWith("/auth") || route.path.startsWith("/control")) return
     source = new EventSource("/api/v1/tenant/live")
     source.addEventListener("ready", () => {
-      if (ready && !planned) refresh("all")
+      if (ready && !planned) {
+        refresh("all")
+        reloadRights()
+      }
       ready = true
       planned = false
     })
@@ -48,6 +63,7 @@ export default defineNuxtPlugin(() => {
     source.addEventListener("change", (e) => {
       try {
         const data = JSON.parse((e as MessageEvent).data) as { topics?: string[] }
+        if (data.topics?.includes("access")) reloadRights()
         if (data.topics?.length) refresh(data.topics)
       } catch {
         /* a broken event is skipped */

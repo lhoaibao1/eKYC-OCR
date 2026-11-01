@@ -15,8 +15,8 @@ const groups: { label: string; keys: [string, string][] }[] = [
   { label: "Advertiser và dự án", keys: [["advertisers.read", "Xem Advertiser"], ["advertisers.manage", "Quản lý Advertiser"], ["projects.read", "Xem dự án"], ["projects.manage", "Quản lý dự án"]] },
   { label: "Publisher", keys: [["publishers.read", "Xem Publisher"], ["publishers.manage", "Quản lý Publisher"]] },
   { label: "Link và tích hợp", keys: [["tracking.manage", "Tạo link"], ["postback.manage", "Quản lý postback"], ["integrations.manage", "Tích hợp dự án"]] },
-  { label: "Số liệu", keys: [["clicks.read", "Xem click"], ["conversions.read", "Xem đơn hàng"], ["leads.read", "Xem lead, báo mất đơn"], ["leads.manage", "Xử lý lead (đổi trạng thái)"], ["lost_orders.manage", "Xử lý báo mất đơn (ADV xác nhận / từ chối)"], ["reports.read", "Xem báo cáo"]] },
-  { label: "Tài chính", keys: [["finance.read", "Xem hoa hồng"], ["finance.manage", "Quản lý hoa hồng"], ["commission.pricing", "Khoán hoa hồng (đặt giá cho từng người)"], ["commission.split", "Chia hoa hồng cho người dưới mình"], ["wallet.withdraw", "Xem số dư và rút tiền của mình"], ["payments.manage", "Quản lý thanh toán"]] },
+  { label: "Số liệu", keys: [["clicks.read", "Xem click"], ["conversions.read", "Xem đơn hàng"], ["leads.read", "Xem lead, báo mất đơn"], ["fe_leads.read", "Xem Lead FE Credit"], ["leads.manage", "Xử lý lead (đổi trạng thái)"], ["lost_orders.manage", "Xử lý báo mất đơn (ADV xác nhận / từ chối)"], ["reports.read", "Xem báo cáo"]] },
+  { label: "Tài chính", keys: [["reconcile.read", "Xem Đối soát (lead đã duyệt và thanh toán hoa hồng)"], ["reconcile.assign","Gán Publisher trên Đối soát"], ["finance.read", "Xem hoa hồng"], ["finance.manage", "Quản lý hoa hồng"], ["commission.pricing", "Khoán hoa hồng (đặt giá cho từng người)"], ["commission.split", "Chia hoa hồng cho người dưới mình"], ["wallet.withdraw", "Xem số dư và rút tiền của mình"], ["payments.manage", "Quản lý thanh toán"]] },
   { label: "Hệ thống", keys: [["members.read", "Xem thành viên"], ["members.manage", "Quản lý thành viên"], ["rbac.manage", "Phân quyền"], ["settings.manage", "Cài đặt, giao diện"], ["notifications.read", "Xem thông báo"], ["audit.read", "Xem nhật ký"]] },
 ]
 const hidden = new Set(["api_licenses.manage", "usage.read"])
@@ -30,6 +30,9 @@ const scopes = [
 
 
 const tab = ref<"roles" | "users">("roles")
+// Phone (concept N06, 2026-10-11): one role at a time — its scope and a switch per permission.
+const phone = usePhone()
+const phoneRole = ref("")
 const roles = ref<Role[]>([])
 const members = ref<Member[]>([])
 const keys = ref<string[]>([])
@@ -168,8 +171,9 @@ const overrideCount = (m: Member) => Object.keys(m.overrides ?? {}).length
 </script>
 <template>
   <div class="access">
+    <PageHeader v-if="phone" title="Phân quyền" description="Theo vai trò hoặc từng người" />
     <div class="access-top">
-      <h1 class="access-title">Phân quyền</h1>
+      <h1 v-if="!phone" class="access-title">Phân quyền</h1>
       <div class="access-tabs" role="tablist">
         <button type="button" role="tab" :aria-selected="tab === 'roles'" @click="tab = 'roles'">Theo vai trò</button>
         <button type="button" role="tab" :aria-selected="tab === 'users'" @click="tab = 'users'">Theo người dùng</button>
@@ -178,10 +182,36 @@ const overrideCount = (m: Member) => Object.keys(m.overrides ?? {}).length
     <LoadingState v-if="pending" />
     <ErrorState v-else-if="loadError" :title="loadError" body="Thử tải lại trang." />
 
+    <section v-else-if="tab === 'roles' && phone" class="access-phone">
+      <div class="access-chips">
+        <button v-for="role in roles" :key="role.id" type="button" :aria-pressed="(phoneRole || roles[0]?.id) === role.id" @click="phoneRole = role.id">{{ role.name }}<i v-if="changed.includes(role)" /></button>
+      </div>
+      <template v-for="role in roles.filter((r) => r.id === (phoneRole || roles[0]?.id))" :key="role.id">
+        <div class="nova-card access-pcard access-pscope">
+          <b>Phạm vi dữ liệu</b>
+          <span v-if="role.locked" class="access-muted">Toàn bộ</span>
+          <span v-else-if="role.code === 'advertiser'" class="access-muted">Theo nhà Advertiser</span>
+          <Select v-else-if="draft[role.id]" v-model="draft[role.id]!.scope" :options="scopes" placeholder="" :aria-label="`Phạm vi của ${role.name}`" />
+        </div>
+        <p v-if="role.locked" class="access-muted">{{ role.name }} luôn có toàn quyền, không chỉnh riêng được.</p>
+        <div v-for="group in matrix" :key="group.label" class="nova-card access-pcard">
+          <b class="access-pgroup">{{ group.label }}</b>
+          <label v-for="[key, label] in group.keys" :key="key" class="access-switch">
+            <span>{{ label }}</span>
+            <input type="checkbox" role="switch" :checked="has(role, key)" :disabled="role.locked" :aria-label="`${role.name}: ${label}`" @change="toggle(role, key)" />
+          </label>
+        </div>
+      </template>
+      <div class="mx-actionbar">
+        <button type="button" class="mx-btn mx-btn--ghost" :disabled="!changed.length || saving" @click="resetRoles">Hoàn tác</button>
+        <button type="button" class="mx-btn" :disabled="!changed.length || saving" @click="saveRoles">{{ changed.length ? `Lưu (${changed.length} vai trò)` : "Lưu" }}</button>
+      </div>
+    </section>
+
     <section v-else-if="tab === 'roles'" class="nova-card access-card">
       <div class="access-card__bar">
         <Button variant="ghost" type="button" :disabled="!changed.length || saving" @click="resetRoles"><RotateCcw :size="15" /> Hoàn tác</Button>
-        <Button type="button" :disabled="!changed.length || saving" @click="saveRoles"><Save :size="15" /> {{ saving ? "Đang lưu…" : changed.length ? `Lưu (${changed.length} vai trò)` : "Lưu" }}</Button>
+        <Button type="button" :disabled="!changed.length || saving" @click="saveRoles"><Save :size="15" /> {{ changed.length ? `Lưu (${changed.length} vai trò)` : "Lưu" }}</Button>
       </div>
       <div class="access-scroll">
         <table class="access-table">
@@ -217,9 +247,48 @@ const overrideCount = (m: Member) => Object.keys(m.overrides ?? {}).length
       </div>
     </section>
 
+    <section v-else-if="phone" class="access-phone">
+      <template v-if="!current">
+        <label class="mx-search accu-search"><Search :size="20" /><input v-model="search" type="text" inputmode="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Tìm người dùng" aria-label="Tìm người dùng" /></label>
+        <section class="mx-card">
+          <button v-for="m in visibleMembers" :key="m.id" type="button" class="mx-row" @click="picked = m.id">
+            <span class="mx-row__main"><b>{{ m.display_name || m.email }}</b><small>{{ roleOf(m)?.name ?? "Chưa gán" }}<template v-if="overrideCount(m)"> · {{ overrideCount(m) }} quyền riêng</template></small></span>
+          </button>
+          <p v-if="!visibleMembers.length" class="access-muted">Không có ai.</p>
+        </section>
+      </template>
+      <template v-else>
+        <section class="mx-card accu-head">
+          <div class="mx-sect"><h2>{{ current.display_name || current.email }}</h2><button type="button" @click="picked = ''">Đổi người</button></div>
+          <small class="access-muted">{{ current.email }}<template v-if="current.manager"> · Quản lý: {{ current.manager.name }}</template> · Mã NV {{ current.code || "—" }} · UID {{ current.uid || "—" }}</small>
+          <label class="mx-field"><span>Vai trò</span><Select v-model="userRole" :options="roleOptions" placeholder="" aria-label="Vai trò" /></label>
+          <p v-if="isAdmin" class="mx-alert"><Lock :size="16" /> Admin luôn có toàn quyền, không chỉnh riêng được.</p>
+        </section>
+        <section v-for="group in matrix" :key="group.label" class="mx-card accu-group">
+          <div class="mx-sect"><h2>{{ group.label }}</h2></div>
+          <div v-for="[key, label] in group.keys" :key="key" class="accu-perm" :class="{ 'accu-perm--own': userOverrides[key] }">
+            <div class="accu-perm__top">
+              <b>{{ label }}</b>
+              <span class="accu-res" :class="effective(key) ? 'accu-res--yes' : 'accu-res--no'">{{ effective(key) ? "Được" : "Không" }}</span>
+            </div>
+            <small>Theo vai trò: {{ fromRole(key) ? "có" : "không" }}</small>
+            <div class="accu-seg" role="radiogroup" :aria-label="label">
+              <button type="button" role="radio" :aria-checked="!userOverrides[key]" :disabled="isAdmin" @click="setEffect(key, '')">Theo vai trò</button>
+              <button type="button" role="radio" data-kind="allow" :aria-checked="userOverrides[key] === 'allow'" :disabled="isAdmin" @click="setEffect(key, 'allow')">Cho phép</button>
+              <button type="button" role="radio" data-kind="deny" :aria-checked="userOverrides[key] === 'deny'" :disabled="isAdmin" @click="setEffect(key, 'deny')">Chặn</button>
+            </div>
+          </div>
+        </section>
+        <div class="mx-actionbar">
+          <button type="button" class="mx-btn mx-btn--ghost" :disabled="!userDirty || userSaving" @click="resetUser">Hoàn tác</button>
+          <button type="button" class="mx-btn" :disabled="!userDirty || userSaving" @click="saveUser">Lưu</button>
+        </div>
+      </template>
+    </section>
+
     <section v-else class="access-users">
       <aside class="nova-card access-people">
-        <label class="access-search"><Search :size="15" /><input v-model="search" type="search" placeholder="Tìm người dùng" /></label>
+        <label class="access-search"><Search :size="15" /><input v-model="search" type="text" inputmode="search" enterkeyhint="search" autocomplete="off" placeholder="Tìm người dùng" /></label>
         <ul>
           <li v-for="m in visibleMembers" :key="m.id">
             <button type="button" :aria-current="picked === m.id" @click="picked = m.id">
@@ -240,7 +309,7 @@ const overrideCount = (m: Member) => Object.keys(m.overrides ?? {}).length
           <p class="access-code" title="Mã tự cấp theo thứ tự, không sửa được"><label>Mã NV</label><b>{{ current.code || "—" }}</b><label>UID</label><b>{{ current.uid || "—" }}</b></p>
           <div class="access-user__role"><Select v-model="userRole" :options="roleOptions" placeholder="" aria-label="Vai trò" /></div>
           <Button variant="ghost" type="button" :disabled="!userDirty || userSaving" @click="resetUser"><RotateCcw :size="15" /> Hoàn tác</Button>
-          <Button type="button" :disabled="!userDirty || userSaving" @click="saveUser"><Save :size="15" /> {{ userSaving ? "Đang lưu…" : "Lưu" }}</Button>
+          <Button type="button" :disabled="!userDirty || userSaving" @click="saveUser"><Save :size="15" /> Lưu</Button>
         </div>
         <p v-if="isAdmin" class="access-note"><Lock :size="14" /> Admin luôn có toàn quyền, không chỉnh riêng được.</p>
         <div class="access-scroll">
@@ -272,6 +341,22 @@ const overrideCount = (m: Member) => Object.keys(m.overrides ?? {}).length
   </div>
 </template>
 <style scoped>
+.accu-search { margin-top: 0; }
+.accu-head, .accu-group { gap: 10px; }
+.accu-perm { display: flex; flex-direction: column; gap: 6px; padding: 12px 0; border-top: 1px solid var(--mx-line); }
+.accu-perm:first-of-type { border-top: 0; }
+.accu-perm--own { background: linear-gradient(90deg, var(--mx-violet-t), transparent); margin: 0 -16px; padding-left: 16px; padding-right: 16px; }
+.accu-perm__top { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+.accu-perm__top b { font-size: 14px; }
+.accu-perm small { font-size: 12px; color: var(--mx-muted); }
+.accu-res { flex-shrink: 0; height: 24px; padding: 0 10px; border-radius: 999px; font-size: 11.5px; font-weight: 800; display: inline-flex; align-items: center; }
+.accu-res--yes { color: var(--mx-green); background: var(--mx-green-t); }
+.accu-res--no { color: var(--mx-muted); background: color-mix(in srgb, var(--mx-muted) 12%, transparent); }
+.accu-seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 14px; background: color-mix(in srgb, var(--mx-muted) 8%, transparent); }
+.accu-seg button { height: 38px; border: 0; border-radius: 11px; background: transparent; color: var(--mx-muted); font: inherit; font-size: 13px; font-weight: 700; }
+.accu-seg button[aria-checked="true"] { background: var(--mx-card); color: var(--mx-violet); box-shadow: var(--mx-shadow); }
+.accu-seg button[data-kind="allow"][aria-checked="true"] { color: var(--mx-green); }
+.accu-seg button[data-kind="deny"][aria-checked="true"] { color: var(--mx-red); }
 .access { display: grid; gap: 14px; }
 .access-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .access-title { margin: 0; font-size: 1.6rem; font-weight: 600; }
@@ -325,4 +410,21 @@ const overrideCount = (m: Member) => Object.keys(m.overrides ?? {}).length
 .access-effect button[data-kind="deny"][aria-checked="true"] { background: #dc2626; color: #fff; }
 .access-effect button:disabled { cursor: not-allowed; opacity: .5; }
 @media (max-width: 900px) { .access-users { grid-template-columns: minmax(0, 1fr); } .access-people ul { max-height: 240px; } }
+.access-phone { display: grid; gap: 12px; padding-bottom: 120px; }
+.access-chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; }
+.access-chips button { position: relative; flex-shrink: 0; height: 38px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--hub-line, var(--color-border-default)); background: var(--hub-card, var(--color-surface)); color: inherit; font: inherit; font-size: .88rem; font-weight: 700; cursor: pointer; }
+.access-chips button[aria-pressed="true"] { background: var(--hub-accent, #6d4aff); border-color: transparent; color: #fff; }
+.access-chips i { position: absolute; top: 4px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: #f59e0b; }
+.access-pcard { display: grid; gap: 0; padding: 12px 16px; border-radius: 20px; }
+.access-pscope { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 12px; }
+.access-pgroup { font-size: .76rem; letter-spacing: .04em; text-transform: uppercase; color: var(--hub-muted, var(--color-body-subtle)); padding-bottom: 4px; }
+.access-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--hub-line, var(--color-border-default)); font-size: .9rem; cursor: pointer; }
+.access-switch input { appearance: none; flex-shrink: 0; width: 44px; height: 26px; border-radius: 13px; background: var(--hub-line, #e5e7eb); position: relative; cursor: pointer; transition: background .15s; }
+.access-switch input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: left .15s; box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.access-switch input:checked { background: var(--hub-accent, #6d4aff); }
+.access-switch input:checked::after { left: 21px; }
+.access-switch input:disabled { opacity: .5; }
+@media (max-width: 767px) {
+  .access-users { grid-template-columns: minmax(0, 1fr) !important; }
+}
 </style>

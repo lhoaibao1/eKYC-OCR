@@ -3,10 +3,12 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -175,7 +177,32 @@ func (s *Server) putProjectStatusMap(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, r, err)
 		return
 	}
-	platformhttp.WriteData(w, http.StatusOK, clean)
+	// Apply stored records before responding; partner outages must not make a saved map ineffective.
+	applyCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	result, err := s.applyStoredProjectStatuses(applyCtx, tenant, id, true)
+	if err != nil {
+		result.Failed++
+		result.detail(err.Error())
+		slog.Warn("stored status application", "project", id, "err", err.Error())
+	}
+	platformhttp.WriteData(w, http.StatusOK, map[string]any{"group_field": clean.GroupField, "map": clean.Map, "application": result})
+}
+
+// resyncProject pulls one project again in the background, once at a time per project.
+func (s *Server) resyncProject(tenant, project uuid.UUID) {
+	if _, busy := s.resyncing.LoadOrStore(project, true); busy {
+		return
+	}
+	defer s.resyncing.Delete(project)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	if c, _ := s.partnerSyncView(ctx, tenant, project); !c.Enabled {
+		return
+	}
+	if _, err := s.syncProject(ctx, tenant, project); err != nil {
+		slog.Warn("partner sync after status map", "project", project, "err", err.Error())
+	}
 }
 
 // postbackStatusValue: the "status" parameter of a stored postback body (query string or JSON).

@@ -22,11 +22,13 @@ func TestOrderEvents(t *testing.T) {
 		{"arrives approved", orderChange{status: "approved", publisher: a}, "order_approved", true},
 		{"arrives rejected: nothing", orderChange{status: "rejected", publisher: a}, "", false},
 		{"becomes approved", orderChange{known: true, prevStatus: "pending", prevPublisher: a, status: "approved", publisher: a}, "order_approved", false},
-		{"approved → paid: nothing", orderChange{known: true, prevStatus: "approved", prevPublisher: a, status: "paid", publisher: a}, "", false},
+		{"approved → paid: a status change", orderChange{known: true, prevStatus: "approved", prevPublisher: a, status: "paid", publisher: a}, "order_status", false},
 		{"becomes rejected", orderChange{known: true, prevStatus: "pending", prevPublisher: a, status: "rejected", publisher: a}, "order_cancelled", false},
 		{"assigned later while pending", orderChange{known: true, prevStatus: "pending", prevPublisher: none, status: "pending", publisher: a}, "order_new", false},
 		{"reassigned approved", orderChange{known: true, prevStatus: "approved", prevPublisher: b, status: "approved", publisher: a}, "order_approved", false},
-		{"pending → hold: nothing", orderChange{known: true, prevStatus: "pending", prevPublisher: a, status: "hold", publisher: a}, "", false},
+		{"pending → hold: a status change", orderChange{known: true, prevStatus: "pending", prevPublisher: a, status: "hold", publisher: a}, "order_status", false},
+		{"unit status only (Chờ xử lý → Chờ giải ngân)", orderChange{known: true, prevStatus: "pending", prevPublisher: a, status: "pending", publisher: a, prevBiz: "cho_xu_ly", biz: "cho_giai_ngan"}, "order_status", false},
+		{"unassigned order changes: nothing", orderChange{known: true, prevStatus: "pending", prevPublisher: none, status: "hold", publisher: none}, "", false},
 	} {
 		m, mg := orderEvents(tc.c)
 		if m != tc.member || mg != tc.toManagers {

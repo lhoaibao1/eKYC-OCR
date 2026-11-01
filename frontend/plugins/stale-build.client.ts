@@ -17,7 +17,7 @@ export default defineNuxtPlugin((nuxtApp) => {
     target = reopenable(to.fullPath)
     // Known stale: open the next page from the server rather than trying old files.
     if (stale && import.meta.client) {
-      window.location.assign(reopenable(to.fullPath))
+      window.location.replace(reopenable(to.fullPath))
       return false
     }
   })
@@ -29,6 +29,29 @@ export default defineNuxtPlugin((nuxtApp) => {
   // The page they asked for could not load: open it from the server.
   nuxtApp.hook("app:chunkError", () => {
     stale = true
-    if (target) window.location.assign(target)
+    if (target) window.location.replace(target)
   })
+
+  // Bắt buộc cập nhật (owner, 2026-10-24; before, 2026-10-10, the installed app silently reopened). When the app opens,
+  // after signing in, when it comes back after a while and every 3 minutes it asks which build the server runs; on
+  // another build UpdateGate covers the app with the new version and a "Cập nhật ngay" button. One-time links
+  // (eKYC, contract signing, sign-up) are left alone.
+  const exempt = () => /^\/(dk\/|ekyc|econtract)/.test(window.location.pathname)
+  const check = () => { if (!exempt()) void checkAppUpdate() }
+  // The marker the update added to the address is not kept.
+  const here = new URL(window.location.href)
+  if (here.searchParams.has("_v")) {
+    here.searchParams.delete("_v")
+    window.history.replaceState(window.history.state, "", here.pathname + here.search + here.hash)
+  }
+  let hiddenAt = 0
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) hiddenAt = Date.now()
+    else if (hiddenAt && Date.now() - hiddenAt > 30_000) check()
+  })
+  router.afterEach((to, from) => {
+    if (from.path.startsWith("/auth/") && !to.path.startsWith("/auth/")) check()
+  })
+  window.setInterval(check, 3 * 60_000)
+  check()
 })

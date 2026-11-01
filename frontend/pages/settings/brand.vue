@@ -5,6 +5,7 @@ import { errorMessage } from "~/lib/feedback"
 import { toast } from "~/stores/toast"
 import { useQueryClient } from "@tanstack/vue-query"
 import { Image as ImageIcon, Moon, Sun } from "lucide-vue-next"
+import AppPwaSettings from "~/components/layout/AppPwaSettings.vue"
 
 definePageMeta({ layout: "tenant", middleware: ["tenant"] })
 const { can } = useAccess()
@@ -82,6 +83,12 @@ async function saveSizes() {
 }
 onBeforeUnmount(() => applyAppearance(look.data.value?.data))
 
+// A new favicon shows in this tab at once; other tabs and devices get it on their next load (the page's icon address
+// carries a version of the setting, server/plugins/share-meta.ts).
+function refreshTabIcon() {
+  const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
+  if (link) link.href = `/api/v1/pwa/favicon?v=${Date.now()}`
+}
 async function upload(kind: string, event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
@@ -96,6 +103,7 @@ async function upload(kind: string, event: Event) {
     const payload = await res.json()
     if (!res.ok) throw new Error(payload?.error?.message || "Không tải được ảnh")
     client.setQueryData(["appearance"], payload)
+    if (kind === "favicon") refreshTabIcon()
     message.value = "Đã cập nhật ảnh."
   } catch (err) {
     message.value = errorMessage(err, "Không tải được ảnh")
@@ -113,6 +121,7 @@ async function clearAsset(kind: string) {
     const payload = await res.json()
     if (!res.ok) throw new Error(payload?.error?.message || "Không gỡ được ảnh")
     client.setQueryData(["appearance"], payload)
+    if (kind === "favicon") refreshTabIcon()
     message.value = "Đã gỡ ảnh."
   } catch (err) {
     message.value = errorMessage(err, "Không gỡ được ảnh")
@@ -123,11 +132,12 @@ async function clearAsset(kind: string) {
 </script>
 <template>
   <div class="st-page">
+    <PhoneHead title="Thương hiệu & logo" />
     <div class="st-top">
       <div>
         <NuxtLink to="/setting" class="st-back">← Cài đặt</NuxtLink>
         <h1>Thương hiệu &amp; logo</h1>
-        <p class="st-desc">Tên sản phẩm, màu nhấn, logo sáng/tối và favicon.</p>
+        <p class="st-desc">Tên sản phẩm, màu nhấn, logo sáng/tối, favicon, icon và màn hình mở app điện thoại.</p>
       </div>
     </div>
 
@@ -193,10 +203,12 @@ async function clearAsset(kind: string) {
             </label>
           </div>
           <div class="st-save">
-            <Button type="button" :disabled="!manage || sizeBusy" @click="saveSizes">{{ sizeBusy ? "Đang lưu…" : "Lưu cỡ logo" }}</Button>
+            <Button type="button" :disabled="!manage || sizeBusy" @click="saveSizes">{{ "Lưu cỡ logo" }}</Button>
             <button type="button" class="st-btn" :disabled="!manage" @click="sizes.wide = 100; sizes.mark = 100; previewSizes()">Về mặc định</button>
           </div>
         </section>
+
+        <AppPwaSettings />
 
         <section class="nova-card st-card">
           <header class="st-card__head"><h2>Ảnh khác</h2></header>

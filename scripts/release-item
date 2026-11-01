@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Hạng mục phát hành on Prod (backend/server/release_items.go): `release-item on KEY…` switches features on,
+# `release-item off KEY…` off — in Prod's SQLite tenant setting release_items. Used by promote-uat (the items ticked
+# on Phát hành) and by the console's Bật / Tắt buttons. Prod's API picks the change up within 15 seconds.
+set -euo pipefail
+MODE=${1:-}; shift || true
+[ "$MODE" = on ] || [ "$MODE" = off ] || { echo "dùng: release-item on|off KEY..."; exit 2; }
+python3 - "/opt/3rdvn-affiliate-saas/data/hub.sqlite" "$MODE" "$@" <<'PY'
+import json, sqlite3, sys
+path, mode, keys = sys.argv[1], sys.argv[2], sys.argv[3:]
+nil = "00000000-0000-0000-0000-000000000000"
+c = sqlite3.connect(path, timeout=10)
+row = c.execute("SELECT value FROM tenant_setting WHERE tenant_id = ? AND key = 'release_items'", (nil,)).fetchone()
+on = json.loads(row[0]).get("on", []) if row else []
+for k in keys:
+    if mode == "on" and k not in on: on.append(k)
+    if mode == "off" and k in on: on.remove(k)
+val = json.dumps({"on": on})
+if row: c.execute("UPDATE tenant_setting SET value = ? WHERE tenant_id = ? AND key = 'release_items'", (val, nil))
+else: c.execute("INSERT INTO tenant_setting (tenant_id, key, value) VALUES (?, 'release_items', ?)", (nil, val))
+c.commit()
+print("hạng mục đang bật trên Prod:", ", ".join(on) or "(chưa có)")
+PY

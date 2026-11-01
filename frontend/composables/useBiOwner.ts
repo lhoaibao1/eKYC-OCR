@@ -1,0 +1,1 @@
+export function useBiOwner(){const {session,tenant,can}=useAccess();return computed(()=>`${session.user?.id||''}:${tenant.context?.tenant?.id||''}:${tenant.context?.scope||''}:${JSON.stringify(tenant.context?.permissions||{})}`)}

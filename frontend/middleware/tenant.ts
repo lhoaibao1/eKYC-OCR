@@ -4,10 +4,18 @@ import { api } from "~/lib/api/client"
 
 export default defineNuxtRouteMiddleware(async (to) => {
   const session = useSessionStore()
-  await session.load()
-  if (!session.user) return navigateTo("/auth/login")
   const tenant = useTenantStore()
-  await tenant.load()
+  // Who am I and what may I do, asked at the same time: each round trip through Cloudflare costs up to ~1 s on a
+  // phone (owner, 2026-10-08: the app took long to open).
+  await Promise.all([session.load(), tenant.load()])
+  // The server could not be reached (a dropped request, not "signed out"): go on to the page — its own requests try
+  // again, and a real sign-out still answers 401 there, which sends the person to sign in (lib/api/client).
+  if (!session.user && session.unreachable) return
+  if (!session.user) return navigateTo(to.path==='/bi'||import.meta.client&&location.hostname.startsWith('doisoat.')?'/auth/reconcile':'/auth/login')
+  // Asked before signing in (no session yet), or the last ask was dropped: ask again now.
+  if (!tenant.context) await tenant.load(true)
+  // Still unknown (unreachable): no gate below can be decided, so none closes the page.
+  if (!tenant.context) return
   // A member who has to identify themselves goes straight to the eKYC site with a fresh one-time link; after
   // sending it they use the app normally while it waits for approval.
   if (tenant.context?.kyc_required && import.meta.client) {

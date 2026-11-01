@@ -11,7 +11,7 @@ import { api, ApiError } from "~/lib/api/client"
 const props = defineProps<{ enabled: boolean; refCode?: string }>()
 const emit = defineEmits<{ back: [] }>()
 const look = useAppearance()
-const brand = computed(() => look.data.value?.data.product_name || "3RDVN HUB")
+const brand = computed(() => look.data.value?.data.product_name || "3RDHub Vietnam")
 
 const showPassword = ref(false)
 const formError = ref("")
@@ -132,7 +132,7 @@ async function resend() {
       <p class="login__switch">
         Chưa nhận được?
         <button type="button" class="login__linkbtn" :disabled="cooldown > 0 || resending" @click="resend">
-          {{ resending ? "Đang gửi…" : cooldown > 0 ? `Gửi lại sau ${cooldown}s` : "Gửi lại thư" }}
+          {{ cooldown > 0 ? `Gửi lại sau ${cooldown}s` : "Gửi lại thư" }}
         </button>
       </p>
       <p v-if="resendNote" class="login__hint" role="status">{{ resendNote }}</p>
@@ -199,7 +199,7 @@ async function resend() {
       </span>
       <span class="login__control">
         <Ticket :size="18" class="login__icon" />
-        <input v-model="referral" v-bind="referralAttrs" class="login__code" type="text" autocomplete="off" spellcheck="false" maxlength="16" placeholder="Mã nhân viên TeamLead / AM" />
+        <input v-model="referral" v-bind="referralAttrs" class="login__code" type="text" autocomplete="off" spellcheck="false" maxlength="16" placeholder="Mã TeamLead / AM hoặc mã mời CTV" />
       </span>
       <span v-if="errors.referral_code" class="login__err">{{ errors.referral_code }}</span>
       <span v-else-if="refState.kind === 'ok'" class="login__ref login__ref--ok"><BadgeCheck :size="15" /> Người giới thiệu: <b>{{ refState.name }}</b></span>
@@ -215,7 +215,7 @@ async function resend() {
     <button type="submit" class="login__submit" :disabled="isSubmitting">
       <span class="login__submit-shine" aria-hidden="true" />
       <LoaderCircle v-if="isSubmitting" :size="18" class="login__spin" />
-      <span>{{ isSubmitting ? "Đang tạo tài khoản…" : "Tạo tài khoản" }}</span>
+      <span>{{ "Tạo tài khoản" }}</span>
       <ArrowRight v-if="!isSubmitting" :size="18" class="login__arrow" />
     </button>
   </form>

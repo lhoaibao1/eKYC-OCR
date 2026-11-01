@@ -44,13 +44,17 @@ var notifyEvents = []notifyEvent{
 	{Key: "order_new", Group: "member", Label: "Có đơn hàng mới", When: "Đối tác báo về một đơn mới (chờ duyệt) của thành viên",
 		Template: "🛒 **Đơn mới** – {{chien_dich}}\nMã đơn: {{ma_don}}\nHoa hồng dự kiến: **{{hoa_hong}}**", Vars: []notifyVar{varCampaign, varOrder, varMoney, varName, varBrand, varLink}},
 	{Key: "order_approved", Group: "member", Label: "Đơn được duyệt", When: "Đơn của thành viên được duyệt, hoa hồng được ghi nhận",
-		Template: "✅ **Đơn đã duyệt** – {{chien_dich}}\nMã đơn: {{ma_don}}\nHoa hồng: **{{hoa_hong}}**", Vars: []notifyVar{varCampaign, varOrder, varMoney, varName, varBrand, varLink}},
+		Template: "✅ **Đơn đã duyệt** – {{chien_dich}}\nMã đơn: {{ma_don}}", Vars: []notifyVar{varCampaign, varOrder, varMoney, varName, varBrand, varLink}},
+	// Every status change of an order the member has, in the unit's own words (owner, 2026-10-26: "thông báo update
+	// đơn hàng liên tục … đơn đó chuyển trạng thái sẽ là gì").
+	{Key: "order_status", Group: "member", Label: "Đơn đổi trạng thái", When: "Đơn của thành viên chuyển sang trạng thái khác (mọi bước, theo trạng thái của đơn vị)",
+		Template: "🔄 **Đơn {{ma_don}}** – {{chien_dich}}\n{{trang_thai_cu}} → **{{trang_thai_moi}}**", Vars: []notifyVar{varCampaign, varOrder, {"trang_thai_cu", "Trạng thái trước"}, {"trang_thai_moi", "Trạng thái mới"}, varMoney, varName, varBrand, varLink}},
 	{Key: "order_cancelled", Group: "member", Label: "Đơn bị hủy / từ chối", When: "Đơn của thành viên bị hủy hoặc từ chối",
 		Template: "❌ **Đơn bị hủy** – {{chien_dich}}\nMã đơn: {{ma_don}}", Vars: []notifyVar{varCampaign, varOrder, varMoney, varName, varBrand, varLink}},
 	{Key: "payout_created", Group: "member", Label: "Chi trả hoa hồng", When: "Tạo lệnh thanh toán hoa hồng cho thành viên",
 		Template: "💸 **Thanh toán hoa hồng**\nSố tiền: **{{so_tien}}**\nTrạng thái: đang xử lý", Vars: []notifyVar{{"so_tien", "Số tiền"}, varName, varBrand, varLink}},
-	{Key: "wallet_credited", Group: "member", Label: "Hoa hồng vào số dư", When: "Admin tải file hoa hồng lên, số tiền vào số dư khả dụng của thành viên",
-		Template: "💰 **Hoa hồng kỳ {{ky}}**\nSố tiền: **{{so_tien}}** đã vào số dư khả dụng.\nVào HUB để rút tiền về tài khoản.", Vars: []notifyVar{{"ky", "Kỳ"}, {"so_tien", "Số tiền"}, varName, varBrand, varLink}},
+	{Key: "wallet_credited", Group: "member", Label: "Hoa hồng vào số dư", When: "Admin nạp hoa hồng (file hoặc trên web) vào số dư của thành viên, và khi hoa hồng tạm tính tới ngày cho rút",
+		Template: "💰 **Hoa hồng kỳ {{ky}}**\nSố tiền: **{{so_tien}}** {{trang_thai}}.", Vars: []notifyVar{{"ky", "Kỳ"}, {"so_tien", "Số tiền"}, {"trang_thai", "Rút được ngay / được rút từ ngày …"}, varName, varBrand, varLink}},
 	{Key: "withdraw_paid", Group: "member", Label: "Đã chuyển tiền rút", When: "Admin xác nhận đã chuyển khoản yêu cầu rút tiền",
 		Template: "✅ **Đã chuyển tiền**\nSố tiền: **{{so_tien}}**\nVề tài khoản: {{ngan_hang}}", Vars: []notifyVar{{"so_tien", "Số tiền"}, {"ngan_hang", "Tài khoản nhận"}, varName, varBrand, varLink}},
 	{Key: "withdraw_rejected", Group: "member", Label: "Yêu cầu rút tiền bị từ chối", When: "Admin từ chối yêu cầu rút tiền (tiền trả lại số dư)",
@@ -61,6 +65,10 @@ var notifyEvents = []notifyEvent{
 		Template: "⚠️ **Định danh cần làm lại**\nLý do: {{ly_do}}\nVui lòng vào hệ thống để định danh lại.", Vars: []notifyVar{{"ly_do", "Lý do"}, varName, varBrand, varLink}},
 	{Key: "kyc_requested", Group: "member", Label: "Yêu cầu định danh lại", When: "Admin / Sale Admin yêu cầu thành viên định danh lại",
 		Template: "🪪 **Yêu cầu định danh lại**\n{{ly_do}}\nLần tới vào hệ thống, bạn cần làm lại eKYC.", Vars: []notifyVar{{"ly_do", "Nội dung yêu cầu"}, varName, varBrand, varLink}},
+	{Key: "contract_request", Group: "member", Label: "Yêu cầu ký hợp đồng", When: "Admin yêu cầu thành viên ký (hoặc ký lại) hợp đồng dịch vụ",
+		Template: "✍️ **Yêu cầu ký hợp đồng dịch vụ**\nHợp đồng số {{so_hop_dong}}.\nVào {{thuong_hieu}} → Hợp đồng để xem và ký.", Vars: []notifyVar{{"so_hop_dong", "Số hợp đồng"}, varName, varBrand, varLink}},
+	{Key: "contract_approved", Group: "member", Label: "Hợp đồng được duyệt", When: "Công ty ký số và duyệt hợp đồng thành viên đã ký",
+		Template: "✅ **Hợp đồng đã được duyệt**\nHợp đồng {{so_hop_dong}} đã có chữ ký số của công ty.", Vars: []notifyVar{{"so_hop_dong", "Số hợp đồng"}, varName, varBrand, varLink}},
 	{Key: "join_approved", Group: "member", Label: "Được duyệt tham gia chiến dịch", When: "Thành viên được duyệt vào một chiến dịch",
 		Template: "📣 Bạn đã được duyệt tham gia **{{chien_dich}}**. Tạo link và bắt đầu ngay!", Vars: []notifyVar{varCampaign, varName, varBrand, varLink}},
 	{Key: "join_rejected", Group: "member", Label: "Bị từ chối tham gia chiến dịch", When: "Đăng ký tham gia chiến dịch bị từ chối",
@@ -75,18 +83,32 @@ var notifyEvents = []notifyEvent{
 		Template: "👋 Thành viên mới: **{{ten}}** ({{email}})", Roles: []string{"admin", "sale_admin"}, Vars: []notifyVar{varName, {"email", "Email"}, varBrand, varLink}},
 	{Key: "mgr_member_created", Group: "manager", Label: "Tài khoản mới được tạo", When: "Admin / Sale Admin tạo tài khoản thành viên (cả người chuyển từ hệ thống cũ)",
 		Template: "🆕 Tài khoản mới: **{{ten}}** ({{ma_nv}})\nEmail: {{email}}\nVai trò: {{vai_tro}}", Roles: []string{"admin", "sale_admin"}, Vars: []notifyVar{varName, {"ma_nv", "Mã NV"}, {"email", "Email"}, {"vai_tro", "Vai trò"}, varBrand, varLink}},
+	{Key: "mgr_contract_signed", Group: "manager", Label: "Thành viên đã ký hợp đồng", When: "Thành viên ký xong hợp đồng, chờ công ty ký số duyệt",
+		Template: "✍️ **{{ten}}** đã ký hợp đồng {{so_hop_dong}}\nChờ công ty ký số và duyệt.", Roles: []string{"admin"}, Vars: []notifyVar{varName, {"so_hop_dong", "Số hợp đồng"}, varBrand, varLink}},
 	{Key: "mgr_withdraw_request", Group: "manager", Label: "Yêu cầu rút tiền mới", When: "Thành viên bấm rút tiền",
 		Template: "🏧 **{{ten}}** yêu cầu rút **{{so_tien}}**\nVề: {{ngan_hang}}", Roles: []string{"admin"}, Vars: []notifyVar{varName, {"so_tien", "Số tiền"}, {"ngan_hang", "Tài khoản nhận"}, varBrand, varLink}},
+	{Key: "mgr_withdraw_cancelled", Group: "manager", Label: "Thành viên hủy yêu cầu rút tiền", When: "Thành viên tự hủy yêu cầu rút tiền đang chờ (kèm lý do)",
+		Template: "↩️ **{{ten}}** hủy yêu cầu rút **{{so_tien}}**\nLý do: {{ly_do}}", Roles: []string{"admin"}, Vars: []notifyVar{varName, {"so_tien", "Số tiền"}, {"ly_do", "Lý do"}, varBrand, varLink}},
 	{Key: "mgr_lost_order", Group: "manager", Label: "Báo mất đơn mới", When: "Có phiếu báo mất đơn mới",
 		Template: "📦 **Báo mất đơn** {{ma_phieu}}\nMã đơn: {{ma_don}}\nChiến dịch: {{chien_dich}}", Roles: []string{"admin", "sale_admin"}, Vars: []notifyVar{{"ma_phieu", "Mã phiếu"}, varOrder, varCampaign, varBrand, varLink}},
 	{Key: "mgr_order_new", Group: "manager", Label: "Đơn mới (cho quản lý)", When: "Có đơn mới của bất kỳ thành viên nào",
 		Template: "🛒 Đơn mới của **{{ten}}** – {{chien_dich}}\nMã đơn: {{ma_don}} · {{hoa_hong}}", Roles: []string{}, Vars: []notifyVar{varName, varCampaign, varOrder, varMoney, varBrand, varLink}},
+	// Storage (owner, 2026-10-22: "thông báo khi upload RustFS hoặc backup lỗi, tránh chỉ ghi log"): storage_alert.go.
+	{Key: "mgr_storage_alert", Group: "manager", Label: "Lỗi lưu trữ / sao lưu", When: "Sao lưu hằng đêm lỗi, file không lên được RustFS, hoặc ổ đĩa sắp đầy",
+		Template: "⚠️ **Lưu trữ HUB: {{loai}}**\n{{noi_dung}}", Roles: []string{"admin"}, Vars: []notifyVar{{"loai", "Loại sự cố"}, {"noi_dung", "Chi tiết"}, varBrand, varLink}},
 }
 
 const notifyKey = "zalo_notify"
 
+// legacyTemplates: earlier default texts; a saved rule still holding one gets the current default (2026-10-23: the
+// commission notice no longer says "rút được" for a credit held until its release date).
+var legacyTemplates = map[string]string{
+	"wallet_credited": "💰 **Hoa hồng kỳ {{ky}}**\nSố tiền: **{{so_tien}}** đã vào số dư khả dụng.\nVào HUB để rút tiền về tài khoản.",
+}
+
 type notifyRule struct {
 	Enabled  bool     `json:"enabled"`
+	Title    string   `json:"title,omitempty"` // heading in the app / phone notification; empty = the event's label
 	Template string   `json:"template"`
 	Roles    []string `json:"roles"`
 }
@@ -112,7 +134,7 @@ func (s *Server) notifyRules(ctx context.Context, tenant uuid.UUID) map[string]n
 		if !ok {
 			r = notifyRule{Enabled: e.Key != "mgr_order_new", Template: e.Template, Roles: e.Roles}
 		}
-		if strings.TrimSpace(r.Template) == "" {
+		if strings.TrimSpace(r.Template) == "" || legacyTemplates[e.Key] == r.Template {
 			r.Template = e.Template
 		}
 		if r.Roles == nil {
@@ -138,7 +160,7 @@ func (s *Server) notifyUsers(tenant uuid.UUID, key string, users []uuid.UUID, va
 		defer s.notifyWG.Done()
 		ctx := context.Background()
 		rule, ok := s.notifyRules(ctx, tenant)[key]
-		if !ok || !rule.Enabled || s.zaloBotConfig(ctx).Token == "" {
+		if !ok || !rule.Enabled {
 			return
 		}
 		if vars == nil {
@@ -148,13 +170,22 @@ func (s *Server) notifyUsers(tenant uuid.UUID, key string, users []uuid.UUID, va
 			vars["thuong_hieu"] = s.loadAppearance(ctx).ProductName
 		}
 		text := renderNotify(rule.Template, vars)
+		ev, _ := notifyEventByKey(key)
+		zalo := s.zaloBotConfig(ctx).Token != ""
 		sent := map[uuid.UUID]bool{}
 		for _, u := range users {
 			if u == uuid.Nil || sent[u] {
 				continue
 			}
 			sent[u] = true
-			s.zaloBotNotifyMarkdown(ctx, u, text)
+			// In the app (inbox + phone notification) for everyone; on Zalo for those who linked it.
+			if t := strings.TrimSpace(renderNotify(rule.Title, vars)); t != "" {
+				ev.Label = t // the owner's own heading
+			}
+			s.deliverInbox(ctx, tenant, u, key, ev, text, vars["link"])
+			if zalo {
+				s.zaloBotNotifyMarkdown(ctx, u, text)
+			}
 		}
 	}()
 }
@@ -264,6 +295,7 @@ func (s *Server) getNotifySettings(w http.ResponseWriter, r *http.Request) {
 		Default  string    `json:"default_template"`
 		Vars     []varView `json:"vars"`
 		Enabled  bool      `json:"enabled"`
+		Title    string    `json:"title"`
 		Template string    `json:"template"`
 		Roles    []string  `json:"roles"`
 	}
@@ -274,7 +306,7 @@ func (s *Server) getNotifySettings(w http.ResponseWriter, r *http.Request) {
 			v.Vars = append(v.Vars, varView{x.Key, x.Label})
 		}
 		rule := rules[e.Key]
-		v.Enabled, v.Template, v.Roles = rule.Enabled, rule.Template, rule.Roles
+		v.Enabled, v.Title, v.Template, v.Roles = rule.Enabled, rule.Title, rule.Template, rule.Roles
 		out = append(out, v)
 	}
 	roles := []map[string]string{}
@@ -306,6 +338,11 @@ func (s *Server) putNotifySettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		rule.Template = strings.TrimSpace(rule.Template)
+		rule.Title = strings.TrimSpace(rule.Title)
+		if len([]rune(rule.Title)) > 120 {
+			badRequest(w, r, "Tiêu đề tối đa 120 ký tự")
+			return
+		}
 		if len([]rune(rule.Template)) > 1500 {
 			badRequest(w, r, "nội dung thông báo tối đa 1500 ký tự")
 			return

@@ -41,6 +41,8 @@ type appearanceRow struct {
 	Accent       string `json:"accent"`
 	// Logo sizes (owner, 2026-09-30), percent of the logo cell; kept in SQLite with the other small settings.
 	LogoSizes *logoSizes `json:"logo_sizes,omitempty"`
+	// The installed phone app: icon, launch screen, name under the icon (pwa.go).
+	App *pwaApp `json:"app,omitempty"`
 }
 
 type logoSizes struct {
@@ -68,7 +70,7 @@ func (s *Server) logoSizes(ctx context.Context) logoSizes {
 func defaultAppearance() appearanceRow {
 	return appearanceRow{
 		UI: "astra", Mode: "dark",
-		ProductName: "3RDVN HUB", BrowserTitle: "3RDVN HUB", SidebarTitle: "3RDVN HUB",
+		ProductName: "3RDHub Vietnam", BrowserTitle: "3RDHub Vietnam", SidebarTitle: "3RDHub Vietnam",
 	}
 }
 
@@ -106,6 +108,8 @@ func (s *Server) loadAppearance(ctx context.Context) appearanceRow {
 	}
 	sizes := s.logoSizes(ctx)
 	row.LogoSizes = &sizes
+	app := s.pwaApp(ctx)
+	row.App = &app
 	return row
 }
 
@@ -186,6 +190,10 @@ func (s *Server) putAppearance(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if err := s.applyPwaSettings(r.Context(), body.App); err != nil {
+		platformhttp.WriteError(w, r, http.StatusBadRequest, "validation", err.Error())
+		return
+	}
 	if err := s.auditTenant(r, "appearance.update", next.UI); err != nil {
 		writeInternal(w, r, err)
 		return
@@ -260,15 +268,15 @@ func (s *Server) uploadBrandAsset(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, r, err)
 		return
 	}
-	dest := filepath.Join(dir, name)
-	if err := os.WriteFile(dest, buf, 0o640); err != nil {
+	_ = dir
+	if err := s.putFile(r.Context(), areaBrand, name, buf, 0o640); err != nil {
 		writeInternal(w, r, err)
 		return
 	}
 	url := "/api/v1/brand-assets/" + name
 	q := `UPDATE install_appearance SET ` + column + ` = $1, updated_at = now() WHERE id = true`
 	if _, err := s.pool.Exec(r.Context(), q, url); err != nil {
-		_ = os.Remove(dest)
+		s.deleteFile(r.Context(), areaBrand, name)
 		writeInternal(w, r, err)
 		return
 	}
@@ -297,23 +305,14 @@ func (s *Server) getBrandAsset(w http.ResponseWriter, r *http.Request) {
 		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", "not found")
 		return
 	}
-	path := filepath.Join(s.brandDir(), filepath.Base(name))
-	f, err := os.Open(path)
-	if err != nil {
-		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", "not found")
-		return
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", "not found")
-		return
-	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	// Every upload gets a new random name, so a URL never changes content: browsers and the Cloudflare edge
 	// may keep it for a year.
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	http.ServeContent(w, r, name, info.ModTime(), f)
+	if !s.serveFile(w, r, areaBrand, name) {
+		w.Header().Del("Cache-Control")
+		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", "not found")
+	}
 }
 
 func assetNameOK(name string) bool {

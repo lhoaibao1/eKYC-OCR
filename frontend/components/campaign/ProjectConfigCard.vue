@@ -63,8 +63,7 @@ async function runNow() {
       </div>
     </header>
 
-    <p v-if="query.isPending.value" class="pcf__muted">Đang tải…</p>
-    <p v-else-if="query.data.value?.data.error" class="pcf__error" role="alert">File cấu hình bị lỗi nên chưa được áp dụng: {{ query.data.value.data.error }}</p>
+    <p v-if="query.data.value?.data.error" class="pcf__error" role="alert">File cấu hình bị lỗi nên chưa được áp dụng: {{ query.data.value.data.error }}</p>
     <div v-else-if="!cfg" class="pcf__empty">
       <b>Dự án chưa có file cấu hình.</b>
       <p>Gửi tài liệu API / postback của đối tác để viết file <code>config/projects/&lt;MÃ&gt;.json</code> cho dự án này. Chưa có file thì dự án chưa nhận dữ liệu tự động.</p>
@@ -75,7 +74,7 @@ async function runNow() {
       <dl class="pcf__dl">
         <div><dt>Mã chiến dịch</dt><dd><code>{{ cfg.code }}</code></dd></div>
         <div><dt>Đối tác</dt><dd>{{ cfg.partner || "—" }}</dd></div>
-        <div><dt>Báo cáo</dt><dd>{{ cfg.report === "deeplink" ? "Lead & Deeplink (tách riêng)" : "Đơn hàng / Lead" }}</dd></div>
+        <div><dt>Báo cáo</dt><dd>{{ cfg.report === "deeplink" ? "Lead FE Credit (tách riêng)" : "Đơn hàng / Lead" }}</dd></div>
         <div class="pcf__wide"><dt>Theo tài liệu</dt><dd>{{ cfg.document || "—" }}</dd></div>
       </dl>
 
@@ -92,7 +91,7 @@ async function runNow() {
       <h3>Đồng bộ API</h3>
       <template v-if="cfg.sync">
         <dl class="pcf__dl">
-          <div><dt>Trạng thái</dt><dd><b :class="cfg.sync.enabled ? 'pcf__on' : 'pcf__off'">{{ cfg.sync.enabled ? "Bật — 30 phút một lần" : "Tắt" }}</b></dd></div>
+          <div><dt>Trạng thái</dt><dd><b :class="cfg.sync.enabled ? 'pcf__on' : 'pcf__off'">{{ cfg.sync.enabled ? "Bật — khoảng 2–3 phút một lần" : "Tắt" }}</b></dd></div>
           <div><dt>Nguồn</dt><dd>{{ sourceLabel(cfg.sync.source) }}</dd></div>
           <div v-if="cfg.sync.merchant"><dt>Merchant</dt><dd><code>{{ cfg.sync.merchant }}</code></dd></div>
           <div v-if="cfg.sync.since"><dt>Lấy từ ngày</dt><dd>{{ cfg.sync.since }}{{ cfg.sync.until ? ` đến ${cfg.sync.until}` : "" }}</dd></div>
@@ -105,7 +104,8 @@ async function runNow() {
         </dl>
         <div class="pcf__run">
           <span>Lần chạy gần nhất: <b>{{ lastRun }}</b><template v-if="sync.data.value?.data.config.last_note"> — {{ sync.data.value.data.config.last_note }}</template></span>
-          <Button v-if="cfg.sync.enabled" type="button" variant="outline" :disabled="running" @click="runNow"><RefreshCw :size="14" /> {{ running ? "Đang đồng bộ…" : "Đồng bộ ngay" }}</Button>
+          <NuxtLink :to="{ path: '/partner/projects/tools/api-test', query: { project: projectId } }" class="pcf__test">Test API (chỉ đọc)</NuxtLink>
+          <Button v-if="cfg.sync.enabled" type="button" variant="outline" :disabled="running" @click="runNow"><RefreshCw :size="14" /> {{ "Đồng bộ ngay" }}</Button>
         </div>
       </template>
       <p v-else class="pcf__muted">Không đồng bộ qua API.</p>
@@ -151,6 +151,7 @@ async function runNow() {
 .pcf__note { margin: 0; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, #b45309 10%, transparent); font-size: .88rem; }
 .pcf__on { color: #15803d; } .pcf__off { color: #b45309; }
 .pcf__chip { display: inline-flex; gap: 4px; align-items: center; margin: 0 6px 4px 0; }
+.pcf__test { margin-left: auto; font-weight: 600; color: var(--hub-accent, #6d4aff); text-decoration: none; }
 .pcf__run { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--hub-accent, #6d4aff) 5%, transparent); font-size: .86rem; }
 .pcf__raw summary { cursor: pointer; font-size: .88rem; font-weight: 600; }
 .pcf__raw pre { margin: 8px 0 0; padding: 12px; max-height: 420px; overflow: auto; border-radius: 10px; background: color-mix(in srgb, currentColor 5%, transparent); font-size: .78rem; }

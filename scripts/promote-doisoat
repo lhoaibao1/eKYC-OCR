@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# "App Đối soát → Áp dụng cho Prod" on Phát hành (backend/server/release_console.go): the exact build the Đối soát
+# app's UAT runs — its API binary and web — replaces its Prod, which restarts and must answer; if it does not, the
+# previous Prod build is put back. HUB is not touched. Notes: /opt/3rdvn-doisoat/promote-notes.json
+# {"version","notes":[…]}; history in /opt/3rdvn-doisoat/release.json. Log: /opt/3rdvn-doisoat/promote.log.
+set -euo pipefail
+D=/opt/3rdvn-doisoat
+exec >> "$D/promote.log" 2>&1
+NOTES="$D/promote-notes.json"
+[ -f "$NOTES" ] || { echo "LỖI: chưa có nội dung cập nhật"; exit 1; }
+[ -x "$D/uat/bin/api" ] && [ -d "$D/uat/web" ] || { echo "LỖI: UAT Đối soát chưa có bản dựng"; exit 1; }
+BUILD=$(cat "$D/uat/.version" 2>/dev/null || echo "?")
+VERSION=$(python3 -c "import json;print(json.load(open('$NOTES'))['version'])")
+echo "$(date '+%F %T') áp dụng bản Đối soát ${BUILD:0:8} cho Prod — phiên bản $VERSION (bởi ${HUB_BY:-?})"
+healthy() {
+  for _ in $(seq 1 40); do
+    [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3450/healthz || true)" = 200 ] && [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3460/ || true)" = 200 ] && return 0
+    sleep 1
+  done
+  return 1
+}
+echo "- giữ bản Prod hiện tại để quay lại nếu lỗi"
+rm -rf "$D/rollback" && mkdir -p "$D/rollback"
+[ -x "$D/prod/bin/api" ] && cp "$D/prod/bin/api" "$D/rollback/api"
+[ -d "$D/prod/web" ] && rsync -a --delete "$D/prod/web/" "$D/rollback/web/"
+echo "- chép bản UAT Đối soát sang Prod"
+cp "$D/uat/bin/api" "$D/prod/bin/api.new" && mv "$D/prod/bin/api.new" "$D/prod/bin/api"
+mkdir -p "$D/prod/web" && rsync -a --delete "$D/uat/web/" "$D/prod/web/"
+systemctl enable --quiet 3rdvn-doisoat-api.service 3rdvn-doisoat-web.service
+systemctl restart 3rdvn-doisoat-api.service 3rdvn-doisoat-web.service
+if healthy; then
+  python3 - "$D/release.json" "$NOTES" "$BUILD" <<'PY'
+import json, os, sys, datetime
+path, notes, build = sys.argv[1], json.load(open(sys.argv[2])), sys.argv[3]
+rel = json.load(open(path)) if os.path.exists(path) else {}
+prev = rel.get("prod") or {}
+hist = ([{k: prev[k] for k in ("version", "date", "notes", "build") if k in prev}] if prev.get("version") else []) + rel.get("history", [])
+rel["prod"] = {"version": notes["version"], "date": datetime.date.today().isoformat(), "notes": notes["notes"], "build": build}
+rel["history"] = hist[:30]
+json.dump(rel, open(path + ".tmp", "w"), ensure_ascii=False, indent=2)
+os.replace(path + ".tmp", path)
+PY
+  rm -f "$NOTES"
+  echo "done $(date -Iseconds) — Đối soát Prod đang chạy $VERSION"
+else
+  echo "LỖI: Đối soát Prod không trả lời — đang quay lại bản cũ"
+  if [ -x "$D/rollback/api" ]; then cp "$D/rollback/api" "$D/prod/bin/api"; rsync -a --delete "$D/rollback/web/" "$D/prod/web/"; systemctl restart 3rdvn-doisoat-api.service 3rdvn-doisoat-web.service; healthy && echo "Đã quay lại bản cũ." || echo "LỖI NẶNG: Đối soát Prod vẫn không trả lời"; fi
+  exit 1
+fi

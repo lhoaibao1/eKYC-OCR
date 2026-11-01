@@ -47,7 +47,7 @@ async function submit() {
       <Field label="Mật khẩu hiện tại"><Input v-model="password" type="password" autocomplete="current-password" /></Field>
       <p class="ec-muted">Sau khi xác nhận, bạn đăng nhập bằng email mới, kể cả bằng nút Microsoft hoặc Google nếu email đó là tài khoản của họ. Hồ sơ thành viên đi kèm cũng đổi theo.</p>
       <Alert v-if="error" tone="danger" :title="error" />
-      <Button type="submit" :disabled="busy">{{ busy ? "Đang gửi…" : "Gửi link xác nhận" }}</Button>
+      <Button type="submit" :disabled="busy">{{ "Gửi link xác nhận" }}</Button>
     </form>
   </FormDialog>
 </template>

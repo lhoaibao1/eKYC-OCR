@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Build the working tree as the Đối soát app and put it on its UAT (doisoat.3rdvn.io.vn/uat — owner, 2026-10-31:
+# Đối soát is released apart from HUB). Only the Đối soát app's UAT changes: HUB UAT and Prod are not touched.
+# Prod changes only through scripts/promote-doisoat (Phát hành → App Đối soát → Áp dụng cho Prod).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+D=/opt/3rdvn-doisoat/uat
+scripts/heavy go build -o "$D/bin/api.new" ./backend/cmd/api
+rm -rf "$D/web.new"
+(cd frontend && HUB_OUTPUT_DIR="$D/web.new" ../scripts/heavy npm run build)
+rm -rf "$D/web.old"
+[ -d "$D/web" ] && mv "$D/web" "$D/web.old"
+mv "$D/web.new" "$D/web"
+mv "$D/bin/api.new" "$D/bin/api"
+systemctl enable --quiet 3rdvn-doisoat-uat-api.service 3rdvn-doisoat-uat-web.service
+systemctl restart 3rdvn-doisoat-uat-api.service 3rdvn-doisoat-uat-web.service
+for _ in $(seq 1 40); do
+  a=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3451/healthz || true)
+  w=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3461/ || true)
+  [ "$a" = 200 ] && [ "$w" = 200 ] && break
+  sleep 1
+done
+echo "doisoat uat api=$a web=$w"
+[ "$a" = 200 ] && [ "$w" = 200 ] || exit 1
+BUILD=$(curl -s http://127.0.0.1:3461/app-version | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).build))')
+echo "$BUILD" > "$D/.version"
+PRODV=$(python3 -c "import json;print(json.load(open('/opt/3rdvn-doisoat/release.json')).get('prod',{}).get('version','1.0.0'))" 2>/dev/null || echo 1.0.0)
+VER=$(scripts/uat-release-note "$D/release-uat.json" "$BUILD" "$PRODV" /opt/3rdvn-doisoat/uat-notes.json)
+echo "Đối soát UAT now runs $VER (build ${BUILD:0:8}) — test on https://doisoat.3rdvn.io.vn/uat, then Phát hành → App Đối soát → Áp dụng cho Prod"

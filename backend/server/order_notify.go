@@ -20,6 +20,8 @@ import (
 //	new order (pending / hold / approved)  → the member: "Có đơn hàng mới" / "Đơn được duyệt"; managers: "Đơn mới"
 //	becomes approved                        → the member: "Đơn được duyệt"
 //	becomes rejected / cancelled            → the member: "Đơn bị hủy / từ chối"
+//	any other status change (the unit's own → the member: "Đơn đổi trạng thái" (old → new, in the unit's words)
+//	statuses, e.g. Chờ xử lý → Chờ giải ngân)
 //	assigned to a member later              → the member, as if new
 //
 // Orders that arrive already rejected (most FE leads) are not announced. Manager messages go only to people whose data
@@ -27,13 +29,24 @@ import (
 
 const orderNotifyEvery = 20 * time.Second
 
+// bizSQL: the unit's own status of an order (metadata params._biz_status), ” when it has none.
+const bizSQL = `CASE WHEN c.metadata ~ '^\s*\{' THEN coalesce(c.metadata::jsonb #>> '{params,_biz_status}', '') ELSE '' END`
+
 func (s *Server) ensureOrderNotices(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS conversion_notices (
+	if _, err := s.pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS conversion_notices (
   conversion_id uuid PRIMARY KEY REFERENCES conversions(id) ON DELETE CASCADE,
   tenant_id uuid NOT NULL,
   status text NOT NULL,
   publisher_id uuid,
-  noticed_at timestamptz NOT NULL DEFAULT now())`)
+  noticed_at timestamptz NOT NULL DEFAULT now())`); err != nil {
+		return err
+	}
+	// The unit's own status, remembered too (2026-10-26). Orders already told get theirs filled in now, so turning
+	// this on announces nothing old.
+	if _, err := s.pool.Exec(ctx, `ALTER TABLE conversion_notices ADD COLUMN IF NOT EXISTS biz text`); err != nil {
+		return err
+	}
+	_, err := s.pool.Exec(ctx, `UPDATE conversion_notices n SET biz = `+bizSQL+` FROM conversions c WHERE c.id = n.conversion_id AND n.biz IS NULL`)
 	return err
 }
 
@@ -79,6 +92,7 @@ type orderChange struct {
 	known                 bool
 	prevStatus            string
 	prevPublisher         pgtype.UUID
+	biz, prevBiz          string
 }
 
 // noticeOrders tells what changed since the last look; it returns how many orders it looked at.
@@ -89,14 +103,15 @@ func (s *Server) noticeOrders(ctx context.Context, tenant uuid.UUID) (int, error
 		return 0, err
 	}
 	if !seeded {
-		_, err := s.pool.Exec(ctx, `INSERT INTO conversion_notices (conversion_id, tenant_id, status, publisher_id)
-SELECT id, tenant_id, status, publisher_id FROM conversions WHERE tenant_id = $1 ON CONFLICT DO NOTHING`, tenant)
+		_, err := s.pool.Exec(ctx, `INSERT INTO conversion_notices (conversion_id, tenant_id, status, publisher_id, biz)
+SELECT c.id, c.tenant_id, c.status, c.publisher_id, `+bizSQL+` FROM conversions c WHERE c.tenant_id = $1 ON CONFLICT DO NOTHING`, tenant)
 		return 0, err
 	}
 	rows, err := s.pool.Query(ctx, `SELECT c.id, c.campaign_id, c.project_id, c.publisher_id, c.status, c.external_order_id, c.publisher_commission,
-  n.conversion_id IS NOT NULL, coalesce(n.status, ''), n.publisher_id
+  n.conversion_id IS NOT NULL, coalesce(n.status, ''), n.publisher_id, `+bizSQL+`, coalesce(n.biz, '')
 FROM conversions c LEFT JOIN conversion_notices n ON n.conversion_id = c.id
-WHERE c.tenant_id = $1 AND (n.conversion_id IS NULL OR n.status <> c.status OR n.publisher_id IS DISTINCT FROM c.publisher_id)
+WHERE c.tenant_id = $1 AND (n.conversion_id IS NULL OR n.status <> c.status OR n.publisher_id IS DISTINCT FROM c.publisher_id
+  OR coalesce(n.biz, '') <> `+bizSQL+`)
 ORDER BY c.created_at LIMIT 300`, tenant)
 	if err != nil {
 		return 0, err
@@ -104,7 +119,7 @@ ORDER BY c.created_at LIMIT 300`, tenant)
 	var changes []orderChange
 	for rows.Next() {
 		var c orderChange
-		if err := rows.Scan(&c.id, &c.campaign, &c.project, &c.publisher, &c.status, &c.order, &c.commission, &c.known, &c.prevStatus, &c.prevPublisher); err != nil {
+		if err := rows.Scan(&c.id, &c.campaign, &c.project, &c.publisher, &c.status, &c.order, &c.commission, &c.known, &c.prevStatus, &c.prevPublisher, &c.biz, &c.prevBiz); err != nil {
 			rows.Close()
 			return 0, err
 		}
@@ -116,10 +131,11 @@ ORDER BY c.created_at LIMIT 300`, tenant)
 	}
 	base := s.publicBase(ctx)
 	managers := s.orderManagers(ctx, tenant)
+	labels := s.orderStatusLabels(ctx, tenant)
 	for _, c := range changes {
-		s.tellOrder(ctx, tenant, c, base, managers)
-		if _, err := s.pool.Exec(ctx, `INSERT INTO conversion_notices (conversion_id, tenant_id, status, publisher_id) VALUES ($1, $2, $3, $4)
-ON CONFLICT (conversion_id) DO UPDATE SET status = excluded.status, publisher_id = excluded.publisher_id, noticed_at = now()`, c.id, tenant, c.status, c.publisher); err != nil {
+		s.tellOrder(ctx, tenant, c, base, managers, labels)
+		if _, err := s.pool.Exec(ctx, `INSERT INTO conversion_notices (conversion_id, tenant_id, status, publisher_id, biz) VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (conversion_id) DO UPDATE SET status = excluded.status, publisher_id = excluded.publisher_id, biz = excluded.biz, noticed_at = now()`, c.id, tenant, c.status, c.publisher, c.biz); err != nil {
 			return 0, err
 		}
 	}
@@ -141,13 +157,38 @@ func orderEvents(c orderChange) (member string, managers bool) {
 			member = "order_approved"
 		case ended && c.known && !newForMember && c.prevStatus != c.status:
 			member = "order_cancelled"
+		case c.known && !newForMember && (c.prevStatus != c.status || c.prevBiz != c.biz):
+			member = "order_status"
 		}
 	}
 	return member, !c.known && (open || approved)
 }
 
-func (s *Server) tellOrder(ctx context.Context, tenant uuid.UUID, c orderChange, base string, managers []orderManager) {
+// orderStatusLabels: the unit's status keys → their names, plus the plain money states.
+func (s *Server) orderStatusLabels(ctx context.Context, tenant uuid.UUID) map[string]string {
+	out := map[string]string{"pending": "Chờ duyệt", "hold": "Tạm giữ", "approved": "Đã duyệt", "paid": "Đã thanh toán", "rejected": "Từ chối", "cancelled": "Đã hủy"}
+	for _, st := range s.orderStatuses(ctx, tenant) {
+		out[st.Key] = st.Label
+	}
+	return out
+}
+
+func statusName(labels map[string]string, biz, base string) string {
+	if biz != "" && labels[biz] != "" {
+		return labels[biz]
+	}
+	if labels[base] != "" {
+		return labels[base]
+	}
+	return base
+}
+
+func (s *Server) tellOrder(ctx context.Context, tenant uuid.UUID, c orderChange, base string, managers []orderManager, labels map[string]string) {
 	memberKey, toManagers := orderEvents(c)
+	from, to := statusName(labels, c.prevBiz, c.prevStatus), statusName(labels, c.biz, c.status)
+	if memberKey == "order_status" && from == to {
+		memberKey = "" // nothing a person would see as a change
+	}
 	if memberKey == "" && !toManagers {
 		return
 	}
@@ -161,7 +202,8 @@ func (s *Server) tellOrder(ctx context.Context, tenant uuid.UUID, c orderChange,
 		}
 	}
 	vars := func() map[string]string {
-		return map[string]string{"chien_dich": s.campaignLabel(ctx, tenant, c.campaign), "ma_don": c.order, "hoa_hong": vnd(c.commission), "ten": name, "link": base + "/report/orders"}
+		return map[string]string{"chien_dich": s.campaignLabel(ctx, tenant, c.campaign), "ma_don": c.order, "hoa_hong": vnd(c.commission), "ten": name, "link": base + "/report/orders",
+			"trang_thai_cu": from, "trang_thai_moi": to}
 	}
 	if memberKey != "" && user != uuid.Nil {
 		s.notifyUsers(tenant, memberKey, []uuid.UUID{user}, vars())

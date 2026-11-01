@@ -32,7 +32,7 @@ const accountOptions = [
   { value: "email", label: "Email" },
   { value: "app", label: "Chỉ tên ứng dụng" },
 ]
-const shownIssuer = computed(() => issuer.value.trim() || query.data.value?.data.default_issuer || "3RDVN HUB")
+const shownIssuer = computed(() => issuer.value.trim() || query.data.value?.data.default_issuer || "3RDHub Vietnam")
 const shownAccount = computed(() => ({ name: "Nguyễn Văn A", code: "RD26001", email: "nguyenvana@3rd-vn.io.vn", app: shownIssuer.value } as Record<string, string>)[account.value])
 const changed = computed(() => {
   const d = query.data.value?.data
@@ -57,14 +57,17 @@ async function save() {
     saving.value = false
   }
 }
+const phone = usePhone() // concept M8 (2026-10-11)
 </script>
 <template>
-  <div class="grid gap-4">
-    <PageHeader eyebrow="Hệ thống" title="Bảo mật đăng nhập" :description="manage ? 'Xác thực 2 lớp và thời hạn đăng nhập.' : 'Thiết lập xác thực 2 lớp cho tài khoản của bạn.'" />
+  <div :class="phone ? 'mx-page' : 'grid gap-4'">
+    <MxHero v-if="phone" title="Bảo mật 2 lớp" sub="Mã 6 số từ ứng dụng xác thực" fallback="/account" />
+    <PageHeader v-else eyebrow="Hệ thống" title="Bảo mật đăng nhập" :description="manage ? 'Xác thực 2 lớp và thời hạn đăng nhập.' : 'Thiết lập xác thực 2 lớp cho tài khoản của bạn.'" />
+    <div :class="phone ? 'mx-body' : 'contents'">
 
     <p v-if="route.query.required" class="sc-required" role="alert">Đơn vị yêu cầu xác thực 2 lớp. Hãy thiết lập bên dưới để tiếp tục sử dụng.</p>
 
-    <section v-if="manage" class="nova-card sc">
+    <section v-if="manage" :class="phone ? 'mx-card sc' : 'nova-card sc'">
       <h2><ShieldCheck :size="18" /> Xác thực 2 lớp (cho cả đơn vị)</h2>
       <p class="sc-hint">Ngoài mật khẩu, đăng nhập cần thêm mã 6 số từ ứng dụng trên điện thoại (Google Authenticator, Microsoft Authenticator, Authy…). Không cần cấu hình gì thêm trên máy chủ, cũng không tốn phí SMS.</p>
       <label v-for="m in modes" :key="m.value" class="sc-mode" :class="{ 'is-on': mode === m.value }">
@@ -74,7 +77,7 @@ async function save() {
       <div class="sc-label">
         <h3>Hiển thị trong ứng dụng xác thực</h3>
         <div class="sc-label__grid">
-          <Field label="Tên ứng dụng"><Input v-model="issuer" maxlength="40" :placeholder="query.data.value?.data.default_issuer || '3RDVN HUB'" :disabled="!manage" /></Field>
+          <Field label="Tên ứng dụng"><Input v-model="issuer" maxlength="40" :placeholder="query.data.value?.data.default_issuer || '3RDHub Vietnam'" :disabled="!manage" /></Field>
           <Field label="Dòng tài khoản"><Select v-model="account" :options="accountOptions" placeholder="" :disabled="!manage" /></Field>
         </div>
         <div class="sc-otp" aria-label="Xem trước trong Google Authenticator">
@@ -101,10 +104,12 @@ async function save() {
     <p v-else class="sc-hint">Xác thực 2 lớp đang tắt nên chưa có gì để thiết lập.</p>
 
     <SessionSettingsCard v-if="manage" />
+    </div>
   </div>
 </template>
 <style scoped>
 .sc { display: grid; gap: 10px; }
+.contents { display: contents; }
 .sc h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 1rem; font-weight: 600; }
 .sc-hint { margin: 0; font-size: .88rem; color: var(--hub-muted, var(--color-body-subtle)); }
 .sc-required { margin: 0; padding: 10px 12px; border-radius: 10px; background: rgba(217, 119, 6, .1); color: #b45309; font-size: .9rem; }

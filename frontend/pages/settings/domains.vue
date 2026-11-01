@@ -71,13 +71,14 @@ const result = (h: string) => checks.value[clean(h)]
 </script>
 <template>
   <div class="dmp">
+    <PhoneHead title="Tên miền" />
     <div class="dmp__top">
       <div>
         <NuxtLink to="/setting" class="dmp__back">← Cài đặt</NuxtLink>
         <h1>Tên miền</h1>
         <p>Domain cho link Publisher, cho đối tác báo đơn / gọi API, và một nhóm để dành. Chưa đặt domain nào thì hệ thống dùng <b>{{ appHost }}</b>.</p>
       </div>
-      <Button type="button" :disabled="!dirty || saving" @click="save"><Save :size="15" /> {{ saving ? "Đang lưu…" : "Lưu" }}</Button>
+      <Button type="button" :disabled="!dirty || saving" @click="save"><Save :size="15" /> {{ "Lưu" }}</Button>
     </div>
 
     <section v-for="k in kinds" :key="k.key" class="nova-card dmp__card">

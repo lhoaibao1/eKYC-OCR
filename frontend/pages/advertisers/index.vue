@@ -19,7 +19,7 @@ const formError = ref("")
 // Extra columns an admin can switch on in "Cột" (hidden until chosen).
 const text = (v: unknown) => (v === undefined || v === null || v === "" ? "—" : String(v))
 const vnDate = (v: unknown) => (v ? new Intl.DateTimeFormat("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(String(v))) : "—")
-const authLabel: Record<string, string> = { "query:token": "?token=", "query:api-key": "?api-key=", "header:x-api-key": "x-api-key", "header:authorization-token": "Authorization: Token", "header:authorization-bearer": "Authorization: Bearer", unknown: "Chưa rõ" }
+const authLabel: Record<string, string> = { "query:token": "?token=", "query:token_private": "?token_private=", "query:api-key": "?api-key=", "header:x-api-key": "x-api-key", "header:authorization-token": "Authorization: Token", "header:authorization-bearer": "Authorization: Bearer", unknown: "Chưa rõ" }
 const opt = (id: string, header: string, accessorFn: (r: Record<string, unknown>) => unknown) => ({ id, header, accessorFn, meta: { optional: true } })
 const optionalColumns = [
   opt("company_name", "Tên công ty", (r) => text(r.company_name)),

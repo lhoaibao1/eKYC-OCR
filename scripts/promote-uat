@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# "Áp dụng cho Prod" (pressed by an Admin on UAT, backend/server/uat.go; runs as its own systemd unit): the exact
+# build UAT runs — API binary and web output — replaces Prod's, Prod restarts and must answer; if it does not, the
+# previous Prod build is put back. Log: /opt/3rdvn-uat/data/promote.log (shown on the UAT page).
+set -euo pipefail
+REPO=/opt/3rdvn-affiliate-saas
+UAT=/opt/3rdvn-uat
+BACK="$UAT/rollback"
+exec >> "$UAT/data/promote.log" 2>&1
+NOTES="$UAT/data/promote-notes.json"
+BUILD=$(cat "$UAT/.version")
+[ -f "$NOTES" ] || { echo "LỖI: chưa có nội dung cập nhật"; exit 1; }
+VERSION=$(python3 -c "import json;d=json.load(open('$NOTES'));print(' và '.join(({'desktop':'Desktop','mobile':'PWA'}[t])+' '+d[t]['version'] for t in d['targets']))")
+TARGETS=$(python3 -c "import json;print(' '.join(json.load(open('$NOTES'))['targets']))")
+echo "$(date '+%F %T') áp dụng bản dựng ${BUILD:0:8} cho Prod — $VERSION (bởi ${HUB_BY:-?})"
+# Desktop and PWA are separate web builds (owner, 2026-10-26): desktop = frontend/.output (:3420), phones =
+# /opt/3rdvn-prod-mobile/web (:3422). The API is shared and goes with either.
+slot() { [ "$1" = desktop ] && echo "$REPO/frontend/.output" || echo "/opt/3rdvn-prod-mobile/web"; }
+unit() { [ "$1" = desktop ] && echo 3rdvn-hub-nuxt.service || echo 3rdvn-hub-nuxt-mobile.service; }
+port() { [ "$1" = desktop ] && echo 3420 || echo 3422; }
+healthy() {
+  for _ in $(seq 1 40); do
+    ok=1
+    [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3410/healthz || true)" = 200 ] || ok=0
+    for t in $TARGETS; do [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:$(port $t)/ || true)" = 200 ] || ok=0; done
+    [ $ok = 1 ] && return 0
+    sleep 1
+  done
+  return 1
+}
+echo "- giữ bản Prod hiện tại để quay lại nếu lỗi"
+rm -rf "$BACK" && mkdir -p "$BACK"
+cp "$REPO/bin/api" "$BACK/api"
+for t in $TARGETS; do rsync -a --delete "$(slot $t)/" "$BACK/web-$t/"; done
+echo "- chép bản dựng UAT sang Prod ($TARGETS)"
+mkdir -p /var/www/hub-nuxt-assets/_nuxt
+cp -r "$UAT/web/public/_nuxt/." /var/www/hub-nuxt-assets/_nuxt/
+chmod -R a+rX /var/www/hub-nuxt-assets
+for t in $TARGETS; do rsync -a --delete "$UAT/web/" "$(slot $t)/"; done
+RESTART=""
+for t in $TARGETS; do RESTART="$RESTART $(unit $t)"; done
+if ! cmp -s "$UAT/bin/api" "$REPO/bin/api"; then
+  cp "$UAT/bin/api" "$REPO/bin/api.new" && mv "$REPO/bin/api.new" "$REPO/bin/api"
+  RESTART="3rdvn-hub-api.service$RESTART"
+  echo "- API mới (dùng chung Desktop và PWA)"
+fi
+echo "- khởi động lại:$RESTART"
+systemctl restart $RESTART
+if healthy; then
+  # The owner's names and notes become each channel's current release; the previous one moves into its history.
+  python3 - "$REPO/config/release.json" "$NOTES" <<'PY'
+import json, sys
+path, notes = sys.argv[1], json.load(open(sys.argv[2]))
+rel = json.load(open(path))
+for ch in notes["targets"]:
+    prev = rel.get(ch) or {}
+    hist = ([{k: prev[k] for k in ("version", "date", "notes") if k in prev}] if prev.get("version") else []) + prev.get("history", [])
+    rel[ch] = {**notes[ch], "history": hist[:30]}
+if "mobile" in notes["targets"]:
+    mini = rel.setdefault("mini", {})
+    mini.update({"version": notes["mobile"]["version"], "date": notes["mobile"]["date"], "notes": notes["mobile"]["notes"]})
+tmp = path + ".tmp"
+json.dump(rel, open(tmp, "w"), ensure_ascii=False, indent=2)
+open(tmp, "a").write(chr(10))
+import os; os.replace(tmp, path)
+PY
+  cp "$REPO/config/release.json" "$UAT/config/release.json"
+  # Hạng mục ticked on Phát hành are switched on in Prod now that its build carries them; the rest stay as they were.
+  ITEMS=$(python3 -c "import json;print(' '.join(json.load(open('$NOTES')).get('items', [])))")
+  if [ -n "$ITEMS" ]; then echo "- bật hạng mục: $ITEMS"; "$REPO/scripts/release-item" on $ITEMS; fi
+  rm -f "$NOTES"
+  echo "done $(date -Iseconds) — Prod đang chạy $VERSION"
+else
+  echo "LỖI: Prod không trả lời sau khi áp dụng — đang quay lại bản cũ"
+  cp "$BACK/api" "$REPO/bin/api.new" && mv "$REPO/bin/api.new" "$REPO/bin/api"
+  for t in $TARGETS; do rsync -a --delete "$BACK/web-$t/" "$(slot $t)/"; done
+  systemctl restart $RESTART
+  healthy && echo "Đã quay lại bản cũ, Prod chạy bình thường." || echo "LỖI NẶNG: Prod vẫn không trả lời"
+  exit 1
+fi

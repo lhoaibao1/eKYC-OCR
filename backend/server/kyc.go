@@ -283,14 +283,18 @@ func (s *Server) saveKYCImage(r *http.Request, field string) (string, error) {
 	}
 	name := hex.EncodeToString(raw[:]) + ".enc"
 	sealed := aead.Seal(nonce, nonce, buf, []byte(name))
-	return name, os.WriteFile(filepath.Join(s.kycDir(), name), sealed, 0o600)
+	// The key is cached per directory name; make sure the directory itself is still there.
+	if err := os.MkdirAll(s.kycDir(), 0o700); err != nil {
+		return "", err
+	}
+	return name, s.putFile(r.Context(), areaKYC, name, sealed, 0o600)
 }
 
 func (s *Server) openKYCImage(name string) ([]byte, error) {
 	if name == "" || strings.ContainsAny(name, `/\`) {
 		return nil, os.ErrNotExist
 	}
-	sealed, err := os.ReadFile(filepath.Join(s.kycDir(), name))
+	sealed, _, err := s.getFile(context.Background(), areaKYC, name)
 	if err != nil {
 		return nil, err
 	}
@@ -419,7 +423,7 @@ func (s *Server) submitKYC(w http.ResponseWriter, r *http.Request) {
 	files := map[string]string{}
 	drop := func() {
 		for _, name := range files {
-			_ = os.Remove(filepath.Join(s.kycDir(), name))
+			s.deleteFile(context.Background(), areaKYC, name)
 		}
 	}
 	for _, side := range kycSides {
@@ -467,7 +471,7 @@ ON CONFLICT(user_id) DO UPDATE SET tenant_id=excluded.tenant_id, status='pending
 	if found { // the previous photos are replaced
 		for _, name := range current.files {
 			if name != "" {
-				_ = os.Remove(filepath.Join(s.kycDir(), name))
+				s.deleteFile(context.Background(), areaKYC, name)
 			}
 		}
 	}

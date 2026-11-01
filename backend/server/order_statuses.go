@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -118,7 +119,14 @@ func (s *Server) putOrderStatuses(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, r, err)
 		return
 	}
-	platformhttp.WriteData(w, http.StatusOK, map[string]any{"statuses": clean, "defaults": defaultOrderStatuses()})
+	applyCtx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	result, err := s.applyStoredTenantStatuses(applyCtx, s.tenantOf(r))
+	if err != nil {
+		result.Failed++
+		result.detail(err.Error())
+	}
+	platformhttp.WriteData(w, http.StatusOK, map[string]any{"statuses": clean, "defaults": defaultOrderStatuses(), "application": result})
 }
 
 // splitStatusMap turns a partner map whose values may be business keys into the money map Normalize needs, and the
@@ -126,6 +134,11 @@ func (s *Server) putOrderStatuses(w http.ResponseWriter, r *http.Request) {
 func splitStatusMap(m map[string]string, bases map[string]string) (money map[string]string, biz map[string]string) {
 	money, biz = map[string]string{}, map[string]string{}
 	for k, v := range m {
+		// "cancel" / "canceled" mean the base "cancelled" (owner, 2026-10-11: FE leads mapped INELIGIBLE → "cancel"
+		// were refused as an unknown status and never reached the report).
+		if _, ok := bases[v]; !ok && (strings.EqualFold(v, "cancel") || strings.EqualFold(v, "canceled")) {
+			v = "cancelled"
+		}
 		if b, ok := bases[v]; ok {
 			money[k] = b
 			if !baseStatuses[v] {

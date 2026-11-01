@@ -20,11 +20,15 @@ import (
 //     that holds the approval date.
 // Each part is one earning row with its due date; the payout run puts due earnings on payment slips.
 
-// payoutPlan (config/projects/<CODE>.json "payout_plan").
+// payoutPlan (config/projects/<CODE>.json "payout_plan", or Lịch chi in the Đối soát app — payout_plan_setting.go,
+// which wins).
 type payoutPlan struct {
 	FirstBps int64  `json:"first_bps"` // the first part: up to this rate of the order value (300 = 3 %)
 	First    string `json:"first"`     // "weekly": due the Monday after approval
 	RestDay  int    `json:"rest_day"`  // the rest: due this day of the month after approval
+	// Rest "statement" (owner, 2026-10-31: "1 tuần trả 3% và T+1 sẽ trả 0.7% còn lại", T+1 = after the monthly
+	// reconciliation): the rest waits until the partner's statement holding the order is locked (Chốt biên bản).
+	Rest string `json:"rest,omitempty"`
 }
 
 type earnWant struct {
@@ -36,7 +40,7 @@ type earnWant struct {
 
 // orderEarnings: every earning one approved order gives — the member's and each manager's, by part, with due dates.
 // ownDefault is the member's commission at the campaign price, used when no price / split reaches them.
-func (s *Server) orderEarnings(ctx context.Context, tenant, campaign, project, owner uuid.UUID, sale, ownDefault int64, params map[string]string, approved time.Time) []earnWant {
+func (s *Server) orderEarnings(ctx context.Context, tenant, conv, campaign, project, owner uuid.UUID, sale, ownDefault int64, params map[string]string, approved time.Time) []earnWant {
 	level := s.orderLevel(ctx, tenant, project, campaign, params)
 	full := map[uuid.UUID]int64{}
 	sc := s.splitContext(ctx, tenant, campaign, level)
@@ -61,11 +65,11 @@ func (s *Server) orderEarnings(ctx context.Context, tenant, campaign, project, o
 	}
 	if own == nil {
 		full[owner] = ownDefault
+		if t := s.tableOwn(ctx, campaign, level, sale); t != nil {
+			full[owner] = *t
+		}
 	}
-	var plan *payoutPlan
-	if f := s.projectConfigOK(ctx, tenant, project); f != nil {
-		plan = f.PayoutPlan
-	}
+	plan := s.projectPayoutPlan(ctx, tenant, project)
 	day := approved.In(vnZone)
 	if plan == nil || plan.FirstBps <= 0 {
 		due := s.projectPayBy(ctx, tenant, project, day)
@@ -101,6 +105,9 @@ func (s *Server) orderEarnings(ctx context.Context, tenant, campaign, project, o
 		restDay = 20
 	}
 	restDue := time.Date(day.Year(), day.Month()+1, restDay, 0, 0, 0, 0, vnZone)
+	if plan.Rest == "statement" {
+		restDue = s.statementRestDue(ctx, conv)
+	}
 	var out []earnWant
 	for pub, amount := range full {
 		a1 := min(first[pub], amount)
@@ -112,19 +119,30 @@ func (s *Server) orderEarnings(ctx context.Context, tenant, campaign, project, o
 	return out
 }
 
-// capped: the same prices and splits with every percent rate held to at most bps.
+// capped: the same prices and splits as paid in the first part — each rate's own kỳ 1 share when an admin / manager
+// set one (splitRate.First), else held to at most bps when it is a percent.
 func (c splitContext) capped(bps int64) splitContext {
 	cp := func(m map[uuid.UUID]splitRate) map[uuid.UUID]splitRate {
 		out := make(map[uuid.UUID]splitRate, len(m))
 		for k, r := range m {
-			if r.Kind == "percent" && r.Amount > bps {
-				r.Amount = bps
-			}
+			r.Amount = r.firstPart(bps)
+			r.First = nil
 			out[k] = r
 		}
 		return out
 	}
 	return splitContext{managers: c.managers, prices: cp(c.prices), members: cp(c.members)}
+}
+
+// firstPart: what of this rate is paid in kỳ 1 under a plan paying up to bps first.
+func (r splitRate) firstPart(bps int64) int64 {
+	if r.First != nil {
+		return min(*r.First, r.Amount)
+	}
+	if r.Kind == "percent" && r.Amount > bps {
+		return bps
+	}
+	return r.Amount
 }
 
 // nextMonday: the Monday after day (a Monday approval waits for the next week's run).
@@ -269,7 +287,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING`, tenant, pub, conv, 
 	if !changed {
 		return false, nil
 	}
-	if _, err := db.Exec(ctx, `UPDATE conversions SET publisher_commission = $2, network_revenue = $3::bigint - $4::bigint, updated_at = now() WHERE id = $1`, conv, ownTotal, payout, total); err != nil {
+	if _, err := db.Exec(ctx, `UPDATE conversions SET publisher_commission = $2, network_revenue = $3::bigint - $4::bigint WHERE id = $1`, conv, ownTotal, payout, total); err != nil {
 		return false, err
 	}
 	// Open payment slips follow.

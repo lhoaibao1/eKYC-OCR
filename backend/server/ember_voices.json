@@ -1,0 +1,103 @@
+{
+  "hoaimy": {
+    "name": "Hoài My · Nữ Việt",
+    "kind": "female",
+    "engine": "edge",
+    "voice": "vi-VN-HoaiMyNeural",
+    "pitch": 4,
+    "fallback": "gentle"
+  },
+  "namminh": {
+    "name": "Nam Minh · Nam Việt",
+    "kind": "male",
+    "engine": "edge",
+    "voice": "vi-VN-NamMinhNeural",
+    "pitch": 0,
+    "fallback": "warm"
+  },
+  "ava": {
+    "name": "Ava · Nữ",
+    "kind": "female",
+    "engine": "edge",
+    "voice": "en-US-AvaMultilingualNeural",
+    "pitch": 0,
+    "fallback": "gentle"
+  },
+  "emma": {
+    "name": "Emma · Nữ",
+    "kind": "female",
+    "engine": "edge",
+    "voice": "en-US-EmmaMultilingualNeural",
+    "pitch": 0,
+    "fallback": "gentle"
+  },
+  "andrew": {
+    "name": "Andrew · Nam",
+    "kind": "male",
+    "engine": "edge",
+    "voice": "en-US-AndrewMultilingualNeural",
+    "pitch": 0,
+    "fallback": "warm"
+  },
+  "brian": {
+    "name": "Brian · Nam",
+    "kind": "male",
+    "engine": "edge",
+    "voice": "en-US-BrianMultilingualNeural",
+    "pitch": 0,
+    "fallback": "warm"
+  },
+  "seraphina": {
+    "name": "Seraphina · Nữ",
+    "kind": "female",
+    "engine": "edge",
+    "voice": "de-DE-SeraphinaMultilingualNeural",
+    "pitch": 0,
+    "fallback": "gentle"
+  },
+  "vivienne": {
+    "name": "Vivienne · Nữ",
+    "kind": "female",
+    "engine": "edge",
+    "voice": "fr-FR-VivienneMultilingualNeural",
+    "pitch": 0,
+    "fallback": "gentle"
+  },
+  "remy": {
+    "name": "Remy · Nam",
+    "kind": "male",
+    "engine": "edge",
+    "voice": "fr-FR-RemyMultilingualNeural",
+    "pitch": 0,
+    "fallback": "warm"
+  },
+  "florian": {
+    "name": "Florian · Nam",
+    "kind": "male",
+    "engine": "edge",
+    "voice": "de-DE-FlorianMultilingualNeural",
+    "pitch": 0,
+    "fallback": "warm"
+  },
+  "ember": {
+    "name": "Ban Mai · Dự phòng",
+    "model": "ban-mai",
+    "length": 1.08,
+    "kind": "female",
+    "engine": "piper"
+  },
+  "gentle": {
+    "name": "Mai Phương · Dự phòng",
+    "model": "mai-phuong",
+    "length": 1.1,
+    "kind": "female",
+    "engine": "piper"
+  },
+  "warm": {
+    "name": "Minh Khang · Dự phòng",
+    "model": "minh-khang",
+    "length": 1.08,
+    "kind": "male",
+    "engine": "piper"
+  }
+}

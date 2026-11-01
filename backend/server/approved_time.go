@@ -117,8 +117,10 @@ WHERE c.tenant_id = $1 AND c.status IN ('approved', 'paid') AND ($2::uuid IS NUL
 			}
 			cfgs[project] = cfg
 		}
+		// Only ever earlier (2026-10-24): ACCESSTRADE re-stamps update_time on whole batches without approving
+		// anything again, which must not move an approval to that day.
 		at, ok := partnerApprovedAt(cfg, metadataParams(meta))
-		if !ok || (cur != nil && cur.Equal(at)) {
+		if !ok || (cur != nil && !at.Before(*cur)) {
 			continue
 		}
 		todo = append(todo, upd{id, at})
@@ -144,4 +146,83 @@ func nullUUID(id uuid.UUID) any {
 		return nil
 	}
 	return id
+}
+
+// partnerUpdatedAt: when the partner last changed the order, from what its API / postback sent (owner, 2026-10-24:
+// "ngày update và lịch sử của case là lấy từ api và postback về") — ACCESSTRADE update_time, Dinos
+// changed_timestamp, SFinance conversion_modified_time (ms), FE the newest step of its status_histories (else
+// notified_at; a lead FE never moved: sent_at). Permate's postback_time is the order's own time, not a change.
+// Nothing in the future is taken.
+func partnerUpdatedAt(params map[string]string) (time.Time, bool) {
+	now := time.Now().Add(time.Minute)
+	if h := params["status_histories"]; h != "" {
+		var best time.Time
+		for _, obj := range feHistoryEntry.FindAllString(h, -1) {
+			if at := feReceived.FindStringSubmatch(obj); at != nil {
+				if t, err := time.Parse(time.RFC3339, at[1]); err == nil && t.After(best) && !t.After(now) {
+					best = t
+				}
+			}
+		}
+		if n, ok := partnerTimeOf(&approvedTimeConfig{Field: "notified_at"}, params); ok && n.After(best) && !n.After(now) {
+			best = n
+		}
+		if best.IsZero() {
+			for _, f := range []string{"sent_at", "created_at"} {
+				if t, ok := partnerTimeOf(&approvedTimeConfig{Field: f}, params); ok && !t.After(now) {
+					best = t
+					break
+				}
+			}
+		}
+		if !best.IsZero() {
+			return best, true
+		}
+	}
+	for _, f := range []approvedTimeConfig{{Field: "update_time"}, {Field: "changed_timestamp"}, {Field: "conversion_modified_time", Format: "unix_ms"}, {Field: "notified_at"}} {
+		if t, ok := partnerTimeOf(&f, params); ok && !t.After(now) {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// customerMove: the steps the customer makes in the partner's app (download, registration, login, loan onboarding,
+// eSign, drop-off); every other step is the partner's answer (eligibility, offer, disbursement, reject, cancel …).
+var customerMove = regexp.MustCompile(`(?i)download|registration|register|login|onboarding|e-?sign|drop.?off|đăng ký|tải app`)
+
+func stepActor(text string) string {
+	if customerMove.MatchString(text) {
+		return "customer"
+	}
+	return "partner"
+}
+
+var bareCode = regexp.MustCompile(`^\s*-?\d+\s*$`)
+
+// lastPartnerStep: the order's newest step in the partner's words — FE's newest status_histories entry, else the
+// partner's status text (a bare code such as ACCESSTRADE's "2" says nothing and is skipped).
+func lastPartnerStep(params map[string]string) string {
+	if h := params["status_histories"]; h != "" {
+		var best time.Time
+		text := ""
+		for _, obj := range feHistoryEntry.FindAllString(h, -1) {
+			st, at := feStatus.FindStringSubmatch(obj), feReceived.FindStringSubmatch(obj)
+			if st == nil || at == nil {
+				continue
+			}
+			if t, err := time.Parse(time.RFC3339, at[1]); err == nil && (text == "" || t.After(best)) {
+				best, text = t, strings.TrimSpace(st[1])
+			}
+		}
+		if text != "" {
+			return text
+		}
+	}
+	for _, k := range []string{"partner_status", "status_label", "new_status", "status"} {
+		if v := strings.TrimSpace(params[k]); v != "" && v != "(trống)" && !bareCode.MatchString(v) {
+			return v
+		}
+	}
+	return ""
 }
