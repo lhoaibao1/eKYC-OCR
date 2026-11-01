@@ -296,6 +296,7 @@ func (s *Server) Handler() http.Handler {
 				r.Delete("/finance/receipts/{id}", s.deleteReceipt)
 				r.Get("/finance/member-statements", s.listMemberStatements)
 				r.Post("/finance/member-statements", s.makeMemberStatements)
+				r.Get("/finance/member-statements/docs", s.listMemberStatementDocs)
 				r.Post("/finance/member-statements/lock", s.lockMemberStatements)
 				r.Post("/finance/member-statements/unlock", s.unlockMemberStatements)
 				r.Post("/finance/member-statements/send", s.sendMemberStatements)

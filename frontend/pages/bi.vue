@@ -81,7 +81,7 @@ const PAGES = computed(() => [
     { key: "lich-su", icon: HistoryIcon, label: "Lịch sử phân bổ" },
 
   ] : []),
-  ...(canManage.value?[{key:"doi-soat-tv",icon:UserCheck,label:"Đối soát thành viên",group:"Chi cho thành viên"},{key:"bang-hoa-hong",icon:Percent,label:"Bảng hoa hồng"}]:[]),
+  ...(canManage.value?[{key:"doi-soat-tv",icon:UserCheck,label:"Đối soát nhân sự",group:"Chi cho thành viên"},{key:"bang-hoa-hong",icon:Percent,label:"Bảng hoa hồng"}]:[]),
   ...(feature("doi_soat_ketoan")&&(canManage.value||data.value?.can_make_orders||data.value?.can_approve_orders)?[{key:"lenh-chi",icon:Banknote,label:"Lệnh chi",...(canManage.value?{}:{group:"Chi cho thành viên"})}]:[]),
   ...(canManage.value?[{key:"lich-chi",icon:CalendarClock,label:"Lịch chi hoa hồng",...(feature("doi_soat_ketoan")&&(canManage.value||data.value?.can_make_orders||data.value?.can_approve_orders)?{}:{group:"Chi cho thành viên"})}]:[]),
   // Cài đặt of the app itself (owner, 2026-10-31: "k muốn liên quan gì đến cái HUB … cho thêm cài đặt này kia").

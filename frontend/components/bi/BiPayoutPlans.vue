@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useQuery, useQueryClient } from "@tanstack/vue-query"
 import BiSelect from "./BiSelect.vue"
+import BiDialog from "./BiDialog.vue"
 import { api } from "~/lib/api/client"
 import { errorMessage } from "~/lib/feedback"
 import { toast } from "~/stores/toast"
@@ -17,7 +18,9 @@ const client = useQueryClient()
 const q = useQuery({ queryKey: ["/api/v1/tenant/finance/payout-plans"], queryFn: () => api<{ data: { projects: Row[]; can_edit: boolean } }>("/api/v1/tenant/finance/payout-plans") })
 const rows = computed(() => q.data.value?.data.projects ?? [])
 const canEdit = computed(() => q.data.value?.data.can_edit === true)
-const editing = ref("") // "p:<project>" or "c:<campaign>"
+const editing = ref("") // "p:<project>" or "c:<campaign>", edited in a dialog (owner, 2026-11-01)
+const editLabel = ref("")
+const editTarget = computed(() => { const [k, id] = editing.value.split(":"); return { kind: k, id } })
 const form = reactive({ how: "once", pct: "50", rest: "statement", rest_day: "20" })
 const MODES = [
   { value: "once", label: "Chi một lần" },
@@ -30,8 +33,9 @@ function describe(p: Plan) {
   const first = p.mode === "share" ? `Tuần: ${pct}% hoa hồng của mỗi người (sale, TL, AM)` : `Tuần: tối đa ${pct}% giá trị đơn`
   return `${first} · Còn lại: ${p.rest === "statement" ? "sau khi chốt đối soát tháng" : `ngày ${p.rest_day || 20} tháng sau`}`
 }
-function edit(key: string, p: Plan) {
+function edit(key: string, p: Plan, label = "") {
   editing.value = key
+  editLabel.value = label
   Object.assign(form, { how: !p || p.first_bps <= 0 ? "once" : p.mode === "share" ? "share" : "value", pct: String((p?.first_bps ?? (p?.mode === "share" ? 5000 : 300)) / 100), rest: p?.rest === "statement" || !p ? "statement" : "day", rest_day: String(p?.rest_day || 20) })
 }
 watch(() => form.how, (h, old) => { if (old && h !== old && h !== "once") form.pct = h === "share" ? "50" : "3" })
@@ -75,32 +79,14 @@ const inherit = (c: Item) => save(c.code, `/api/v1/tenant/finance/payout-plans/c
               <tr class="pp-proj">
                 <td><small class="bi-muted">{{ r.partner || "—" }}</small><br /><b>{{ r.project }}</b></td><td class="bi-muted">Cả dự án</td>
                 <td>{{ describe(r.plan) }}<small v-if="r.source === 'config'" class="bi-muted"> · theo file cấu hình</small></td>
-                <td class="n"><button v-if="canEdit && editing !== 'p:' + r.project_id" type="button" class="ghost-btn" @click="edit('p:' + r.project_id, r.plan)">Sửa</button></td>
+                <td class="n"><button v-if="canEdit" type="button" class="ghost-btn" @click="edit('p:' + r.project_id, r.plan, r.project)">Sửa</button></td>
               </tr>
-              <tr v-if="editing === 'p:' + r.project_id" class="pp-edit"><td colspan="4"><div class="frm-inline">
-                <BiSelect v-model="form.how" label="Cách chi" :options="MODES" />
-                <template v-if="form.how !== 'once'">
-                  <label class="pp-l">Chi tuần<input v-model="form.pct" inputmode="decimal" class="pp-n" />{{ form.how === "share" ? "% hoa hồng" : "% giá trị đơn" }}</label>
-                  <BiSelect v-model="form.rest" label="Phần còn lại" :options="[{ value: 'statement', label: 'Sau khi chốt đối soát tháng' }, { value: 'day', label: 'Ngày cố định tháng sau' }]" />
-                  <label v-if="form.rest === 'day'" class="pp-l">Ngày<input v-model="form.rest_day" inputmode="numeric" class="pp-n" /></label>
-                </template>
-                <button type="button" class="pay-btn" :disabled="busy" @click="saveProject(r)">Lưu</button><button type="button" class="ghost-btn" @click="editing = ''">Hủy</button>
-              </div></td></tr>
               <template v-for="c in r.items" :key="c.campaign_id">
                 <tr class="pp-camp">
                   <td /><td><b>{{ c.code }}</b> <small class="bi-muted">{{ c.name }}</small></td>
                   <td><span v-if="!c.own" class="bi-muted">Theo dự án</span><template v-else>{{ describe(c.plan) }} <span class="pp-own">Riêng</span></template></td>
-                  <td class="n"><template v-if="canEdit && editing !== 'c:' + c.campaign_id"><button type="button" class="ghost-btn" @click="edit('c:' + c.campaign_id, c.own ? c.plan : r.plan)">Đặt riêng</button><button v-if="c.own" type="button" class="link-btn" :disabled="busy" @click="inherit(c)">Theo dự án</button></template></td>
+                  <td class="n"><template v-if="canEdit"><button type="button" class="ghost-btn" @click="edit('c:' + c.campaign_id, c.own ? c.plan : r.plan, c.code)">Đặt riêng</button><button v-if="c.own" type="button" class="link-btn" :disabled="busy" @click="inherit(c)">Theo dự án</button></template></td>
                 </tr>
-                <tr v-if="editing === 'c:' + c.campaign_id" class="pp-edit"><td colspan="4"><div class="frm-inline">
-                  <BiSelect v-model="form.how" label="Cách chi" :options="MODES" />
-                  <template v-if="form.how !== 'once'">
-                    <label class="pp-l">Chi tuần<input v-model="form.pct" inputmode="decimal" class="pp-n" />{{ form.how === "share" ? "% hoa hồng" : "% giá trị đơn" }}</label>
-                    <BiSelect v-model="form.rest" label="Phần còn lại" :options="[{ value: 'statement', label: 'Sau khi chốt đối soát tháng' }, { value: 'day', label: 'Ngày cố định tháng sau' }]" />
-                    <label v-if="form.rest === 'day'" class="pp-l">Ngày<input v-model="form.rest_day" inputmode="numeric" class="pp-n" /></label>
-                  </template>
-                  <button type="button" class="pay-btn" :disabled="busy" @click="saveCampaign(c)">Lưu riêng cho {{ c.code }}</button><button type="button" class="ghost-btn" @click="editing = ''">Hủy</button>
-                </div></td></tr>
               </template>
             </template>
             <tr v-if="q.data.value && !rows.length"><td colspan="4" class="v-empty">Chưa có dự án.</td></tr>
@@ -108,10 +94,22 @@ const inherit = (c: Item) => save(c.code, `/api/v1/tenant/finance/payout-plans/c
         </table>
       </div>
     </section>
+    <BiDialog v-if="editing" :title="`Lịch chi: ${editLabel}`" :sub="editTarget.kind === 'c' ? 'Lịch riêng cho chiến dịch này; các chiến dịch khác của dự án giữ lịch dự án.' : 'Lịch cho cả dự án (chiến dịch nào đặt riêng thì theo lịch riêng).'" :busy="busy" @close="editing = ''">
+      <div class="frm pp-frm">
+        <label>Cách chi<BiSelect v-model="form.how" label="Cách chi" :options="MODES" /></label>
+        <template v-if="form.how !== 'once'">
+          <label>Chi tuần ({{ form.how === "share" ? "% hoa hồng mỗi người" : "% giá trị đơn" }})<input v-model="form.pct" inputmode="decimal" /></label>
+          <label>Phần còn lại<BiSelect v-model="form.rest" label="Phần còn lại" :options="[{ value: 'statement', label: 'Sau khi chốt đối soát tháng' }, { value: 'day', label: 'Ngày cố định tháng sau' }]" /></label>
+          <label v-if="form.rest === 'day'">Ngày trong tháng<input v-model="form.rest_day" inputmode="numeric" /></label>
+        </template>
+      </div>
+      <template #actions><button type="button" class="ghost-btn" :disabled="busy" @click="editing = ''">Hủy</button><button type="button" class="pay-btn" :disabled="busy" @click="saveEditing">Lưu lịch chi</button></template>
+    </BiDialog>
   </div>
 </template>
 
 <style scoped>
+.pp-frm { grid-template-columns: 1fr 1fr !important; }
 .pp-proj td { background: #FAF9F8; border-top: 1px solid #E1DFDD; }
 .pp-camp td { font-size: 12px; }
 .pp-edit td { background: #F3F2F1; }

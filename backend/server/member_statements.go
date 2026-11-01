@@ -200,6 +200,41 @@ func (s *Server) listMemberStatements(w http.ResponseWriter, r *http.Request) {
 	platformhttp.WriteData(w, http.StatusOK, map[string]any{"period": period, "items": out, "uat": UATMode})
 }
 
+// GET /finance/member-statements/docs — every statement already made, newest month first, like the partner statements
+// list (owner, 2026-11-01: "lập đối soát cho nhân sự làm y chang như đối tác").
+func (s *Server) listMemberStatementDocs(w http.ResponseWriter, r *http.Request) {
+	if !s.financeGate(w, r) {
+		return
+	}
+	ctx := r.Context()
+	s.ensureMemberStatements(ctx)
+	tenant := s.tenantOf(r)
+	rows, err := s.pool.Query(ctx, `SELECT ms.id, ms.publisher_id, p.name, p.email, ms.period, ms.status, ms.cases, ms.gross, ms.tax_bps, ms.tax, ms.net, ms.note, ms.locked_at, ms.sent_at, ms.sent_to, ms.send_count
+FROM member_statements ms JOIN publishers p ON p.id = ms.publisher_id WHERE ms.tenant_id = $1 ORDER BY ms.period DESC, p.name`, tenant)
+	if err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	defer rows.Close()
+	codes := s.memberCodes(ctx, tenant)
+	type doc struct {
+		memberStatementRow
+		Period string `json:"period"`
+	}
+	out := []doc{}
+	for rows.Next() {
+		var d doc
+		var id uuid.UUID
+		if err := rows.Scan(&id, &d.Publisher, &d.Name, &d.Email, &d.Period, &d.Status, &d.Cases, &d.Gross, &d.TaxBps, &d.Tax, &d.Net, &d.Note, &d.LockedAt, &d.SentAt, &d.SentTo, &d.SendCount); err != nil {
+			writeInternal(w, r, err)
+			return
+		}
+		d.ID, d.Code = &id, codes[d.Publisher]
+		out = append(out, d)
+	}
+	platformhttp.WriteData(w, http.StatusOK, map[string]any{"items": out, "uat": UATMode})
+}
+
 func sortMemberRows(list []memberStatementRow) {
 	for i := 1; i < len(list); i++ {
 		for j := i; j > 0 && strings.ToLower(list[j].Name) < strings.ToLower(list[j-1].Name); j-- {

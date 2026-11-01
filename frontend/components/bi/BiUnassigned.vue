@@ -14,7 +14,7 @@ const { data, query } = useReconciliation(), search = ref(''), campaign = ref(''
 const STATES = [{ value: 'none', label: 'Chưa gán Publisher' }, { value: 'set', label: 'Đã có Publisher' }]
 const rows = computed(() => (data.value?.rows || []).filter(r => (!state.value || (state.value === 'none' ? !r.sale_id : !!r.sale_id)) && (!campaign.value || r.campaign_code === campaign.value) && `${r.order} ${r.campaign_code} ${r.project_name} ${r.sale_name || ''}`.toLocaleLowerCase('vi').includes(search.value.toLocaleLowerCase('vi'))))
 const visible = computed(() => rows.value.slice((page.value - 1) * size.value, page.value * size.value))
-const moved = computed(() => (data.value?.rows || []).filter(r => r.sale_id && picked.value.includes(r.id)).length)
+const pickedCases = computed(() => (data.value?.rows || []).filter(r => picked.value.includes(r.id)).map(r => ({ id: r.id, order: r.order, current: r.sale_id ? r.sale_name : '' })))
 watch([search, campaign, state, size], () => { page.value = 1; picked.value = [] })
 watch(rows, list => { page.value = Math.min(page.value, Math.max(1, Math.ceil(list.length / size.value))); const ids = new Set(list.map(r => r.id)); picked.value = picked.value.filter(id => ids.has(id)) })
 function pickAll() { picked.value = visible.value.every(r => picked.value.includes(r.id)) ? picked.value.filter(id => !visible.value.some(r => r.id === id)) : [...new Set([...picked.value, ...visible.value.map(r => r.id)])] }
@@ -33,7 +33,7 @@ const openRow = ref<any>(null)
           <BiSelect v-model="campaign" label="Chiến dịch" clearable placeholder="Mọi chiến dịch" :options="(data?.campaigns || []).map(c => ({ value: c.code, label: `${c.code} — ${c.name}` }))" />
         </div>
       </header>
-      <BiAssignPublisher :ids="picked" :moved="moved" @assigned="picked = []" />
+      <BiAssignPublisher :ids="picked" :cases="pickedCases" @assigned="picked = []" />
       <p v-if="query.isError.value" role="alert" class="bi-notice is-error">{{ (query.error.value as Error).message }}</p>
       <BiSkeleton v-else-if="query.isPending.value" kind="table" />
       <div v-else class="v-scroll v-scroll--tall">

@@ -99,15 +99,16 @@ async function step(action: "submit" | "approve" | "reject" | "cancel") {
     busy.value = false
   }
 }
-const pay = reactive({ day: today(), ref: "", note: "" })
+// Xác nhận đã chi in a dialog (owner, 2026-11-01: "bấm vào … nó hiện ra popup hỏi mới đúng").
+const pay = reactive({ day: today(), ref: "", note: "" }), paying = ref(false)
 async function markPaid() {
   const o = cur.value
   if (!o || !pay.ref.trim()) return void toast({ tone: "error", title: "Nhập số tham chiếu ngân hàng" })
-  if (!(await askConfirm({ kind: "money", title: `Xác nhận đã chuyển ${full(o.net)} đ cho ${o.lines} người (${o.code}, ngày ${day(pay.day)})? Các yêu cầu rút tiền chuyển sang đã trả và thành viên được báo.`, ok: "Đã chi" }))) return
   busy.value = true
   try {
     const res = await api<{ data: { paid: number; skipped: number } }>(`/api/v1/tenant/finance/orders/${o.id}/paid`, { method: "POST", body: { paid_on: pay.day, bank_ref: pay.ref.trim(), note: pay.note.trim() } })
     Object.assign(pay, { ref: "", note: "" })
+    paying.value = false
     await refresh()
     toast({ tone: res.data.skipped ? "error" : "success", title: `Đã chi ${res.data.paid} người${res.data.skipped ? ` · ${res.data.skipped} yêu cầu không còn chờ, đã bỏ qua` : ""}` })
   } catch (err) {
@@ -224,12 +225,11 @@ async function attach(e: Event) {
           <button v-if="cur.can_decide" type="button" class="pay-btn" :disabled="busy" @click="step('approve')">Duyệt chi</button>
         </span>
       </div>
-      <div v-if="cur.can_pay" class="pay-bar">
-        <label>Ngày chuyển <input v-model="pay.day" type="date" :max="today()" /></label>
-        <label>Số tham chiếu NH <input v-model="pay.ref" maxlength="80" placeholder="Mã lô / mã giao dịch Techcombank" /></label>
-        <label class="pay-note">Ghi chú <input v-model="pay.note" maxlength="200" /></label>
-        <button type="button" class="pay-btn" :disabled="busy || !pay.ref.trim()" @click="markPaid">Xác nhận đã chi</button>
-      </div>
+      <div v-if="cur.can_pay" class="pay-bar"><span>Lệnh đã duyệt: chuyển tiền xong thì ghi nhận đã chi.</span><button type="button" class="pay-btn" :disabled="busy" @click="paying = true">Xác nhận đã chi…</button></div>
+      <BiDialog v-if="paying" :title="`Xác nhận đã chi ${cur.code}`" :sub="`Đã chuyển ${full(cur.net)} đ cho ${cur.lines} người. Các yêu cầu rút tiền chuyển sang đã trả và thành viên được báo.`" :busy="busy" @close="paying = false">
+        <div class="frm od-pay"><label>Ngày chuyển *<input v-model="pay.day" type="date" :max="today()" /></label><label>Số tham chiếu NH *<input v-model="pay.ref" maxlength="80" placeholder="Mã lô / mã giao dịch Techcombank" /></label><label class="wide">Ghi chú<input v-model="pay.note" maxlength="200" /></label></div>
+        <template #actions><button type="button" class="ghost-btn" :disabled="busy" @click="paying = false">Hủy</button><button type="button" class="pay-btn" :disabled="busy || !pay.ref.trim()" @click="markPaid">Đã chi {{ full(cur.net) }} đ</button></template>
+      </BiDialog>
       <div class="v-scroll" style="max-height: 360px">
         <table class="v-table v-table--sticky">
           <thead><tr><th>Thành viên</th><th>Mã</th><th>Ngân hàng</th><th>Số tài khoản</th><th>Chủ tài khoản</th><th class="n">Số rút</th><th class="n">Thuế TNCN</th><th class="n">Thực chuyển</th><th>Yêu cầu</th></tr></thead>
@@ -256,4 +256,5 @@ async function attach(e: Event) {
 </template>
 <style scoped>
 .oh-title{margin:18px 0 10px;font-size:14px;font-weight:600;color:#252423!important}.oh{list-style:none;margin:0;padding:0 0 0 14px;border-left:2px solid #E1DFDD;display:grid;gap:12px}.oh li{position:relative;display:grid;gap:2px;font-size:13px}.oh li::before{content:"";position:absolute;left:-20px;top:4px;width:10px;height:10px;border-radius:50%;background:var(--tone);box-shadow:0 0 0 2px #fff}.oh b{color:var(--tone);font-weight:600}
+.od-pay { grid-template-columns: 1fr 1fr !important; } .od-pay label.wide { grid-column: 1 / -1; }
 </style>

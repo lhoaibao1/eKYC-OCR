@@ -85,7 +85,7 @@ const diff=computed(()=>confirmed.value==null?0:confirmed.value-(cur.value?.our_
 const eligible=computed(()=>detail.value?.items.map(i=>i.conversion_id)||[])
 // A case row opens its detail: Lịch sử gán Publisher and Lịch sử xử lý.
 const caseOpen=ref<Item|null>(null)
-const movedCount=computed(()=>(detail.value?.items||[]).filter(i=>i.publisher_id&&picked.value.includes(i.conversion_id)).length)
+const pickedCases=computed(()=>(detail.value?.items||[]).filter(i=>picked.value.includes(i.conversion_id)).map(i=>({id:i.conversion_id,order:i.order,current:i.publisher_id?i.sale_name:''})))
 function pickAll(){picked.value=eligible.value.every(id=>picked.value.includes(id))?picked.value.filter(id=>!eligible.value.includes(id)):[...new Set([...picked.value,...eligible.value])]}
 async function refresh(){await Promise.all(['/api/v1/tenant/finance/statements','/api/v1/tenant/finance/taxes'].map(k=>client.invalidateQueries({queryKey:[k]},{throwOnError:true})))}
 async function openDocument(id:string){if(await draft.confirmDiscard())openId.value=id}
@@ -141,12 +141,13 @@ async function unlock(){
   finally{busy.value=false}
 }
 // Ngoại lệ (owner, 2026-10-31): move one case to another month, + / − adjustments (backend finance_exceptions.go).
-const move=reactive({order:'',period:'',note:''}), adjust=reactive({amount:'',order:'',note:''})
+const move=reactive({order:'',period:'',note:''}), adjust=reactive({amount:'',order:'',note:''}), moving=ref(false), adjusting=ref(false)
 watch(openId,()=>{Object.assign(move,{order:'',period:cur.value?.period||'',note:''});Object.assign(adjust,{amount:'',order:'',note:''})})
-function startMove(i:Item){const [y,m]=(cur.value?.period||'').split('-').map(Number);const d=new Date(y!,m!,1);Object.assign(move,{order:i.order,period:`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`,note:''});tab.value='adjust'}
+// Chuyển kỳ / điều chỉnh in dialogs (owner, 2026-11-01: "rà soát lại hết mấy cái vô dụng như này").
+function startMove(i?:Item){if(i){const [y,m]=(cur.value?.period||'').split('-').map(Number);const d=new Date(y!,m!,1);Object.assign(move,{order:i.order,period:`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`,note:''})}else Object.assign(move,{order:'',period:cur.value?.period||'',note:''});moving.value=true}
 async function afterException(msg:string){await refresh();await client.invalidateQueries({queryKey:['/api/v1/tenant/finance/statements']});toast({tone:'success',title:msg})}
 async function doMove(){const s=cur.value;if(!s)return;busy.value=true
-  try{const r=await api<{data:{order:string;period:string}}>(`/api/v1/tenant/finance/statements/${s.id}/move`,{method:'POST',body:{order:move.order.trim(),period:move.period||s.period,note:move.note.trim()}});Object.assign(move,{order:'',note:''});await afterException(`Đã chuyển case ${r.data.order} sang kỳ ${monthLabel(r.data.period)}`)}
+  try{const r=await api<{data:{order:string;period:string}}>(`/api/v1/tenant/finance/statements/${s.id}/move`,{method:'POST',body:{order:move.order.trim(),period:move.period||s.period,note:move.note.trim()}});Object.assign(move,{order:'',note:''});moving.value=false;await afterException(`Đã chuyển case ${r.data.order} sang kỳ ${monthLabel(r.data.period)}`)}
   catch(e){toast({tone:'error',title:errorMessage(e,'Không chuyển kỳ được')})}finally{busy.value=false}}
 async function undoMove(m:Move){const s=cur.value;if(!s)return
   if(!await askConfirm({kind:'undo',title:`Hoàn tác chuyển kỳ case ${m.order}?`,body:`Case quay về kỳ ${monthLabel(m.from_period)}. Biên bản các kỳ liên quan được tính lại.`,ok:'Hoàn tác'}))return
@@ -157,7 +158,7 @@ async function doAdjust(){const s=cur.value;if(!s)return
   const raw=adjust.amount.trim(),neg=raw.startsWith('-'),n=Number(raw.replace(/[^\d]/g,''))*(neg?-1:1)
   if(!n)return void toast({tone:'error',title:'Nhập số tiền điều chỉnh khác 0'})
   busy.value=true
-  try{await api(`/api/v1/tenant/finance/statements/${s.id}/adjustments`,{method:'POST',body:{amount:n,order:adjust.order.trim(),note:adjust.note.trim()}});Object.assign(adjust,{amount:'',order:'',note:''});await afterException('Đã thêm dòng điều chỉnh')}
+  try{await api(`/api/v1/tenant/finance/statements/${s.id}/adjustments`,{method:'POST',body:{amount:n,order:adjust.order.trim(),note:adjust.note.trim()}});Object.assign(adjust,{amount:'',order:'',note:''});adjusting.value=false;await afterException('Đã thêm dòng điều chỉnh')}
   catch(e){toast({tone:'error',title:errorMessage(e,'Không thêm được điều chỉnh')})}finally{busy.value=false}}
 async function dropAdjust(a:Adjustment){const s=cur.value;if(!s)return
   if(!await askConfirm({kind:'delete',title:`Bỏ dòng điều chỉnh ${full(a.amount)} đ?`,body:a.note,ok:'Bỏ'}))return
@@ -198,7 +199,7 @@ async function exportItems(){
    <nav class="bi-document-tabs" aria-label="Nội dung biên bản"><button type="button" :class="{'is-on':tab==='cases'}" @click="tab='cases'">Danh sách case <small>{{cur.cases}}</small></button><button type="button" :class="{'is-on':tab==='invoice'}" @click="tab='invoice'">Xác nhận & VAT</button><button type="button" :class="{'is-on':tab==='adjust'}" @click="tab='adjust'">Ngoại lệ & điều chỉnh <small>{{detail?.adjustments?.length||0}}</small></button><button type="button" :class="{'is-on':tab==='history'}" @click="tab='history'">Lịch sử xử lý</button><button type="button" :class="{'is-on':tab==='moves'}" @click="tab='moves'">Lịch sử chuyển kỳ <small>{{detail?.moves?.length||0}}</small></button><button type="button" :class="{'is-on':tab==='files'}" @click="tab='files'">Chứng từ <small>{{cur.files?.length||0}}</small></button></nav>
    <template v-if="tab==='cases'">
     <div class="bi-document-filters"><input v-model="search" type="search" aria-label="Tìm case biên bản" placeholder="Tìm mã đơn hoặc tên Publisher"/><BiSelect v-model="campaign" label="Chiến dịch trong biên bản" placeholder="Mọi chiến dịch" clearable :options="Object.keys(detail?.campaigns||{}).map(code=>({value:code,label:code}))"/><BiSelect v-model="publisherFilter" label="Tình trạng gán Publisher" placeholder="Tất cả Publisher" clearable :options="[{value:'assigned',label:'Đã gán Publisher'},{value:'unassigned',label:'Chưa gán Publisher'}]"/><span class="bi-muted">{{detail?.total||0}} kết quả</span></div>
-    <BiAssignPublisher v-if="detail?.can_assign" :ids="picked" :moved="movedCount" @assigned="picked=[]"/>
+    <BiAssignPublisher v-if="detail?.can_assign" :ids="picked" :cases="pickedCases" @assigned="picked=[]"/>
     <BiSkeleton v-if="items.isPending.value" /><p v-else-if="items.isError.value" role="alert" class="bi-notice is-error">{{(items.error.value as Error).message}}</p>
     <template v-else-if="detail"><div class="v-scroll bi-statement-cases"><table class="v-table v-table--sticky"><thead><tr><th v-if="detail.can_assign"><input type="checkbox" aria-label="Chọn mọi case trong trang" :checked="!!eligible.length&&eligible.every(id=>picked.includes(id))" @change="pickAll"/></th><th>Mã đơn</th><th>Chiến dịch</th><th>Publisher</th><th>Ngày đối soát</th><th>Ngày giải ngân</th><th class="n">Giá trị đơn</th><th class="n" title="Hoa hồng đối tác trả / giá trị đơn">Hệ số HH</th><th class="n">Hệ thống ghi nhận</th><th class="n">Chi thành viên</th><th class="n" title="Hoa hồng thành viên nhận / giá trị đơn (mọi người, mọi kỳ)">Tỷ lệ nhận</th><th class="n">Công ty giữ</th><th class="n">Đã nhận</th><th class="n">Còn lại</th><th/></tr></thead><tbody><tr v-for="i in detail.items" :key="i.conversion_id" class="row-click" :class="{'is-picked':caseOpen?.conversion_id===i.conversion_id}" @click="caseOpen=i"><td v-if="detail.can_assign" @click.stop><input v-model="picked" type="checkbox" :value="i.conversion_id" :aria-label="`Chọn case ${i.order}`"/></td><td>{{i.order}}<span v-if="i.move_note" class="bi-moved" :title="i.move_note">Ngoại lệ</span></td><td>{{i.campaign_code}}</td><td><span :class="{'bi-unassigned':!i.publisher_id}">{{i.sale_name||'Chưa gán Publisher'}}</span></td><td>{{day(i.approved_at)}}</td><td>{{i.disbursed_at?day(i.disbursed_at):'—'}}</td><td class="n">{{full(i.sale_amount)}}</td><td class="n">{{pctOf(i.owed,i.sale_amount)}}</td><td class="n">{{full(i.owed)}}</td><td class="n">{{full(i.member_amount||0)}}</td><td class="n">{{pctOf(i.member_amount||0,i.sale_amount)}}</td><td class="n" :class="{warn:i.owed-(i.member_amount||0)<0}">{{full(i.owed-(i.member_amount||0))}}</td><td class="n">{{full(i.paid)}}</td><td class="n">{{full(Math.max(i.owed-i.paid,0))}}</td><td><button v-if="cur.status==='draft'" type="button" class="link-btn" @click.stop="startMove(i)">Chuyển kỳ</button></td></tr><tr v-if="!detail.items.length"><td colspan="15" class="v-empty">Không có case khớp bộ lọc.</td></tr></tbody></table></div><BiPager v-model:page="page" v-model:size="size" :total="detail.total" label="case"/><p class="bi-muted bi-document-case-total">Tổng {{detail.total}} case đã lọc: hệ thống ghi nhận <b>{{full(detail.owed)}} đ</b> · đã nhận <b>{{full(detail.paid)}} đ</b> · còn lại <b>{{full(Math.max(detail.owed-detail.paid,0))}} đ</b>.</p></template>
    </template>
@@ -215,12 +216,16 @@ async function exportItems(){
    </template>
    <template v-else-if="tab==='adjust'">
     <p class="bi-muted">Ngoại lệ khi đối soát: case tạo tháng này nhưng đối tác ghi nhận tháng khác thì <b>chuyển kỳ</b> cho case; tiền sai do giải ngân sai hoặc đối tác điều chỉnh thì thêm <b>dòng điều chỉnh</b> (+ / −). Biên bản phải ở Nháp để chuyển kỳ, chưa xác nhận để điều chỉnh.</p>
-    <section class="bi-exc"><h4>Chuyển kỳ đối soát cho một case</h4>
-     <div class="frm-inline"><input v-model="move.order" placeholder="Mã đơn" aria-label="Mã đơn cần chuyển kỳ"/><BiSelect v-model="move.period" label="Ghi nhận vào kỳ" :options="months.map(m=>({value:m,label:monthLabel(m)}))"/><input v-model="move.note" class="bi-exc__note" maxlength="500" placeholder="Lý do (bắt buộc), vd: đối tác ghi nhận ở kỳ tháng 9" aria-label="Lý do chuyển kỳ"/><button type="button" class="pay-btn" :disabled="busy||!move.order.trim()||!move.note.trim()||cur.status!=='draft'" @click="doMove">Chuyển kỳ</button></div>
-     <small class="bi-muted">Chọn đúng kỳ của biên bản này ({{monthLabel(cur.period)}}) để kéo một case của tháng khác vào đây.</small>
-    </section>
-    <section class="bi-exc"><h4>Điều chỉnh tiền</h4>
-     <div class="frm-inline"><input v-model="adjust.amount" inputmode="numeric" placeholder="Số tiền, vd -250.000 hoặc 120.000" aria-label="Số tiền điều chỉnh"/><input v-model="adjust.order" placeholder="Mã đơn (nếu có)" aria-label="Mã đơn liên quan"/><input v-model="adjust.note" class="bi-exc__note" maxlength="500" placeholder="Lý do (bắt buộc), vd: giải ngân sai số tiền" aria-label="Lý do điều chỉnh"/><button type="button" class="pay-btn" :disabled="busy||!adjust.amount.trim()||!adjust.note.trim()||cur.status==='confirmed'||cur.status==='locked'" @click="doAdjust">Thêm điều chỉnh</button></div>
+    <div class="bi-exc-acts"><button type="button" class="pay-btn" :disabled="cur.status!=='draft'" :title="cur.status!=='draft'?'Biên bản phải ở Nháp để chuyển kỳ':''" @click="startMove()"><Plus :size="14"/> Chuyển kỳ case</button><button type="button" class="ghost-btn" :disabled="cur.status==='confirmed'||cur.status==='locked'" :title="cur.status==='confirmed'||cur.status==='locked'?'Biên bản đã xác nhận: mở chốt để điều chỉnh':''" @click="adjusting=true"><Plus :size="14"/> Thêm điều chỉnh tiền</button></div>
+    <BiDialog v-if="moving" title="Chuyển kỳ đối soát cho một case" :sub="`Case tạo tháng này nhưng đối tác ghi nhận tháng khác. Chọn kỳ ${monthLabel(cur.period)} để kéo một case của tháng khác vào biên bản này. Có lịch sử và hoàn tác.`" :busy="busy" @close="moving=false">
+     <div class="frm bi-create-frm"><label>Mã đơn *<input v-model="move.order" placeholder="VD: AT-478809678"/></label><label>Ghi nhận vào kỳ *<BiSelect v-model="move.period" label="Ghi nhận vào kỳ" :options="months.map(m=>({value:m,label:monthLabel(m)}))"/></label><label class="wide">Lý do *<input v-model="move.note" maxlength="500" placeholder="VD: đối tác ghi nhận ở kỳ tháng 9"/></label></div>
+     <template #actions><button type="button" class="ghost-btn" :disabled="busy" @click="moving=false">Hủy</button><button type="button" class="pay-btn" :disabled="busy||!move.order.trim()||!move.note.trim()" @click="doMove">Chuyển kỳ</button></template>
+    </BiDialog>
+    <section class="bi-exc"><h4>Dòng điều chỉnh tiền</h4>
+     <BiDialog v-if="adjusting" title="Thêm điều chỉnh tiền" sub="Tiền sai do giải ngân sai hoặc đối tác điều chỉnh: số dương cộng thêm, số âm trừ bớt vào số hệ thống ghi nhận của biên bản." :busy="busy" @close="adjusting=false">
+      <div class="frm bi-create-frm"><label>Số tiền * (âm để trừ)<input v-model="adjust.amount" inputmode="numeric" placeholder="VD: -250.000 hoặc 120.000"/></label><label>Mã đơn (nếu có)<input v-model="adjust.order" placeholder="VD: AT-479925665"/></label><label class="wide">Lý do *<input v-model="adjust.note" maxlength="500" placeholder="VD: giải ngân sai số tiền case AT-479925665"/></label></div>
+      <template #actions><button type="button" class="ghost-btn" :disabled="busy" @click="adjusting=false">Hủy</button><button type="button" class="pay-btn" :disabled="busy||!adjust.amount.trim()||!adjust.note.trim()" @click="doAdjust">Thêm điều chỉnh</button></template>
+     </BiDialog>
      <table class="v-table"><thead><tr><th>Ngày</th><th>Mã đơn</th><th>Lý do</th><th class="n">Số tiền</th><th/></tr></thead><tbody><tr v-for="a in detail?.adjustments||[]" :key="a.id"><td>{{day(a.created_at)}}</td><td>{{a.order||'—'}}</td><td>{{a.note}}</td><td class="n" :class="{warn:a.amount<0}">{{a.amount>0?'+':''}}{{full(a.amount)}}</td><td><button v-if="cur.status!=='confirmed'&&cur.status!=='locked'" type="button" class="del" :aria-label="`Bỏ điều chỉnh ${a.note}`" @click="dropAdjust(a)"><Trash2 :size="14"/></button></td></tr><tr v-if="!(detail?.adjustments||[]).length"><td colspan="5" class="v-empty">Chưa có dòng điều chỉnh.</td></tr></tbody><tfoot v-if="(detail?.adjustments||[]).length"><tr><td colspan="3">Tổng điều chỉnh (đã tính vào Phải thu theo hệ thống)</td><td class="n">{{full((detail?.adjustments||[]).reduce((n,a)=>n+a.amount,0))}}</td><td/></tr></tfoot></table>
     </section>
    </template>
@@ -244,7 +249,8 @@ async function exportItems(){
 .rcv-dlg{position:fixed;inset:0;z-index:950;display:grid;place-items:center;background:#ffffff66;font-family:"Segoe UI",Arial,sans-serif}
 .rcv-dlg__card{width:min(560px,calc(100vw - 32px));padding:20px 24px 22px;border-radius:2px;background:#fff;color:#252423;box-shadow:0 25.6px 57.6px #00000038,0 4.8px 14.4px #0000002e}
 .rcv-dlg__card h3{margin:0 0 12px;font-size:18px;font-weight:600;color:#252423!important}
-.bi-create-frm{grid-template-columns:1fr 1fr!important}
+.bi-exc-acts{display:flex;gap:8px;margin:12px 0}
+.bi-create-frm{grid-template-columns:1fr 1fr!important}.bi-create-frm label.wide{grid-column:1/-1}
 .rcv-sum{display:flex;justify-content:space-between;align-items:baseline;margin:0;padding:10px 12px;background:#F3F2F1}.rcv-sum b{font-size:20px}
 .rcv-frm{grid-template-columns:1fr 1fr!important;margin-top:12px}
 .rcv-dlg__card footer{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
