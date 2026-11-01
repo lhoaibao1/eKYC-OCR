@@ -21,7 +21,7 @@ func TestStatementVATIntegerAmounts(t *testing.T) {
 		amount                 int64
 		mode                   string
 		rate, base, vat, total int64
-	}{{100000, "none", 0, 100000, 0, 100000}, {100000, "exclusive", 800, 100000, 8000, 108000}, {108000, "inclusive", 800, 100000, 8000, 108000}, {3, "exclusive", 5000, 3, 2, 5}, {9_000_000_000_000_000, "exclusive", 10000, 9_000_000_000_000_000, 9_000_000_000_000_000, 18_000_000_000_000_000}} {
+	}{{100000, "none", 0, 100000, 0, 100000}, {100000, "exclusive", 800, 100000, 8000, 108000}, {108000, "inclusive", 800, 100000, 8000, 108000}, {3, "exclusive", 5000, 3, 2, 5}, {9_000_000_000_000_000, "exclusive", 10000, 9_000_000_000_000_000, 9_000_000_000_000_000, 18_000_000_000_000_000}, {8229000, "tncn", 1000, 7406100, 0, 8229000}} {
 		got := statementVAT(tc.amount, tc.mode, tc.rate)
 		if got.Base != tc.base || got.VAT != tc.vat || got.Total != tc.total {
 			t.Fatal(tc, got)

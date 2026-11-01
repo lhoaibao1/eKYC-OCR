@@ -9,8 +9,10 @@ export function biMoney(value: string): number | null {
 }
 export function biVAT(amount:number,mode:string,bps:number){
  const part=(n:number,d:number)=>Math.floor(amount/d)*n+Math.floor(((amount%d)*n+d/2)/d)
+ // "tncn": Không VAT, trừ TNCN — the rate is the personal income tax withheld; base = what is received.
+ const tncn=mode==='tncn'?part(bps,10000):0
  const vat=mode==='exclusive'?part(bps,10000):mode==='inclusive'?part(bps,10000+bps):0
- return {base:mode==='inclusive'?amount-vat:amount,vat,total:mode==='exclusive'?amount+vat:amount}
+ return {base:mode==='inclusive'?amount-vat:amount-tncn,vat,total:mode==='exclusive'?amount+vat:amount,tncn}
 }
 
 /** Group whole đồng with dots: "1250000" → "1.250.000" (empty stays empty). */

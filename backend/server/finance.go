@@ -66,6 +66,11 @@ func (s *Server) ensureFinance(ctx context.Context) {
 			`CREATE INDEX IF NOT EXISTS finance_files_owner_idx ON finance_files (tenant_id, owner_kind, owner_id)`,
 			`ALTER TABLE finance_statements ADD COLUMN IF NOT EXISTS vat_mode text NOT NULL DEFAULT 'none' CHECK (vat_mode IN ('none','exclusive','inclusive'))`,
 			`ALTER TABLE finance_statements ADD COLUMN IF NOT EXISTS vat_rate_bps integer NOT NULL DEFAULT 0 CHECK (vat_rate_bps BETWEEN 0 AND 10000)`,
+			// Hóa đơn "Không VAT, trừ TNCN" (owner, 2026-11-01) is a fourth vat_mode, its rate in vat_rate_bps.
+			`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'finance_statements_vat_mode_check' AND pg_get_constraintdef(oid) LIKE '%tncn%') THEN
+  ALTER TABLE finance_statements DROP CONSTRAINT IF EXISTS finance_statements_vat_mode_check;
+  ALTER TABLE finance_statements ADD CONSTRAINT finance_statements_vat_mode_check CHECK (vat_mode IN ('none','exclusive','inclusive','tncn'));
+END IF; END $$`,
 			`ALTER TABLE finance_receipts ADD COLUMN IF NOT EXISTS vat_amount bigint NOT NULL DEFAULT 0 CHECK (vat_amount >= 0 AND vat_amount <= amount)`,
 			// When a statement was locked: the day the T+1 part of its cases falls due (payout_plan_setting.go).
 			`ALTER TABLE finance_statements ADD COLUMN IF NOT EXISTS locked_at timestamptz`,
@@ -444,7 +449,7 @@ WHERE st.tenant_id = $1 ORDER BY st.period DESC, a.name`, tenant, s.orderDatePro
 		item["tax_base"], item["vat_amount"], item["invoice_total"] = nil, nil, nil
 		if theirs != nil {
 			tax := statementVAT(*theirs, vatMode, vatRate)
-			item["tax_base"], item["vat_amount"], item["invoice_total"] = tax.Base, tax.VAT, tax.Total
+			item["tax_base"], item["vat_amount"], item["invoice_total"], item["tncn_amount"] = tax.Base, tax.VAT, tax.Total, tax.TNCN
 		}
 		if invDate != nil {
 			item["invoice_date"] = invDate.Format("2006-01-02")
@@ -602,7 +607,7 @@ func (s *Server) updateStatement(w http.ResponseWriter, r *http.Request) {
 	if body.VatRate != nil {
 		vatRate = *body.VatRate
 	}
-	if (vatMode != "none" && vatMode != "exclusive" && vatMode != "inclusive") || vatRate < 0 || vatRate > 10000 || (invAmount != nil && (*invAmount < 0 || *invAmount > 9_000_000_000_000_000)) || (theirs != nil && *theirs > 9_000_000_000_000_000) {
+	if (vatMode != "none" && vatMode != "exclusive" && vatMode != "inclusive" && vatMode != "tncn") || vatRate < 0 || vatRate > 10000 || (invAmount != nil && (*invAmount < 0 || *invAmount > 9_000_000_000_000_000)) || (theirs != nil && *theirs > 9_000_000_000_000_000) {
 		badRequest(w, r, "số tiền hoặc cấu hình VAT không hợp lệ")
 		return
 	}
@@ -636,6 +641,11 @@ func (s *Server) updateStatement(w http.ResponseWriter, r *http.Request) {
 		}
 		if invAmount != nil && *invAmount != statementVAT(*theirs, vatMode, vatRate).Total && diff == "" {
 			badRequest(w, r, "tiền hóa đơn khác tổng gồm VAT: ghi lý do chênh lệch")
+			return
+		}
+		// Hóa đơn "Có xuất VAT" needs its invoice number; "Không VAT, trừ TNCN" has none (owner, 2026-11-01).
+		if vatMode != "tncn" && strings.TrimSpace(invNo) == "" {
+			badRequest(w, r, "hóa đơn có xuất VAT: nhập số hóa đơn")
 			return
 		}
 		// Chênh lệch = the partner's confirmed figure − our claim (owner, 2026-10-31), whatever the VAT mode.
