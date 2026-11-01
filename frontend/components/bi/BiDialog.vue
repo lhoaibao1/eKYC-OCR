@@ -3,7 +3,8 @@ import { X } from "lucide-vue-next"
 
 // One Power BI-style dialog for every "Tạo mới" of the Đối soát app (owner, 2026-11-01: "tạo đối soát này kia bấm tạo
 // mới ra chọn kỳ này kia chứ, hộp thoại popup rõ ràng"): a title, what it does, the fields, the actions at the bottom.
-// Esc or the backdrop closes it unless it is busy.
+// Esc or the backdrop closes it unless it is busy. Moved to the app's root (.bi): over the whole screen, and the
+// app's own buttons and fields keep their look.
 const props = defineProps<{ title: string; sub?: string; wide?: boolean; busy?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 const close = () => { if (!props.busy) emit("close") }
@@ -13,7 +14,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey))
 </script>
 
 <template>
-  <Teleport to="body">
+  <Teleport to=".bi">
     <div class="bd" @mousedown.self="close">
       <section class="bd__card" :class="{ 'is-wide': wide }" role="dialog" aria-modal="true" :aria-label="title">
         <header class="bd__h"><div><h3>{{ title }}</h3><p v-if="sub">{{ sub }}</p></div><button type="button" class="bd__x" aria-label="Đóng" :disabled="busy" @click="close"><X :size="18" /></button></header>
