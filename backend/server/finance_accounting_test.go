@@ -310,11 +310,12 @@ func TestFinanceAccountingPaginationVATTaxAndPublisherAssignment(t *testing.T) {
 	call(s.refreshStatement, request(admin, "POST", "/", nil, statement), 400)
 
 	// Tiền về from the statement itself (owner, 2026-10-31: "chỉ cần nhập mã tt"): only the bank reference is typed;
-	// the receipt is the "Thực nhận sau VAT" still open (10 000 came in earlier), no VAT added on top.
+	// the receipt is the statement's whole "Thực nhận sau VAT" (money recorded elsewhere, not on this statement, does not
+	// count: owner 2026-11-01), no VAT added on top; what the cases cannot take stays unallocated on the receipt.
 	call(s.receiveStatement, request(admin, "POST", "/", map[string]any{"bank_ref": ""}, statement), 400)
 	call(s.receiveStatement, request(viewer, "POST", "/", map[string]any{"bank_ref": "FT-1"}, statement), 403)
 	got := call(s.receiveStatement, request(admin, "POST", "/", map[string]any{"bank_ref": "FT-1"}, statement), 201)
-	if !strings.Contains(got.Body.String(), `"amount":112000`) || !strings.Contains(got.Body.String(), `"vat_amount":0`) || !strings.Contains(got.Body.String(), `"unallocated":0`) {
+	if !strings.Contains(got.Body.String(), `"amount":122000`) || !strings.Contains(got.Body.String(), `"vat_amount":0`) || !strings.Contains(got.Body.String(), `"unallocated":10000`) {
 		t.Fatal("statement receipt", got.Body.String())
 	}
 	var open int64

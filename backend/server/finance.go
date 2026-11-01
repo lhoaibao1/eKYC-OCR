@@ -74,6 +74,10 @@ func (s *Server) ensureFinance(ctx context.Context) {
 			// When a statement was locked: the day the T+1 part of its cases falls due (payout_plan_setting.go).
 			`ALTER TABLE finance_statements ADD COLUMN IF NOT EXISTS locked_at timestamptz`,
 			`ALTER TABLE finance_statements ADD COLUMN IF NOT EXISTS statement_no text NOT NULL DEFAULT ''`,
+			// Tiền về recorded from a statement belongs to it: Đã nhận = these receipts (finance_statement_actions.go).
+			`ALTER TABLE finance_receipts ADD COLUMN IF NOT EXISTS statement_id uuid REFERENCES finance_statements(id) ON DELETE SET NULL`,
+			`UPDATE finance_receipts r SET statement_id = st.id FROM finance_statements st JOIN advertisers a ON a.id = st.advertiser_id
+WHERE r.statement_id IS NULL AND r.tenant_id = st.tenant_id AND r.advertiser_id = st.advertiser_id AND r.note = 'Biên bản ' || a.name || ' kỳ ' || st.period`,
 			// Ngoại lệ (finance_exceptions.go): a case reconciled in another month, and money adjustments on a statement.
 			`CREATE TABLE IF NOT EXISTS finance_case_period (
   tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE CASCADE, conversion_id uuid NOT NULL REFERENCES conversions(id) ON DELETE CASCADE,

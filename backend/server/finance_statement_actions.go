@@ -167,8 +167,8 @@ WHERE i.statement_id = $1 AND c.status IN ('approved', 'paid') ORDER BY COALESCE
 	actor, _ := platformhttp.UserID(ctx)
 	note := "Biên bản " + partner + " kỳ " + period
 	var receipt uuid.UUID
-	if err := tx.QueryRow(ctx, `INSERT INTO finance_receipts (tenant_id, advertiser_id, amount, received_on, bank_ref, note, created_by, vat_amount)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`, tenant, adv, net+vat, day, ref, note, pgUUID(actor), vat).Scan(&receipt); err != nil {
+	if err := tx.QueryRow(ctx, `INSERT INTO finance_receipts (tenant_id, advertiser_id, amount, received_on, bank_ref, note, created_by, vat_amount, statement_id)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, tenant, adv, net+vat, day, ref, note, pgUUID(actor), vat, id).Scan(&receipt); err != nil {
 		writeInternal(w, r, err)
 		return
 	}
@@ -191,11 +191,13 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`, tenant, adv, net+vat, day, ref, 
 	platformhttp.WriteData(w, http.StatusCreated, map[string]any{"receipt_id": receipt, "amount": net + vat, "vat_amount": vat, "allocated": spread, "unallocated": net - spread})
 }
 
-// statementReceived: the money recorded on a statement's cases (partner_payments, before VAT).
+// statementReceived: the money received for a statement — the sum of the receipts recorded on it (owner, 2026-11-01:
+// "t đã chốt rồi mà về tiền t xác nhận đúng 100% số tiền … liên quan gì đến các case có trạng thái"). How a receipt is
+// spread over the cases does not change it.
 func (s *Server) statementReceived(ctx context.Context, q interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }, id uuid.UUID) (int64, error) {
 	var got int64
-	err := q.QueryRow(ctx, `SELECT COALESCE(sum(pp.amount), 0)::bigint FROM finance_statement_items i JOIN partner_payments pp ON pp.conversion_id = i.conversion_id WHERE i.statement_id = $1`, id).Scan(&got)
+	err := q.QueryRow(ctx, `SELECT COALESCE(sum(amount), 0)::bigint FROM finance_receipts WHERE statement_id = $1`, id).Scan(&got)
 	return got, err
 }
