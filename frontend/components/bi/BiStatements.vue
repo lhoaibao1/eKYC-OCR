@@ -102,12 +102,15 @@ const openLeft=computed(()=>cur.value&&cur.value.tax_base!=null?Math.max(0,cur.v
 // What "Ghi nhận tiền về" records, like the server (finance_statement_actions.go): the statement's "Thực nhận sau
 // VAT" minus what was already recorded — no VAT on top (owner, 2026-10-31).
 const receiveNow=computed(()=>({net:openLeft.value,vat:0,total:openLeft.value}))
-async function receive(){
-  const s=cur.value;if(!s)return
-  const ref=await askText({kind:'money',title:`Ghi nhận tiền về: ${s.partner} kỳ ${monthLabel(s.period)}`,body:`Số tiền sẽ ghi nhận: ${full(receiveNow.value.total)} đ\n= thực nhận sau VAT ${full(s.tax_base||0)} đ − đã ghi nhận ${full(s.received||0)} đ\n(Đối soát chốt ${full(s.partner_amount||0)} đ, VAT ${full(s.vat_amount||0)} đ) · Ngày tiền về: hôm nay.`,input:{label:'Mã thanh toán',placeholder:'Mã giao dịch trên sao kê ngân hàng',required:true},ok:'Ghi nhận'})
-  if(ref==null)return
+// Ghi nhận tiền về asks the bank code and the day the money came (owner, 2026-11-01: "chưa cho chọn ngày tiền về"),
+// today by default, never a future day (the server checks the same).
+const todayVN=()=>new Date(Date.now()+7*3600e3).toISOString().slice(0,10)
+const rcv=reactive({open:false,ref:'',day:''})
+function receive(){if(!cur.value)return;Object.assign(rcv,{open:true,ref:'',day:todayVN()})}
+async function confirmReceive(){
+  const s=cur.value;if(!s||!rcv.ref.trim()||!rcv.day)return
   busy.value=true
-  try{const r=await api<{data:{amount:number}}>(`/api/v1/tenant/finance/statements/${s.id}/receive`,{method:'POST',body:{bank_ref:ref.trim()}});await refresh();await Promise.all(['/api/v1/tenant/finance/receipts','/api/v1/tenant/reconcile'].map(k=>client.invalidateQueries({queryKey:[k]})));toast({tone:'success',title:`Đã ghi nhận tiền về ${full(r.data.amount)} đ`})}
+  try{const r=await api<{data:{amount:number}}>(`/api/v1/tenant/finance/statements/${s.id}/receive`,{method:'POST',body:{bank_ref:rcv.ref.trim(),received_on:rcv.day}});rcv.open=false;await refresh();await Promise.all(['/api/v1/tenant/finance/receipts','/api/v1/tenant/reconcile'].map(k=>client.invalidateQueries({queryKey:[k]})));toast({tone:'success',title:`Đã ghi nhận tiền về ${full(r.data.amount)} đ ngày ${day(rcv.day)}`})}
   catch(e){toast({tone:'error',title:errorMessage(e,'Không ghi nhận được tiền về')})}
   finally{busy.value=false}
 }
@@ -204,9 +207,24 @@ async function exportItems(){
   </section>
   <BiSkeleton v-else-if="statements.isPending.value" /><p v-else class="bi-notice is-error" role="alert">{{statements.isError.value?(statements.error.value as Error).message:'Biên bản không còn trong danh sách.'}}<button type="button" class="link-btn" @click="closeDocument">Về danh sách</button></p>
  </div>
+<div v-if="rcv.open&&cur" class="rcv-dlg" role="dialog" aria-modal="true" aria-label="Ghi nhận tiền về">
+  <form class="rcv-dlg__card" @submit.prevent="confirmReceive">
+   <h3>Ghi nhận tiền về: {{cur.partner}} kỳ {{monthLabel(cur.period)}}</h3>
+   <p class="rcv-sum"><span>Số tiền sẽ ghi nhận</span><b>{{full(receiveNow.total)}} đ</b></p>
+   <p class="bi-muted">= thực nhận sau VAT {{full(cur.tax_base||0)}} đ − đã ghi nhận {{full(cur.received||0)}} đ (đối soát chốt {{full(cur.partner_amount||0)}} đ, VAT {{full(cur.vat_amount||0)}} đ)</p>
+   <div class="frm rcv-frm"><label>Mã thanh toán *<input v-model="rcv.ref" maxlength="120" required placeholder="Mã giao dịch trên sao kê ngân hàng"/></label><label>Ngày tiền về *<input v-model="rcv.day" type="date" :max="todayVN()" required/></label></div>
+   <footer><button type="button" class="ghost-btn" :disabled="busy" @click="rcv.open=false">Hủy</button><button type="submit" class="pay-btn" :disabled="busy||!rcv.ref.trim()||!rcv.day">Ghi nhận</button></footer>
+  </form>
+ </div>
 </template>
 <style>
 .bi-timeline{list-style:none;margin:0;padding:8px 0}.bi-timeline li{display:grid;grid-template-columns:150px 1fr;gap:14px;padding:10px 0 10px 14px;border-left:2px solid #E1DFDD;position:relative}.bi-timeline li::before{content:'';position:absolute;left:-6px;top:15px;width:10px;height:10px;border-radius:50%;background:#F2C811;border:2px solid #fff}.bi-timeline time{font-size:12px;color:#605e5c}.bi-timeline p{margin:2px 0 0}.bi-hist-sum{padding:10px 0;font-weight:600;color:#252423}.bi-muted{font-size:12px;color:#605e5c;line-height:1.6}.bi-undone td{color:#A19F9D}.bi-moved{margin-left:6px;padding:0 6px;border-radius:2px;background:#FFF4CE;color:#8A6100;font-size:11px}.bi-exc{display:grid;gap:8px;margin:14px 0 4px;padding:12px;border:1px solid #E1DFDD;background:#fff}.bi-exc h4{margin:0;font-size:14px;font-weight:600;color:#252423!important}.bi-exc input{height:30px;padding:0 8px;border:1px solid #8A8886;border-radius:2px;font:inherit}.bi-exc .bi-exc__note{flex:1;min-width:260px}.bi-exc .warn{color:#A4262C}.bi-statements .v-h{flex-wrap:wrap;gap:16px}.bi-statements button .lucide{flex:none}.bi-statements button:has(.lucide){display:inline-flex;align-items:center;gap:6px}.bi-statements h2{color:#252423!important;margin:8px 0;font-size:21px;font-weight:600}.bi-document-filters{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 0}.bi-document-filters input[type=search]{min-width:240px;height:32px;padding:6px 10px;border:1px solid #a19f9d;border-radius:0}.bi-document-filters .bi-select-wrap{width:190px}.bi-notice{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid #d2d0ce;background:#f3f2f1;font-size:12px;line-height:1.6}.bi-notice.is-error{border-color:#f1bbbc;background:#fdf3f4;color:#a4262c}.bi-notice.is-warning{border-color:#e8d293;background:#fffbeb;color:#805b10}.bi-changed{display:block;color:#a76c00;font-size:10px;margin-top:3px}.bi-doc-head{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-bottom:12px;border-bottom:1px solid #edebe9}.bi-document-totals{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;padding:8px 0 12px}.bi-document-totals article{padding:14px 16px;border:1px solid #e1dfdd;display:grid;gap:8px}.bi-document-totals span{font-size:11px;color:#605e5c}.bi-document-totals b{font-size:22px;font-weight:600}
 .bi-document-totals small{font-size:12px;color:#605e5c}.bi-document-totals small.warn,.v-table td.warn{color:#A4262C}
 .bi-docno{display:block;font-weight:400}.bi-wait{text-align:center;font-style:italic}.bi-document-tabs{display:flex;gap:20px;border-bottom:1px solid #e1dfdd}.bi-document-tabs button{border:0;background:transparent;border-bottom:3px solid transparent;padding:10px 4px}.bi-document-tabs button.is-on{border-bottom-color:#f2c811;font-weight:600}.bi-document-tabs small{padding:2px 6px;margin-left:5px;background:#f3f2f1;color:#605e5c}.bi-statement-cases{max-height:calc(100dvh - 730px);min-height:180px;overflow:auto}.bi-document-case-total{padding:6px 8px}.bi-invoice-form{border:0;margin:0;padding:16px 0!important}.bi-invoice-form:disabled{opacity:.8}.bi-document-files{min-height:180px;padding:18px;display:flex;gap:12px;flex-direction:column}.bi-document-files>a{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid #e1dfdd;color:#0f6cbd}.bi-document-files small{margin-left:auto;color:#605e5c}.bi-document-actions{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 0 0;border-top:1px solid #e1dfdd;background:#fff}.bi-document-actions>div{display:flex;gap:8px}.bi-dirty{font-size:11px;color:#9a6700;margin-left:10px}.bi-unassigned{color:#a76c00;background:#fff4ce;padding:3px 6px;border-radius:2px}
+.rcv-dlg{position:fixed;inset:0;z-index:950;display:grid;place-items:center;background:#ffffff66;font-family:"Segoe UI",Arial,sans-serif}
+.rcv-dlg__card{width:min(560px,calc(100vw - 32px));padding:20px 24px 22px;border-radius:2px;background:#fff;color:#252423;box-shadow:0 25.6px 57.6px #00000038,0 4.8px 14.4px #0000002e}
+.rcv-dlg__card h3{margin:0 0 12px;font-size:18px;font-weight:600;color:#252423!important}
+.rcv-sum{display:flex;justify-content:space-between;align-items:baseline;margin:0;padding:10px 12px;background:#F3F2F1}.rcv-sum b{font-size:20px}
+.rcv-frm{grid-template-columns:1fr 1fr!important;margin-top:12px}
+.rcv-dlg__card footer{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
 </style>
