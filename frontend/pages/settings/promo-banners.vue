@@ -29,7 +29,8 @@ async function upload(file: File): Promise<string> {
 function pickFile(then: (f: File) => void) {
   const input = document.createElement("input")
   input.type = "file"
-  input.accept = "image/png,image/jpeg,image/webp"
+  // GIF too (owner, 2026-11-02: "banner k cho up file gif?"): the server keeps it animated, up to 8 MB.
+  input.accept = "image/png,image/jpeg,image/gif"
   input.onchange = () => { const f = input.files?.[0]; if (f) then(f) }
   input.click()
 }
