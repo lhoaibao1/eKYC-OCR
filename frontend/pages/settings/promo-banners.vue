@@ -13,7 +13,7 @@ type Banner = { id: string; image_url: string; title: string; link: string; acti
 type Config = { every_hours: number; items: Banner[] }
 
 const client = useQueryClient()
-const query = useQuery({ queryKey: ["/api/v1/promo-banners", "all"], queryFn: () => api<{ data: Config }>("/api/v1/promo-banners?all=1") })
+const query = useQuery({ queryKey: ["/api/v1/tenant/promo-banners", "all"], queryFn: () => api<{ data: Config }>("/api/v1/tenant/promo-banners?all=1") })
 const draft = ref<Config>({ every_hours: 24, items: [] })
 watch(() => query.data.value?.data, (d) => { if (d) draft.value = JSON.parse(JSON.stringify(d)) }, { immediate: true })
 const dirty = computed(() => JSON.stringify(draft.value) !== JSON.stringify(query.data.value?.data ?? null))
@@ -23,7 +23,7 @@ const uploading = ref("")
 async function upload(file: File): Promise<string> {
   const form = new FormData()
   form.append("file", file)
-  const res = await api<{ data: { url: string } }>("/api/v1/promo-banners/image", { method: "POST", body: form })
+  const res = await api<{ data: { url: string } }>("/api/v1/tenant/promo-banners/image", { method: "POST", body: form })
   return res.data.url
 }
 function pickFile(then: (f: File) => void) {
@@ -73,9 +73,9 @@ const saving = ref(false)
 async function save() {
   saving.value = true
   try {
-    const res = await api<{ data: Config }>("/api/v1/promo-banners", { method: "PUT", body: draft.value })
-    client.setQueryData(["/api/v1/promo-banners", "all"], res)
-    await client.invalidateQueries({ queryKey: ["/api/v1/promo-banners"] })
+    const res = await api<{ data: Config }>("/api/v1/tenant/promo-banners", { method: "PUT", body: draft.value })
+    client.setQueryData(["/api/v1/tenant/promo-banners", "all"], res)
+    await client.invalidateQueries({ queryKey: ["/api/v1/tenant/promo-banners"] })
     toast({ tone: "success", title: "Đã lưu banner" })
   } catch (err) {
     toast({ tone: "error", title: errorMessage(err, "Không lưu được") })

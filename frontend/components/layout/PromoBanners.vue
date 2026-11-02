@@ -10,7 +10,7 @@ import { api } from "~/lib/api/client"
 // báo (which can also preview it: the "hub-promo-preview" event).
 type Banner = { id: string; image_url: string; title: string; link: string }
 const SEEN = "hub_active_at"
-const q = useQuery({ queryKey: ["/api/v1/promo-banners"], queryFn: () => api<{ data: { every_hours: number; items: Banner[] } }>("/api/v1/promo-banners"), staleTime: 300_000 })
+const q = useQuery({ queryKey: ["/api/v1/tenant/promo-banners"], queryFn: () => api<{ data: { every_hours: number; items: Banner[] } }>("/api/v1/tenant/promo-banners"), staleTime: 300_000 })
 const shown = ref<Banner[]>([])
 const at = ref(0)
 let away = 0 // ms since this device was last active, read once when the app opens

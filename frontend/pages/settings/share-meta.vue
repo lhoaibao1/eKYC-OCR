@@ -13,7 +13,7 @@ type Page = { path: string; title: string; description: string; image_url: strin
 type Config = { title: string; description: string; image_url: string; campaigns: boolean; pages: Page[] }
 
 const client = useQueryClient()
-const query = useQuery({ queryKey: ["/api/v1/share-meta/settings"], queryFn: () => api<{ data: Config }>("/api/v1/share-meta/settings") })
+const query = useQuery({ queryKey: ["/api/v1/tenant/share-meta/settings"], queryFn: () => api<{ data: Config }>("/api/v1/tenant/share-meta/settings") })
 const draft = ref<Config>({ title: "", description: "", image_url: "", campaigns: true, pages: [] })
 watch(() => query.data.value?.data, (d) => { if (d) draft.value = JSON.parse(JSON.stringify(d)) }, { immediate: true })
 const dirty = computed(() => JSON.stringify(draft.value) !== JSON.stringify(query.data.value?.data ?? null))
@@ -31,7 +31,7 @@ function pickImage(key: string, set: (url: string) => void) {
     try {
       const form = new FormData()
       form.append("file", f)
-      const res = await api<{ data: { url: string } }>("/api/v1/share-meta/image", { method: "POST", body: form })
+      const res = await api<{ data: { url: string } }>("/api/v1/tenant/share-meta/image", { method: "POST", body: form })
       set(res.data.url)
     } catch (err) {
       toast({ tone: "error", title: errorMessage(err, "Không tải được ảnh") })
@@ -61,8 +61,8 @@ const saving = ref(false)
 async function save() {
   saving.value = true
   try {
-    const res = await api<{ data: Config }>("/api/v1/share-meta/settings", { method: "PUT", body: draft.value })
-    client.setQueryData(["/api/v1/share-meta/settings"], res)
+    const res = await api<{ data: Config }>("/api/v1/tenant/share-meta/settings", { method: "PUT", body: draft.value })
+    client.setQueryData(["/api/v1/tenant/share-meta/settings"], res)
     toast({ tone: "success", title: "Đã lưu", description: "Zalo / Facebook có thể giữ ảnh cũ của link đã chia sẻ một thời gian." })
   } catch (err) {
     toast({ tone: "error", title: errorMessage(err, "Không lưu được") })
