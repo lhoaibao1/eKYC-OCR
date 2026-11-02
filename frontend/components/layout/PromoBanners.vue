@@ -13,6 +13,10 @@ const SEEN = "hub_active_at"
 const q = useQuery({ queryKey: ["/api/v1/tenant/promo-banners"], queryFn: () => api<{ data: { every_hours: number; items: Banner[] } }>("/api/v1/tenant/promo-banners"), staleTime: 300_000 })
 const shown = ref<Banner[]>([])
 const at = ref(0)
+// The card takes the picture's shape (owner, 2026-11-02, a landscape GIF shrunk to 460px on a computer: "wtf men?"):
+// as wide as the screen allows, up to 1000px, but never taller than 80% of the screen; phones stay full width.
+const ratio = ref(0)
+const cardStyle = computed(() => (ratio.value ? { width: `min(1000px, 100%, calc(80vh * ${ratio.value.toFixed(4)}))` } : {}))
 let away = 0 // ms since this device was last active, read once when the app opens
 
 function stamp() {
@@ -47,9 +51,17 @@ function preview(e: CustomEvent<Banner[]>) {
   if (e.detail?.length) open(e.detail)
 }
 function open(items: Banner[]) {
-  shown.value = items
-  at.value = 0
-  startAuto()
+  // The first picture is loaded before the card shows, so it opens at its final size.
+  const img = new Image()
+  const show = () => {
+    ratio.value = img.naturalHeight ? img.naturalWidth / img.naturalHeight : 0
+    shown.value = items
+    at.value = 0
+    startAuto()
+  }
+  img.onload = show
+  img.onerror = show
+  img.src = items[0]!.image_url
 }
 function close() {
   shown.value = []
@@ -89,7 +101,7 @@ const touchEnd = (e: TouchEvent) => {
   <Teleport to="body">
     <Transition name="promo">
       <div v-if="shown.length" class="promo" role="dialog" aria-modal="true" aria-label="Thông báo" @click.self="close">
-        <section class="promo__card">
+        <section class="promo__card" :style="cardStyle">
           <button type="button" class="promo__x" aria-label="Đóng" @click="close"><X :size="18" /></button>
           <div class="promo__view" @touchstart.passive="touchStart" @touchend="touchEnd">
             <div class="promo__track" :style="{ transform: `translateX(-${at * 100}%)` }">
@@ -120,7 +132,7 @@ const touchEnd = (e: TouchEvent) => {
 .promo__track { display: flex; transition: transform .45s cubic-bezier(.2, .8, .2, 1); }
 .promo__slide { position: relative; flex: 0 0 100%; padding: 0; border: 0; background: transparent; cursor: default; display: block; -webkit-touch-callout: none; }
 .promo__slide--link { cursor: pointer; }
-.promo__slide img { display: block; width: 100%; max-height: 72vh; object-fit: cover; user-select: none; }
+.promo__slide img { display: block; width: 100%; max-height: 80vh; object-fit: contain; user-select: none; }
 .promo__title { position: absolute; left: 0; right: 0; bottom: 0; padding: 28px 16px 14px; background: linear-gradient(180deg, transparent, rgba(5, 4, 15, .78)); color: #fff; font-size: 15px; font-weight: 700; text-align: left; }
 .promo__nav { position: absolute; top: 50%; z-index: 2; display: grid; place-items: center; width: 34px; height: 34px; margin-top: -17px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .85); color: #111; cursor: pointer; }
 .promo__nav--l { left: 10px; }
