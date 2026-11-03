@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# DRAFT v2 of scripts/deploy-uat: build a specific commit from a clean worktree and put it on HUB UAT.
+#   scripts/deploy-uat-v2 <git-sha-or-ref>
+# Never builds the working tree. Writes $UAT/.release.json (sha stamp) which promote-uat-v2 checks against the tag.
+# Env overrides: BUILD_ROOT (/opt/3rdvn-build), UAT (/opt/3rdvn-uat), RELEASE_STATE_DIR (/opt/3rdvn-prod).
+set -euo pipefail
+[ $# -eq 1 ] || { echo "usage: scripts/deploy-uat-v2 <git-sha-or-ref>" >&2; exit 2; }
+REF=$1
+SRC="$(cd "$(dirname "$0")/.." && pwd)"          # the repo this script lives in (any checkout/worktree of it)
+BUILD_ROOT=${BUILD_ROOT:-/opt/3rdvn-build}
+UAT=${UAT:-/opt/3rdvn-uat}
+RELEASE_STATE_DIR=${RELEASE_STATE_DIR:-/opt/3rdvn-prod}
+WT="$BUILD_ROOT/uat-src"
+
+SHA=$(git -C "$SRC" rev-parse --verify --quiet "$REF^{commit}") || { echo "LỖI: '$REF' không phải commit" >&2; exit 1; }
+SHORT=${SHA:0:12}
+
+mkdir -p "$BUILD_ROOT"
+exec 9>"$BUILD_ROOT/.lock"
+flock -w 1800 9 || { echo "LỖI: đang có một lần triển khai khác (khoá $BUILD_ROOT/.lock)" >&2; exit 1; }
+
+# Clean detached worktree at the exact commit. Dirty = somebody touched it by hand: refuse, do not paper over.
+if [ ! -e "$WT/.git" ]; then
+  git -C "$SRC" worktree prune
+  git -C "$SRC" worktree add --detach "$WT" "$SHA"
+fi
+if [ -n "$(git -C "$WT" status --porcelain)" ]; then
+  echo "LỖI: $WT không sạch — không build:" >&2; git -C "$WT" status --short >&2; exit 1
+fi
+git -C "$WT" checkout --detach --quiet "$SHA"
+[ "$(git -C "$WT" rev-parse HEAD)" = "$SHA" ] || { echo "LỖI: worktree không ở $SHA" >&2; exit 1; }
+cd "$WT"
+
+"$WT/scripts/check" --quick   # note: its gofmt step looks at `git diff HEAD`, empty on a clean tree
+
+# Dependencies come from the lockfile of THIS commit, never from the live checkout's node_modules.
+if [ ! -d frontend/node_modules ] || [ "$(cat frontend/node_modules/.lock-sha 2>/dev/null)" != "$(sha256sum frontend/package-lock.json | cut -d' ' -f1)" ]; then
+  (cd frontend && ../scripts/heavy npm ci && sha256sum package-lock.json | cut -d' ' -f1 > node_modules/.lock-sha)
+fi
+
+mkdir -p "$UAT/bin"
+scripts/heavy go build -o "$UAT/bin/api.new" ./backend/cmd/api
+# Go embeds the commit (vcs.revision) when built inside a git tree: cheap proof the binary is this SHA.
+GOREV=$(go version -m "$UAT/bin/api.new" 2>/dev/null | awk '$2=="vcs.revision"{sub("vcs.revision=","",$2);print $2}' || true)
+[ -z "$GOREV" ] || [ "$GOREV" = "$SHA" ] || { echo "LỖI: binary mang SHA $GOREV, cần $SHA" >&2; rm -f "$UAT/bin/api.new"; exit 1; }
+rm -rf "$UAT/web.new"
+(cd frontend && HUB_OUTPUT_DIR="$UAT/web.new" ../scripts/heavy npm run build)
+[ -z "$(git status --porcelain)" ] || { echo "LỖI: build làm bẩn worktree:" >&2; git status --short >&2; exit 1; }
+
+# Config: same as before, but release.json is live state (promote writes it), not what is committed at $SHA.
+rsync -a --exclude release.json config/ "$UAT/config/"
+[ -f "$RELEASE_STATE_DIR/release.json" ] && cp "$RELEASE_STATE_DIR/release.json" "$UAT/config/release.json"
+
+# Swap (keep the previous build so a failed health check can put it back).
+rm -rf "$UAT/web.old" "$UAT/bin/api.old"
+[ -d "$UAT/web" ] && mv "$UAT/web" "$UAT/web.old"
+[ -f "$UAT/bin/api" ] && cp -p "$UAT/bin/api" "$UAT/bin/api.old"
+mv "$UAT/web.new" "$UAT/web"
+mv "$UAT/bin/api.new" "$UAT/bin/api"
+systemctl restart 3rdvn-uat-api.service 3rdvn-uat-web.service
+health() {
+  a=; w=
+  for _ in $(seq 1 40); do
+    a=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3411/healthz || true)
+    w=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3421/ || true)
+    [ "$a" = 200 ] && [ "$w" = 200 ] && return 0
+    sleep 1
+  done
+  return 1
+}
+if ! health; then
+  echo "uat api=$a web=$w — LỖI, đang quay lại bản cũ"
+  if [ -d "$UAT/web.old" ]; then rm -rf "$UAT/web"; mv "$UAT/web.old" "$UAT/web"; fi
+  [ -f "$UAT/bin/api.old" ] && mv "$UAT/bin/api.old" "$UAT/bin/api"
+  systemctl restart 3rdvn-uat-api.service 3rdvn-uat-web.service
+  health && echo "Đã quay lại bản UAT cũ." || echo "LỖI NẶNG: UAT vẫn không trả lời"
+  exit 1
+fi
+echo "uat api=$a web=$w"
+
+BUILD=$(curl -s http://127.0.0.1:3421/app-version | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).build))')
+echo "$BUILD" > "$UAT/.version"
+PRODV=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('desktop',{}).get('version','2.0.0'))" "$UAT/config/release.json" 2>/dev/null || echo 2.0.0)
+VER=$(scripts/uat-release-note "$UAT/data/uat-release.json" "$BUILD" "$PRODV" "$UAT/data/uat-notes.json")
+
+# Hashes: shared definition with promote-uat-v2 (keep the two functions identical).
+tree_sha() { (cd "$1" && LC_ALL=C find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1); }
+API_SHA=$(sha256sum "$UAT/bin/api" | cut -d' ' -f1)
+WEB_SHA=$(tree_sha "$UAT/web")
+python3 - "$UAT/.release.json" "$SHA" "$SHORT" "$REF" "$API_SHA" "$WEB_SHA" "$VER" <<'PY'
+import json, os, sys, datetime
+out, sha, short, ref, api, web, ver = sys.argv[1:8]
+json.dump({"sha": sha, "short": short, "built_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+           "ref": ref, "api_sha256": api, "web_tree_sha256": web, "hub_version": ver}, open(out + ".tmp", "w"), indent=2)
+os.replace(out + ".tmp", out)
+PY
+echo "UAT now runs $VER (commit $SHORT, build ${BUILD:0:8}) — test on https://uat-app.3rdvn.io.vn, then Hệ thống → Phát hành → Áp dụng cho Prod"

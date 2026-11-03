@@ -49,3 +49,6 @@ rollback/
 
 # Techcombank sample files from the owner: real names and account numbers, never committed (2026-11-01).
 Techcombank/
+
+# Per-machine Claude Code permissions.
+.claude/settings.local.json

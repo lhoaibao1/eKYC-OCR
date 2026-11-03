@@ -1,0 +1,46 @@
+/* Đối soát (doisoat.3rdvn.io.vn, /bi): messages and confirm dialogs look like Power BI's — Fluent message bars and
+   dialogs, square corners, Segoe UI — not the HUB's dark capsule and rounded card (owner, 2026-10-31). html.pbi is
+   set in app.vue on the report host. */
+html.pbi { --pbi-font: "Segoe UI", "Segoe UI Web (West European)", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif; }
+
+html.pbi .hub-toasts { top: 96px; right: 16px; bottom: auto; width: min(100% - 32px, 400px); gap: 6px; }
+html.pbi .hub-toast { --tone: #605E5C; --bg: #F3F2F1; align-items: flex-start; gap: 10px; padding: 10px 8px 10px 12px; border: 0; border-radius: 2px; background: var(--bg); color: #323130; box-shadow: 0 6.4px 14.4px #00000021, 0 1.2px 3.6px #0000001c; -webkit-backdrop-filter: none; backdrop-filter: none; font-family: var(--pbi-font); }
+html.pbi .hub-toast--success { --tone: #107C10; --bg: #DFF6DD; }
+html.pbi .hub-toast--error { --tone: #A4262C; --bg: #FDE7E9; }
+html.pbi .hub-toast--warning { --tone: #797775; --bg: #FFF4CE; }
+html.pbi .hub-toast__ico { width: 16px; height: 16px; margin-top: 1px; }
+html.pbi .hub-toast__title { font-size: 13px; font-weight: 600; color: #323130; }
+html.pbi .hub-toast__desc { font-size: 12px; color: #605E5C; }
+html.pbi .hub-toast__close { width: 24px; height: 24px; border-radius: 2px; color: #605E5C; }
+html.pbi .hub-toast__close:hover { background: #0000000d; color: #323130; }
+
+html.pbi .nova-modal__backdrop { background: #ffffff66 !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+html.pbi .cfm { --cfm-c: #118DFF; justify-items: stretch; gap: 0; width: min(480px, calc(100vw - 32px)); padding: 20px 24px 24px; border-radius: 2px; background: #fff; color: #252423; box-shadow: 0 25.6px 57.6px #00000038, 0 4.8px 14.4px #0000002e; text-align: left; font-family: var(--pbi-font); }
+html.pbi .cfm--red { --cfm-c: #A4262C; }
+html.pbi .cfm__icon { display: none; }
+html.pbi .cfm__title { margin: 0 0 12px; font-size: 20px; font-weight: 600; line-height: 1.4; color: #252423 !important; }
+html.pbi .cfm__body { font-size: 14px; line-height: 1.45; color: #605E5C; }
+html.pbi .cfm__field { margin-top: 14px; font-size: 13px; font-weight: 600; color: #252423; }
+html.pbi .cfm__field input, html.pbi .cfm__field textarea { border: 1px solid #8A8886; border-radius: 2px; padding: 6px 8px; font-size: 14px; }
+html.pbi .cfm__field input { height: 32px; }
+html.pbi .cfm__field input:focus, html.pbi .cfm__field textarea:focus { outline: 0; border: 2px solid #118DFF; padding: 5px 7px; }
+html.pbi .cfm__choices button { min-height: 28px; border-radius: 2px; border-color: #8A8886; font-size: 13px; }
+html.pbi .cfm__choices button[aria-pressed="true"] { background: #118DFF !important; }
+html.pbi .cfm__acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 24px; }
+html.pbi .cfm__btn { order: 2; height: 32px; min-width: 80px; padding: 0 16px; border: 1px solid #8A8886; border-radius: 2px; background: #fff; color: #323130; font-size: 14px; font-weight: 600; }
+html.pbi .cfm__btn:hover { background: #F3F2F1; }
+html.pbi .cfm__btn--ok { order: 1; border-color: var(--cfm-c); background: var(--cfm-c); color: #fff; }
+html.pbi .cfm__btn--ok:hover { background: color-mix(in srgb, var(--cfm-c) 85%, #000); }
+
+/* "Đã có phiên bản mới" (UpdateGate) — a Fluent dialog with the Đối soát app's own notes (app_release.go). */
+html.pbi .ug { background: #ffffff66; -webkit-backdrop-filter: none; backdrop-filter: none; }
+html.pbi .ug__card { width: min(100%, 480px); align-items: stretch; gap: 0; padding: 20px 24px 24px; border: 0; border-radius: 2px; background: #fff; color: #252423; box-shadow: 0 25.6px 57.6px #00000038, 0 4.8px 14.4px #0000002e; text-align: left; font-family: var(--pbi-font); }
+html.pbi .ug__ico { display: none; }
+html.pbi .ug__card h2 { margin: 0 0 4px; font-size: 20px; font-weight: 600; color: #252423 !important; }
+html.pbi .ug__ver { margin: 0 0 12px; font-size: 13px; color: #605E5C; }
+html.pbi .ug__ver b { padding: 0; border-radius: 0; background: none; color: #252423; font-weight: 600; }
+html.pbi .ug__notes { gap: 6px; font-size: 14px; color: #323130; }
+html.pbi .ug__notes svg { color: #107C10; }
+html.pbi .ug__btn { align-self: flex-end; width: auto; min-width: 120px; min-height: 32px; margin-top: 24px; padding: 0 16px; border-radius: 2px; background: #118DFF; font-size: 14px; font-weight: 600; }
+html.pbi .ug__btn:hover { background: #0F7FE5; }
+html.pbi .ug__now { align-self: flex-end; margin-top: 8px; font-size: 12px; color: #605E5C; }

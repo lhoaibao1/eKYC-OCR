@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# DRAFT v2 of scripts/promote-uat. ONLY the owner's "Phát hành" button (console) or an explicit owner "đẩy prod" may
+# run this. No AI, cron or hook runs it on its own. Guard: HUB_BY must be set (the console sets it; for an explicit
+# manual run: HUB_BY=owner scripts/promote-uat-v2 <tag>).
+#   scripts/promote-uat-v2 <tag>
+# Gate: tag exists, $UAT/.release.json sha == the tag's commit, and bin/api + web recompute to the recorded hashes.
+# Then as before: keep the current Prod for rollback, copy exactly the UAT artifact, restart, health, else roll back.
+# Release state is written to $RELEASE_STATE_DIR (outside the repo).
+set -euo pipefail
+[ $# -eq 1 ] || { echo "usage: HUB_BY=<who> scripts/promote-uat-v2 <tag>" >&2; exit 2; }
+[ -n "${HUB_BY:-}" ] || { echo "LỖI: chỉ chạy từ nút Phát hành hoặc khi chủ sở hữu yêu cầu (đặt HUB_BY)" >&2; exit 2; }
+TAG=$1
+SELF="$(cd "$(dirname "$0")" && pwd)"
+REPO=${PROD_REPO:-/opt/3rdvn-affiliate-saas}     # Prod runtime slots (still inside the repo until the move; see README)
+SRC_REPO=${SRC_REPO:-$REPO}                       # where tags are looked up
+UAT=${UAT:-/opt/3rdvn-uat}
+BUILD_ROOT=${BUILD_ROOT:-/opt/3rdvn-build}
+RELEASE_STATE_DIR=${RELEASE_STATE_DIR:-/opt/3rdvn-prod}
+PROD_API=${PROD_API:-$REPO/bin/api}
+DESKTOP_SLOT=${DESKTOP_SLOT:-$REPO/frontend/.output}
+MOBILE_SLOT=${MOBILE_SLOT:-/opt/3rdvn-prod-mobile/web}
+MIRROR_LEGACY_RELEASE_JSON=${MIRROR_LEGACY_RELEASE_JSON:-1}   # backend still reads $REPO/config/release.json (app_release.go)
+BACK="$UAT/rollback"
+exec >> "$UAT/data/promote.log" 2>&1
+mkdir -p "$BUILD_ROOT" "$RELEASE_STATE_DIR"
+exec 9>"$BUILD_ROOT/.lock"
+flock -w 1800 9 || { echo "LỖI: đang có một lần triển khai khác"; exit 1; }
+
+NOTES="$UAT/data/promote-notes.json"
+[ -f "$NOTES" ] || { echo "LỖI: chưa có nội dung cập nhật"; exit 1; }
+[ -f "$UAT/.release.json" ] || { echo "LỖI: UAT chưa có .release.json (dựng bằng deploy-uat-v2)"; exit 1; }
+
+# ---- SHA gate ----
+tree_sha() { (cd "$1" && LC_ALL=C find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1); }
+TAG_SHA=$(git -C "$SRC_REPO" rev-parse --verify --quiet "refs/tags/$TAG^{commit}") || { echo "LỖI: tag '$TAG' không tồn tại"; exit 1; }
+rj() { python3 -c "import json,sys;print(json.load(open(sys.argv[1]))[sys.argv[2]])" "$UAT/.release.json" "$1"; }
+UAT_SHA=$(rj sha); WANT_API=$(rj api_sha256); WANT_WEB=$(rj web_tree_sha256)
+[ "$UAT_SHA" = "$TAG_SHA" ] || { echo "LỖI: UAT chạy ${UAT_SHA:0:12} nhưng tag $TAG là ${TAG_SHA:0:12}"; exit 1; }
+[ "$(sha256sum "$UAT/bin/api" | cut -d' ' -f1)" = "$WANT_API" ] || { echo "LỖI: bin/api của UAT không khớp hash đã ghi"; exit 1; }
+[ "$(tree_sha "$UAT/web")" = "$WANT_WEB" ] || { echo "LỖI: web của UAT không khớp hash đã ghi"; exit 1; }
+
+BUILD=$(cat "$UAT/.version")
+VERSION=$(python3 -c "import json;d=json.load(open('$NOTES'));print(' và '.join(({'desktop':'Desktop','mobile':'PWA'}[t])+' '+d[t]['version'] for t in d['targets']))")
+TARGETS=$(python3 -c "import json;print(' '.join(json.load(open('$NOTES'))['targets']))")
+echo "$(date '+%F %T') áp dụng bản dựng ${BUILD:0:8} (commit ${TAG_SHA:0:12}, tag $TAG) cho Prod — $VERSION (bởi $HUB_BY)"
+
+slot() { [ "$1" = desktop ] && echo "$DESKTOP_SLOT" || echo "$MOBILE_SLOT"; }
+unit() { [ "$1" = desktop ] && echo 3rdvn-hub-nuxt.service || echo 3rdvn-hub-nuxt-mobile.service; }
+port() { [ "$1" = desktop ] && echo 3420 || echo 3422; }
+healthy() {
+  for _ in $(seq 1 40); do
+    ok=1
+    [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3410/healthz || true)" = 200 ] || ok=0
+    for t in $TARGETS; do [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:$(port $t)/ || true)" = 200 ] || ok=0; done
+    [ $ok = 1 ] && return 0
+    sleep 1
+  done
+  return 1
+}
+rollback() {
+  cp "$BACK/api" "$PROD_API.new" && mv "$PROD_API.new" "$PROD_API"
+  for t in $TARGETS; do rsync -a --delete "$BACK/web-$t/" "$(slot $t)/"; done
+  systemctl restart $RESTART
+  healthy && echo "Đã quay lại bản cũ, Prod chạy bình thường." || echo "LỖI NẶNG: Prod vẫn không trả lời"
+}
+
+echo "- giữ bản Prod hiện tại để quay lại nếu lỗi"
+rm -rf "$BACK" && mkdir -p "$BACK"
+cp "$PROD_API" "$BACK/api"
+for t in $TARGETS; do rsync -a --delete "$(slot $t)/" "$BACK/web-$t/"; done
+echo "- chép bản dựng UAT sang Prod ($TARGETS)"
+mkdir -p /var/www/hub-nuxt-assets/_nuxt
+cp -r "$UAT/web/public/_nuxt/." /var/www/hub-nuxt-assets/_nuxt/
+chmod -R a+rX /var/www/hub-nuxt-assets
+for t in $TARGETS; do rsync -a --delete "$UAT/web/" "$(slot $t)/"; done
+RESTART=""
+for t in $TARGETS; do RESTART="$RESTART $(unit $t)"; done
+if ! cmp -s "$UAT/bin/api" "$PROD_API"; then
+  cp "$UAT/bin/api" "$PROD_API.new" && mv "$PROD_API.new" "$PROD_API"
+  RESTART="3rdvn-hub-api.service$RESTART"
+  echo "- API mới (dùng chung Desktop và PWA)"
+fi
+# Copies must equal what the gate approved before anything restarts.
+copies_ok=1
+[ "$(sha256sum "$PROD_API" | cut -d' ' -f1)" = "$WANT_API" ] || copies_ok=0
+for t in $TARGETS; do [ "$(tree_sha "$(slot $t)")" = "$WANT_WEB" ] || copies_ok=0; done
+if [ $copies_ok != 1 ]; then echo "LỖI: bản chép vào Prod không khớp hash — quay lại"; rollback; exit 1; fi
+echo "- khởi động lại:$RESTART"
+systemctl restart $RESTART
+if healthy; then
+  STATE="$RELEASE_STATE_DIR/release.json"
+  [ -f "$STATE" ] || { [ -f "$REPO/config/release.json" ] && cp "$REPO/config/release.json" "$STATE"; } || true
+  python3 - "$STATE" "$NOTES" "$TAG" "$TAG_SHA" "$HUB_BY" "$RELEASE_STATE_DIR/prod.json" <<'PY'
+import json, os, sys, datetime
+path, notes, tag, sha, by, prodpath = sys.argv[1], json.load(open(sys.argv[2])), *sys.argv[3:6], sys.argv[6]
+rel = json.load(open(path)) if os.path.exists(path) else {}
+for ch in notes["targets"]:
+    prev = rel.get(ch) or {}
+    hist = ([{k: prev[k] for k in ("version", "date", "notes") if k in prev}] if prev.get("version") else []) + prev.get("history", [])
+    rel[ch] = {**notes[ch], "history": hist[:30]}
+if "mobile" in notes["targets"]:
+    mini = rel.setdefault("mini", {})
+    mini.update({"version": notes["mobile"]["version"], "date": notes["mobile"]["date"], "notes": notes["mobile"]["notes"]})
+tmp = path + ".tmp"
+json.dump(rel, open(tmp, "w"), ensure_ascii=False, indent=2)
+open(tmp, "a").write(chr(10))
+os.replace(tmp, path)
+json.dump({"tag": tag, "sha": sha, "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), "by": by,
+           "targets": notes["targets"]}, open(prodpath + ".tmp", "w"), indent=2)
+os.replace(prodpath + ".tmp", prodpath)
+PY
+  cp "$STATE" "$UAT/config/release.json"
+  # Temporary: the running backend reads config/release.json relative to Prod's cwd (app_release.go).
+  [ "$MIRROR_LEGACY_RELEASE_JSON" = 1 ] && [ -d "$REPO/config" ] && cp "$STATE" "$REPO/config/release.json"
+  ITEMS=$(python3 -c "import json;print(' '.join(json.load(open('$NOTES')).get('items', [])))")
+  if [ -n "$ITEMS" ]; then echo "- bật hạng mục: $ITEMS"; "${RELEASE_ITEM_BIN:-$SELF/release-item}" on $ITEMS; fi
+  rm -f "$NOTES"
+  echo "done $(date -Iseconds) — Prod đang chạy $VERSION (tag $TAG, ${TAG_SHA:0:12})"
+else
+  echo "LỖI: Prod không trả lời sau khi áp dụng — đang quay lại bản cũ"
+  rollback
+  exit 1
+fi

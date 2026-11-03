@@ -1,0 +1,15 @@
+<div id="ds-splash" aria-hidden="true"><div class="ds-mark"><i></i><i></i><i></i><i></i></div><b>3RDHub <span>Vietnam</span></b><small>Đối soát</small><div class="ds-dots"><i></i><i></i><i></i><i></i><i></i></div></div>
+<style>
+#ds-splash { position: fixed; inset: 0; z-index: 2147483646; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; background: #fff; color: #252423; font-family: "Segoe UI", -apple-system, Arial, sans-serif; }
+#ds-splash[hidden] { display: none; }
+#ds-splash .ds-mark { display: flex; align-items: flex-end; gap: 6px; height: 64px; margin-bottom: 18px; }
+#ds-splash .ds-mark i { width: 14px; border-radius: 2px; background: #F2C811; transform-origin: bottom; animation: ds-bar 1.2s ease-in-out infinite; }
+#ds-splash .ds-mark i:nth-child(1) { height: 30%; opacity: .55; } #ds-splash .ds-mark i:nth-child(2) { height: 55%; opacity: .7; animation-delay: .15s; }
+#ds-splash .ds-mark i:nth-child(3) { height: 80%; opacity: .85; animation-delay: .3s; } #ds-splash .ds-mark i:nth-child(4) { height: 100%; animation-delay: .45s; }
+#ds-splash b { font-size: 22px; font-weight: 600; } #ds-splash b span { color: #E8590C; } #ds-splash small { font-size: 13px; color: #605E5C; }
+#ds-splash .ds-dots { position: relative; width: 220px; height: 4px; margin-top: 22px; overflow: hidden; }
+#ds-splash .ds-dots i { position: absolute; top: 0; left: -8px; width: 4px; height: 4px; border-radius: 50%; background: #252423; animation: ds-dot 2.2s cubic-bezier(.2,.6,.8,.4) infinite; }
+#ds-splash .ds-dots i:nth-child(2) { animation-delay: .12s; } #ds-splash .ds-dots i:nth-child(3) { animation-delay: .24s; } #ds-splash .ds-dots i:nth-child(4) { animation-delay: .36s; } #ds-splash .ds-dots i:nth-child(5) { animation-delay: .48s; }
+@keyframes ds-bar { 0%, 100% { transform: scaleY(.35); } 50% { transform: scaleY(1); } }
+@keyframes ds-dot { 0% { left: -8px; opacity: 0; } 15%, 85% { opacity: 1; } 100% { left: 228px; opacity: 0; } }
+</style>

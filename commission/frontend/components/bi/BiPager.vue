@@ -1,0 +1,8 @@
+<script setup lang="ts">
+import BiSelect from './BiSelect.vue'
+const props=defineProps<{page:number;size:number;total:number;label?:string}>()
+const emit=defineEmits<{'update:page':[number];'update:size':[number]}>()
+const pages=computed(()=>Math.max(1,Math.ceil(props.total/props.size)))
+</script>
+<template><footer class="bi-pager"><span>{{total?((page-1)*size+1).toLocaleString('vi-VN'):0}}–{{Math.min(page*size,total).toLocaleString('vi-VN')}} / {{total.toLocaleString('vi-VN')}} {{label||'bản ghi'}}</span><div><BiSelect label="Số dòng mỗi trang" :model-value="String(size)" :options="[25,50,100,200].map(n=>({value:String(n),label:`${n} dòng`}))" @update:model-value="emit('update:size',Number($event));emit('update:page',1)"/><button type="button" :disabled="page<=1" aria-label="Trang đầu" @click="emit('update:page',1)">«</button><button type="button" :disabled="page<=1" aria-label="Trang trước" @click="emit('update:page',page-1)">‹</button><span>{{page}} / {{pages}}</span><button type="button" :disabled="page>=pages" aria-label="Trang sau" @click="emit('update:page',page+1)">›</button><button type="button" :disabled="page>=pages" aria-label="Trang cuối" @click="emit('update:page',pages)">»</button></div></footer></template>
+<style>.bi-pager{display:flex;align-items:center;justify-content:space-between;gap:15px;padding:12px;border-top:1px solid #e1dfdd;font:12px 'Segoe UI',Arial,sans-serif}.bi-pager>div{display:flex;gap:8px;align-items:center}.bi-pager .bi-select{min-width:100px;width:110px}.bi-pager button:not(.bi-slicer__trigger){border:1px solid #d2d0ce;background:#fff;min-width:28px;height:29px;font-size:16px}.bi-pager button:disabled{opacity:.35}@media(max-width:700px){.bi-pager{flex-wrap:wrap}}</style>
