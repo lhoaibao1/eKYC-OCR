@@ -13,6 +13,8 @@ ed25519.key
 
 # Customer data, local databases, and runtime state.
 data/
+# …but not source folders that happen to be called data (2026-11-03: DataTable.vue was never in git).
+!frontend/components/data/
 pgdata/
 *.sqlite
 *.sqlite3
