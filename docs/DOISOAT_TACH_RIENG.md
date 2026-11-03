@@ -136,3 +136,23 @@ trước khi sửa.
    mà nó dùng ở lại `frontend/` (bản sao cho HUB). Phương án lâu dài để sau.
 2. **Mail** đối soát nhân sự: Đối soát dùng SMTP riêng, hay nhờ HUB gửi qua API?
 3. **Thông báo:** người dùng HUB có cần thấy thông báo `ds.*` trong HUB không, hay chỉ trong app Đối soát?
+
+## 10. Trạng thái giai đoạn 1 (2026-11-03)
+
+Đã có trong HUB (tắt mặc định, chưa chạy với DB thật):
+- `backend/server/internal_doisoat.go`: gốc `/internal/doisoat/v1`, chỉ trả lời khi biến môi trường
+  `HUB_INTERNAL_DOISOAT_TOKEN` khác rỗng; chỉ nhận từ loopback và không có header proxy; `Authorization: Bearer`;
+  `X-Acting-User` dựng đúng ngữ cảnh người dùng để `s.can` / `s.dataScope` dùng được. Có `GET /ping`,
+  `GET /users/{id}/access`, `GET /cases`.
+- `backend/server/internal_doisoat_cases.go`: `GET /cases` (phân trang keyset theo `updated_at, id`, `updated_since`,
+  chỉ trạng thái approved / paid, không có thông tin ngân hàng hay liên hệ). **Phần SQL chưa chạy lần nào** — thử trên
+  UAT trước. `disbursed_at` đang lấy từ `approved_at` giống báo cáo hiện tại.
+- Quyền mới `doisoat.access` ("Vào App Đối soát"): chỉ Admin có, hiện trong trang Phân quyền (mục Tài chính).
+
+THỨ TỰ BẮT BUỘC khi bật: (1) thêm `location /internal/ { return 404; }` vào nginx của MỌI host public (app, uat-app,
+doisoat) — nginx proxy từ 127.0.0.1 nên kiểm tra loopback một mình không đủ; (2) rồi mới đặt
+`HUB_INTERNAL_DOISOAT_TOKEN` (mỗi môi trường một token riêng, để trong `secrets/`, không in ra); (3) thử `GET /ping` và
+`/cases` từ chính VPS trên UAT.
+
+Còn lại của giai đoạn 1: các lệnh ghi (gán case, sửa ngày duyệt, chốt biên bản, giữ chỗ / nhả / đánh dấu đã chi yêu cầu
+rút), `earnings/quote`, `payout-plans`, `members`, `commission-table`, `catalog`, webhook sự kiện, và `Idempotency-Key`.

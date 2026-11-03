@@ -104,6 +104,7 @@ func (s *Server) Handler() http.Handler {
 	r.Use(platformhttp.AccessLog(s.log))
 	r.Get("/healthz", s.healthz)
 	r.Get("/readyz", s.readyz)
+	r.Mount("/internal/doisoat/v1", s.internalDoisoatRoutes()) // Đối soát app only; off unless HUB_INTERNAL_DOISOAT_TOKEN is set
 	// Tích hợp API: Partner accounts read their orders with an API key, Authorization: Token (partner_api.go).
 	r.Route("/api/partner/v1", func(r chi.Router) {
 		r.Use(s.partnerAuth)

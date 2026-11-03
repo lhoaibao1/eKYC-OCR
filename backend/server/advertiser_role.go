@@ -26,6 +26,7 @@ var extraPermissionKeys = []string{
 	"commission.pricing", // Khoán hoa hồng: each person's price per campaign (owner, 2026-10-07)
 	"commission.split",   // Chia hoa hồng: pass part of one's own rate to the people directly under
 	"wallet.withdraw",    // Rút tiền: see one's own balance (from the owner's file) and withdraw it (owner, 2026-10-08)
+	"doisoat.access",     // Vào App Đối soát: sign in to the separate Đối soát app; Admin only (owner, 2026-11-03)
 	"fe_leads.read",      // Lead FE Credit: the deeplink partners' leads, own / own branch only (owner, 2026-10-09)
 }
 
