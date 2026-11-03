@@ -24,6 +24,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email := platformhttp.NormalizeEmail(body.Email)
+	// Review 2026-11-02: password sign-in had no brute-force limit (only the 2FA step did). Per address and per email,
+	// counted on every try, right or wrong.
+	if !signupLimiter.allow("login-ip:"+platformhttp.ClientIP(r), 40, 10*time.Minute) || !signupLimiter.allow("login:"+email, 10, 15*time.Minute) {
+		tooMany(w, r)
+		return
+	}
 	user, err := s.q.GetUserByEmail(r.Context(), email)
 	hash := s.dummyHash
 	if err == nil {

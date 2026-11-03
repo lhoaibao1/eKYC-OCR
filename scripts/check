@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Checks before a build goes anywhere (review 2026-11-02: nothing ran before deploy).
+#   scripts/check            go vet + go.mod tidy + frontend typecheck
+#   scripts/check --quick    go vet + go.mod tidy only (what scripts/deploy-uat runs)
+#   scripts/check --test     also the money/auth tests, on the *_test database only (needs TEST_DATABASE_URL in .env)
+# go vet and the tests stop the run; the go.mod tidy diff only warns until go.mod has been tidied once.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+MODE="${1:-}"
+echo "[check] go vet"
+go vet ./backend/server/ ./backend/cmd/api/
+echo "[check] gofmt (changed files only)"
+bad=$(git diff --name-only HEAD -- '*.go' | while read -r f; do [ -f "$f" ] && gofmt -l "$f"; done || true)
+[ -z "$bad" ] || { echo "gofmt needed:"; echo "$bad"; exit 1; }
+echo "[check] go mod tidy"
+go mod tidy -diff >/dev/null 2>&1 || echo "[check] WARN: go.mod is not tidy (run: go mod tidy)"
+if [ "$MODE" != "--quick" ]; then
+  echo "[check] frontend typecheck"
+  (cd frontend && ../scripts/heavy npm run typecheck)
+fi
+if [ "$MODE" = "--test" ]; then
+  echo "[check] tests (test database)"
+  set -a; . ./.env; set +a; unset DATABASE_URL
+  scripts/heavy go test ./backend/server/ -run 'Wallet|Payout|PaymentOrder|Reconcile|Login|Limiter' -count=1
+  scripts/heavy go test ./backend/internal/... -count=1
+fi
+echo "[check] ok"

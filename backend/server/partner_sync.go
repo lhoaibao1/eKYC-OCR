@@ -1016,6 +1016,7 @@ func (s *Server) RunPartnerSyncLoop(ctx context.Context) {
 			wg.Add(1)
 			go func(jobs []job) {
 				defer wg.Done()
+				defer recoverPanic("partner sync")
 				ran := false
 				for _, j := range jobs {
 					jctx, cancel := context.WithTimeout(ctx, 5*time.Minute)

@@ -156,7 +156,7 @@ func renderNotify(tpl string, vars map[string]string) string {
 // notifyUsers sends one event to the given people (member events) in the background.
 func (s *Server) notifyUsers(tenant uuid.UUID, key string, users []uuid.UUID, vars map[string]string) {
 	s.notifyWG.Add(1)
-	go func() {
+	goSafe("notify:159", func() {
 		defer s.notifyWG.Done()
 		ctx := context.Background()
 		rule, ok := s.notifyRules(ctx, tenant)[key]
@@ -187,13 +187,13 @@ func (s *Server) notifyUsers(tenant uuid.UUID, key string, users []uuid.UUID, va
 				s.zaloBotNotifyMarkdown(ctx, u, text)
 			}
 		}
-	}()
+	})
 }
 
 // notifyManagers sends one event to everyone holding one of the event's chosen roles in this unit.
 func (s *Server) notifyManagers(tenant uuid.UUID, key string, vars map[string]string) {
 	s.notifyWG.Add(1)
-	go func() {
+	goSafe("notify:196", func() {
 		defer s.notifyWG.Done()
 		ctx := context.Background()
 		rule, ok := s.notifyRules(ctx, tenant)[key]
@@ -201,7 +201,7 @@ func (s *Server) notifyManagers(tenant uuid.UUID, key string, vars map[string]st
 			return
 		}
 		s.notifyUsers(tenant, key, s.usersWithRoles(ctx, tenant, rule.Roles), vars)
-	}()
+	})
 }
 
 // usersWithRoles: login user ids of the members holding any of these fixed roles.
@@ -406,10 +406,10 @@ func (s *Server) testNotify(w http.ResponseWriter, r *http.Request) {
 // WaitNotifications lets a command (bin/api member-create) finish its Zalo messages before it exits.
 func (s *Server) WaitNotifications(limit time.Duration) {
 	done := make(chan struct{})
-	go func() {
+	goSafe("notify:409", func() {
 		s.notifyWG.Wait()
 		close(done)
-	}()
+	})
 	select {
 	case <-done:
 	case <-time.After(limit):

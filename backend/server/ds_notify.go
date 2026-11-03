@@ -18,7 +18,7 @@ func (s *Server) dsNotify(tenant uuid.UUID, users []uuid.UUID, event, title, bod
 		return
 	}
 	s.notifyWG.Add(1)
-	go func() {
+	goSafe("ds_notify:21", func() {
 		defer s.notifyWG.Done()
 		ctx := context.Background()
 		link := "/bi"
@@ -36,7 +36,7 @@ func (s *Server) dsNotify(tenant uuid.UUID, users []uuid.UUID, event, title, bod
 				s.logWarn("ds notify", err)
 			}
 		}
-	}()
+	})
 }
 
 // dsFinanceTeam: who runs the money — the unit's admins plus the people named Kế toán and Giám đốc.

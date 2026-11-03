@@ -155,13 +155,13 @@ func (s *Server) receivePostback(w http.ResponseWriter, r *http.Request) {
 	// Zalo messages about the order are sent by RunOrderNotifyLoop (order_notify.go), for every way orders arrive.
 	// A pushed lead without its detail fields: read that one lead once (owner, 2026-10-02).
 	if id, ok := out.result["id"].(uuid.UUID); ok && deeplink && !deeplinkHasDetail(payload) {
-		go func() {
+		goSafe("money_http:158", func() {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
 			if src, err := s.deeplinkSourceFor(ctx, camp.TenantID, camp.ProjectID); err == nil {
 				_ = s.readLeadDetail(ctx, src, id, payload["id"])
 			}
-		}()
+		})
 	}
 	platformhttp.WriteData(w, http.StatusOK, out.result)
 }
@@ -330,13 +330,13 @@ func (s *Server) ringSync(tenant, project uuid.UUID) {
 	}
 	ringLast[project] = time.Now()
 	ringMu.Unlock()
-	go func() {
+	goSafe("money_http:333", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 		defer cancel()
 		if _, err := s.syncProject(ctx, tenant, project); err != nil {
 			s.log.Info("postback sync", "project", project, "err", err)
 		}
-	}()
+	})
 }
 
 // A dry run (Tích hợp → Thử postback) goes through every step of a real postback in its one transaction and rolls

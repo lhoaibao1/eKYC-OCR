@@ -5,6 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 UAT=/opt/3rdvn-uat
+scripts/check --quick
 scripts/heavy go build -o "$UAT/bin/api.new" ./backend/cmd/api
 rm -rf "$UAT/web.new"
 (cd frontend && HUB_OUTPUT_DIR="$UAT/web.new" ../scripts/heavy npm run build)

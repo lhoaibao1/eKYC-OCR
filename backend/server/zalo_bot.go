@@ -352,7 +352,7 @@ func (s *Server) zaloBotWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	// Answer after replying 200 so Zalo does not retry while we talk to it.
 	platformhttp.WriteData(w, http.StatusOK, map[string]bool{"ok": true})
-	go s.handleZaloBotMessage(context.Background(), c, u)
+	goSafe("zalo bot message", func() { s.handleZaloBotMessage(context.Background(), c, u) })
 }
 
 func (s *Server) handleZaloBotMessage(ctx context.Context, c zaloBotConfig, u zaloBotUpdate) {

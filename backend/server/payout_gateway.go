@@ -192,16 +192,25 @@ func (p payosSender) Status(ctx context.Context, ref, reference string) (string,
 		state, msg := payosResult(out)
 		return state, msg, nil
 	}
+	// Review 2026-11-02: an empty reference would list the account's latest transfer, which is somebody else's.
+	if strings.TrimSpace(reference) == "" {
+		return "", "", errors.New("chưa có mã tham chiếu để tra lệnh chi")
+	}
 	limit := 5
 	page, err := p.c.Payouts.List(ctx, &payos.GetPayoutListParams{ReferenceId: &reference, Limit: &limit})
 	if err != nil {
 		return "", "", err
 	}
-	if page == nil || len(page.Data) == 0 {
+	if page == nil {
 		return "missing", "", nil
 	}
-	state, msg := payosResult(&page.Data[0])
-	return state, msg, nil
+	for i := range page.Data {
+		if page.Data[i].ReferenceId == reference {
+			state, msg := payosResult(&page.Data[i])
+			return state, msg, nil
+		}
+	}
+	return "missing", "", nil
 }
 
 func (p payosSender) Balance(ctx context.Context) (string, error) {
@@ -313,7 +322,12 @@ WHERE id = $1 AND tenant_id = $2 AND status = 'pending' AND gateway_state IN (''
 		return "", errGatewayBusy
 	}
 	reference := fmt.Sprintf("WD%s-%d", strings.ReplaceAll(id.String(), "-", "")[:16], attempt)
-	_, _ = s.pool.Exec(ctx, `UPDATE withdrawals SET gateway_reference = $2 WHERE id = $1`, id, reference)
+	// Review 2026-11-02: the reference is what the status check finds the transfer by, so a failed write must stop
+	// here (the claim is released, nothing was sent) instead of leaving a 'processing' row nobody can look up.
+	if _, err := s.pool.Exec(ctx, `UPDATE withdrawals SET gateway_reference = $2 WHERE id = $1`, id, reference); err != nil {
+		_, _ = s.pool.Exec(ctx, `UPDATE withdrawals SET gateway_state = 'failed', gateway_error = 'Chưa ghi được mã tham chiếu, chưa gửi lệnh' WHERE id = $1 AND gateway_state = 'processing'`, id)
+		return "", err
+	}
 	ref, state, err := sender.Send(ctx, reference, id.String()+"-"+strconv.Itoa(attempt), amount, "3RDHub rut tien", bin, strings.TrimSpace(account))
 	if err != nil && (state == "failed" || refusedByGateway(err)) {
 		_, _ = s.pool.Exec(ctx, `UPDATE withdrawals SET gateway_state = 'failed', gateway_error = $2, gateway_ref = $3 WHERE id = $1`, id, trim(err.Error(), 300), ref)
@@ -381,8 +395,10 @@ func (s *Server) checkWithdrawals(ctx context.Context) {
 			s.finishWithdrawal(ctx, it.tenant, it.id, cfg.Active, it.ref)
 		case state == "failed":
 			_, _ = s.pool.Exec(ctx, `UPDATE withdrawals SET gateway_state = 'failed', gateway_error = $2 WHERE id = $1 AND gateway_state = 'processing'`, it.id, trim(nonEmptyMsg(msg, "Cổng chi hộ báo thất bại"), 300))
-		case state == "missing" && it.sent != nil && time.Since(*it.sent) > 30*time.Minute:
-			_, _ = s.pool.Exec(ctx, `UPDATE withdrawals SET gateway_state = 'failed', gateway_error = 'Cổng chi hộ không có lệnh này (không chuyển)' WHERE id = $1 AND gateway_state = 'processing'`, it.id)
+		case state == "missing" && it.sent != nil && time.Since(*it.sent) > 24*time.Hour:
+			// Review 2026-11-02: a list that comes back empty is not proof that nothing was sent (the gateway may be
+			// slow to show it), and a resend takes a new key — so wait a full day before calling it not sent.
+			_, _ = s.pool.Exec(ctx, `UPDATE withdrawals SET gateway_state = 'failed', gateway_error = 'Cổng chi hộ không có lệnh này sau 24 giờ (không chuyển) — kiểm tra my.payos.vn trước khi gửi lại' WHERE id = $1 AND gateway_state = 'processing'`, it.id)
 		}
 	}
 	// Send new requests by themselves where the unit switched that on.

@@ -580,11 +580,11 @@ func (s *Server) requestAllContracts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	by, base := s.adminName(r), s.appBase(r)
-	go func() {
+	goSafe("contracts_http:583", func() {
 		if _, err := s.askAll(context.Background(), tenant, pubs, by, base); err != nil {
 			s.log.Warn("contract request-all", "err", err.Error())
 		}
-	}()
+	})
 	platformhttp.WriteData(w, http.StatusOK, map[string]any{"requested": len(pubs)})
 }
 

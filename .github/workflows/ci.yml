@@ -1,0 +1,28 @@
+# Review 2026-11-02: there was no CI. This only checks that the code builds and types; the tests that need the
+# *_test database run on the VPS (scripts/check --test).
+name: ci
+on:
+  push:
+  pull_request:
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./backend/server/ ./backend/cmd/api/
+      - run: go build ./backend/...
+      - run: go test ./backend/internal/... -count=1
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: frontend
+      - run: npm run typecheck
+        working-directory: frontend

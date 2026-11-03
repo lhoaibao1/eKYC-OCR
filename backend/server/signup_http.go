@@ -180,8 +180,18 @@ func (l *windowLimiter) allow(key string, max int, window time.Duration) bool {
 		return false
 	}
 	l.hits[key] = append(kept, time.Now())
-	if len(l.hits) > 10000 { // drop everything rather than grow without bound
-		l.hits = map[string][]time.Time{}
+	if len(l.hits) > 10000 {
+		// Review 2026-11-02: dropping every key let anyone flood new keys to wipe the OTP/login limits of others.
+		// Forget only keys idle for an hour; reset all only if that is still not enough.
+		old := time.Now().Add(-time.Hour)
+		for k, v := range l.hits {
+			if len(v) == 0 || v[len(v)-1].Before(old) {
+				delete(l.hits, k)
+			}
+		}
+		if len(l.hits) > 50000 {
+			l.hits = map[string][]time.Time{}
+		}
 	}
 	return true
 }
@@ -430,11 +440,11 @@ func (s *Server) sendVerification(mailCfg smtpConfig, cfg signupConfig, brand, e
 
 // sendAsync sends after the reply so every sign-up answer takes the same time; failures are logged.
 func (s *Server) sendAsync(cfg smtpConfig, msg mailMessage) {
-	go func() {
+	goSafe("signup_http:443", func() {
 		if err := sendMail(context.Background(), cfg, msg); err != nil {
 			s.log.Warn("mail send failed", "to_domain", msg.To[strings.LastIndex(msg.To, "@")+1:], "err", err)
 		}
-	}()
+	})
 }
 
 // ---- admin settings ----
