@@ -1,15 +1,32 @@
 {
   "desktop": {
-    "version": "2.1.11",
-    "date": "2026-11-01",
+    "version": "2.1.13",
+    "date": "2026-11-02",
     "notes": [
-      "Khoán hoa hồng làm lại giao diện, khoán hàng loạt nhiều người",
-      "Chia hoa hồng: AM/TL chia theo 2 kỳ (kỳ 1 tuần, kỳ 2 T+1), chia hàng loạt",
-      "Hoa hồng chi theo Lịch chi đặt trong Đối soát; phần T+1 hiện 'Chờ chốt đối soát tháng'",
-      "Ngày cập nhật của đơn = ngày lên đơn, chỉ đổi khi đơn thật sự thay đổi",
-      "Thông báo của Đối soát không còn hiện trong HUB"
+      "Sửa Banner thông báo không hiện và không up được ảnh; up được ảnh GIF; banner hiện to đúng khung ảnh",
+      "Sửa trang Cài đặt → Chia sẻ link"
     ],
     "history": [
+      {
+        "version": "2.1.12",
+        "date": "2026-11-02",
+        "notes": [
+          "Đổi Khoán / Chia hoa hồng: case Đã giải ngân cũng được tính lại theo mức mới",
+          "Đổi hoa hồng thì đội tài chính nhận Thông báo trong Đối soát",
+          "Banner khuyến mãi: up được ảnh GIF"
+        ]
+      },
+      {
+        "version": "2.1.11",
+        "date": "2026-11-01",
+        "notes": [
+          "Khoán hoa hồng làm lại giao diện, khoán hàng loạt nhiều người",
+          "Chia hoa hồng: AM/TL chia theo 2 kỳ (kỳ 1 tuần, kỳ 2 T+1), chia hàng loạt",
+          "Hoa hồng chi theo Lịch chi đặt trong Đối soát; phần T+1 hiện 'Chờ chốt đối soát tháng'",
+          "Ngày cập nhật của đơn = ngày lên đơn, chỉ đổi khi đơn thật sự thay đổi",
+          "Thông báo của Đối soát không còn hiện trong HUB"
+        ]
+      },
       {
         "version": "2.1.10",
         "date": "2026-10-30",
@@ -116,14 +133,28 @@
     ]
   },
   "mobile": {
-    "version": "2.1.10",
-    "date": "2026-11-01",
+    "version": "2.1.12",
+    "date": "2026-11-02",
     "notes": [
-      "Ngày cập nhật của đơn = ngày lên đơn, chỉ đổi khi đơn thật sự thay đổi",
-      "Hoa hồng phần T+1 hiện 'Chờ chốt đối soát tháng'",
-      "Thông báo của Đối soát không còn hiện trong HUB"
+      "Sửa Banner thông báo không hiện"
     ],
     "history": [
+      {
+        "version": "2.1.11",
+        "date": "2026-11-02",
+        "notes": [
+          "Đổi Khoán / Chia hoa hồng: case Đã giải ngân cũng được tính lại theo mức mới"
+        ]
+      },
+      {
+        "version": "2.1.10",
+        "date": "2026-11-01",
+        "notes": [
+          "Ngày cập nhật của đơn = ngày lên đơn, chỉ đổi khi đơn thật sự thay đổi",
+          "Hoa hồng phần T+1 hiện 'Chờ chốt đối soát tháng'",
+          "Thông báo của Đối soát không còn hiện trong HUB"
+        ]
+      },
       {
         "version": "2.1.9",
         "date": "2026-10-30",
@@ -221,13 +252,11 @@
     ]
   },
   "mini": {
-    "version": "2.1.10",
+    "version": "2.1.12",
     "min": "2.1.1",
-    "date": "2026-11-01",
+    "date": "2026-11-02",
     "notes": [
-      "Ngày cập nhật của đơn = ngày lên đơn, chỉ đổi khi đơn thật sự thay đổi",
-      "Hoa hồng phần T+1 hiện 'Chờ chốt đối soát tháng'",
-      "Thông báo của Đối soát không còn hiện trong HUB"
+      "Sửa Banner thông báo không hiện"
     ]
   }
 }
