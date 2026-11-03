@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# deploy-uat-v2 and promote-uat-v2 must compute the build hash with the SAME tree_sha(): promote refuses a release whose
+# stored hash does not recompute equal. Run this after editing either script.
+set -euo pipefail
+cd "$(dirname "$0")"
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+extract() { python3 - "$1" <<'PY'
+import sys
+s = open(sys.argv[1]).read(); i = s.index('tree_sha() {'); j = s.index('\n}\n', i) + 3
+print(s[i:j])
+PY
+}
+extract deploy-uat-v2 > "$T/d.sh"; extract promote-uat-v2 > "$T/p.sh"
+cmp -s "$T/d.sh" "$T/p.sh" || { echo "FAIL: tree_sha differs between deploy-uat-v2 and promote-uat-v2" >&2; exit 1; }
+mkdir -p "$T/fx/sub"; printf a > "$T/fx/a b.txt"; printf c > "$T/fx/sub/c"; ln -s sub/c "$T/fx/link"
+a=$(bash -c ". $T/d.sh; tree_sha $T/fx"); b=$(bash -c ". $T/p.sh; tree_sha $T/fx")
+[ -n "$a" ] && [ "$a" = "$b" ] || { echo "FAIL: hashes differ on fixture" >&2; exit 1; }
+echo "ok: tree_sha identical in both scripts"

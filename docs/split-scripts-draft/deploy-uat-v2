@@ -2,62 +2,35 @@
 # DRAFT v2 of scripts/deploy-uat: build a specific commit from a clean worktree and put it on HUB UAT.
 #   scripts/deploy-uat-v2 <git-sha-or-ref>
 # Never builds the working tree. Writes $UAT/.release.json (sha stamp) which promote-uat-v2 checks against the tag.
-# Env overrides: BUILD_ROOT (/opt/3rdvn-build), UAT (/opt/3rdvn-uat), RELEASE_STATE_DIR (/opt/3rdvn-prod).
+# Env overrides: BUILD_ROOT (/opt/3rdvn-build), UAT (/opt/3rdvn-uat), RELEASE_STATE_DIR (default: $SRC/config, i.e. the
+# live tree's config dir, until Prod's release.json moves out of the repo).
+# NOTE: the OLD scripts/deploy-uat has no lock; never run it while this one runs (both write $UAT).
 set -euo pipefail
 [ $# -eq 1 ] || { echo "usage: scripts/deploy-uat-v2 <git-sha-or-ref>" >&2; exit 2; }
 REF=$1
-SRC="$(cd "$(dirname "$0")/.." && pwd)"          # the repo this script lives in (any checkout/worktree of it)
+die() { echo "LỖI: $*" >&2; exit 1; }
+
+# The repo may be owned by another user than the one deploying; applies to every child git call (go build's too).
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*'
+
+SRC="$(cd "$(dirname "$0")/.." && pwd)"          # the repo this script lives in (the LIVE tree: tooling + config)
 BUILD_ROOT=${BUILD_ROOT:-/opt/3rdvn-build}
 UAT=${UAT:-/opt/3rdvn-uat}
-RELEASE_STATE_DIR=${RELEASE_STATE_DIR:-/opt/3rdvn-prod}
+# Prefer the out-of-repo state dir promote-uat-v2 writes once it exists; until then the live tree's config/ (same file, mirrored).
+if [ -z "${RELEASE_STATE_DIR:-}" ]; then if [ -f /opt/3rdvn-prod/release.json ]; then RELEASE_STATE_DIR=/opt/3rdvn-prod; else RELEASE_STATE_DIR="$SRC/config"; fi; fi
 WT="$BUILD_ROOT/uat-src"
 
-SHA=$(git -C "$SRC" rev-parse --verify --quiet "$REF^{commit}") || { echo "LỖI: '$REF' không phải commit" >&2; exit 1; }
+git -C "$SRC" rev-parse --git-dir >/dev/null 2>&1 || die "git không đọc được repo $SRC (quyền/ownership?)"
+SHA=$(git -C "$SRC" rev-parse --verify --quiet "$REF^{commit}") || die "'$REF' không phải commit"
 SHORT=${SHA:0:12}
 
 mkdir -p "$BUILD_ROOT"
 exec 9>"$BUILD_ROOT/.lock"
-flock -w 1800 9 || { echo "LỖI: đang có một lần triển khai khác (khoá $BUILD_ROOT/.lock)" >&2; exit 1; }
+flock -w 1800 9 || die "đang có một lần triển khai khác (khoá $BUILD_ROOT/.lock)"
 
-# Clean detached worktree at the exact commit. Dirty = somebody touched it by hand: refuse, do not paper over.
-if [ ! -e "$WT/.git" ]; then
-  git -C "$SRC" worktree prune
-  git -C "$SRC" worktree add --detach "$WT" "$SHA"
-fi
-if [ -n "$(git -C "$WT" status --porcelain)" ]; then
-  echo "LỖI: $WT không sạch — không build:" >&2; git -C "$WT" status --short >&2; exit 1
-fi
-git -C "$WT" checkout --detach --quiet "$SHA"
-[ "$(git -C "$WT" rev-parse HEAD)" = "$SHA" ] || { echo "LỖI: worktree không ở $SHA" >&2; exit 1; }
-cd "$WT"
-
-"$WT/scripts/check" --quick   # note: its gofmt step looks at `git diff HEAD`, empty on a clean tree
-
-# Dependencies come from the lockfile of THIS commit, never from the live checkout's node_modules.
-if [ ! -d frontend/node_modules ] || [ "$(cat frontend/node_modules/.lock-sha 2>/dev/null)" != "$(sha256sum frontend/package-lock.json | cut -d' ' -f1)" ]; then
-  (cd frontend && ../scripts/heavy npm ci && sha256sum package-lock.json | cut -d' ' -f1 > node_modules/.lock-sha)
-fi
-
-mkdir -p "$UAT/bin"
-scripts/heavy go build -o "$UAT/bin/api.new" ./backend/cmd/api
-# Go embeds the commit (vcs.revision) when built inside a git tree: cheap proof the binary is this SHA.
-GOREV=$(go version -m "$UAT/bin/api.new" 2>/dev/null | awk '$2=="vcs.revision"{sub("vcs.revision=","",$2);print $2}' || true)
-[ -z "$GOREV" ] || [ "$GOREV" = "$SHA" ] || { echo "LỖI: binary mang SHA $GOREV, cần $SHA" >&2; rm -f "$UAT/bin/api.new"; exit 1; }
-rm -rf "$UAT/web.new"
-(cd frontend && HUB_OUTPUT_DIR="$UAT/web.new" ../scripts/heavy npm run build)
-[ -z "$(git status --porcelain)" ] || { echo "LỖI: build làm bẩn worktree:" >&2; git status --short >&2; exit 1; }
-
-# Config: same as before, but release.json is live state (promote writes it), not what is committed at $SHA.
-rsync -a --exclude release.json config/ "$UAT/config/"
-[ -f "$RELEASE_STATE_DIR/release.json" ] && cp "$RELEASE_STATE_DIR/release.json" "$UAT/config/release.json"
-
-# Swap (keep the previous build so a failed health check can put it back).
-rm -rf "$UAT/web.old" "$UAT/bin/api.old"
-[ -d "$UAT/web" ] && mv "$UAT/web" "$UAT/web.old"
-[ -f "$UAT/bin/api" ] && cp -p "$UAT/bin/api" "$UAT/bin/api.old"
-mv "$UAT/web.new" "$UAT/web"
-mv "$UAT/bin/api.new" "$UAT/bin/api"
-systemctl restart 3rdvn-uat-api.service 3rdvn-uat-web.service
+# ---- cleanup / rollback state ------------------------------------------------------------------------------------
+STASH=$(mktemp -d "$BUILD_ROOT/stash.XXXXXX")
+SWAPPED=0 STAMPED=0 HAD_WEB=0 HAD_API=0 HAD_CFG=0
 health() {
   a=; w=
   for _ in $(seq 1 40); do
@@ -68,25 +41,123 @@ health() {
   done
   return 1
 }
-if ! health; then
-  echo "uat api=$a web=$w — LỖI, đang quay lại bản cũ"
-  if [ -d "$UAT/web.old" ]; then rm -rf "$UAT/web"; mv "$UAT/web.old" "$UAT/web"; fi
-  [ -f "$UAT/bin/api.old" ] && mv "$UAT/bin/api.old" "$UAT/bin/api"
+rollback() {
+  set +e   # every step must run, whatever fails
+  echo "LỖI giữa chừng sau khi đổi bản — đang quay lại bản UAT cũ"
+  if [ "$HAD_WEB" = 1 ]; then rm -rf "$UAT/web"; mv "$UAT/web.old" "$UAT/web"; else rm -rf "$UAT/web"; fi
+  if [ "$HAD_API" = 1 ]; then mv -f "$UAT/bin/api.old" "$UAT/bin/api"; fi
+  if [ "$HAD_CFG" = 1 ]; then rm -rf "$UAT/config"; mv "$UAT/config.old" "$UAT/config"; fi
+  # notes / release file / version / stamp as they were before this run
+  if [ -f "$STASH/uat-notes.json" ]; then cp -p "$STASH/uat-notes.json" "$UAT/data/uat-notes.json"; fi
+  if [ -f "$STASH/uat-release.json" ]; then cp -p "$STASH/uat-release.json" "$UAT/data/uat-release.json"; else rm -f "$UAT/data/uat-release.json"; fi
+  if [ -f "$STASH/.version" ]; then cp -p "$STASH/.version" "$UAT/.version"; fi
+  if [ -f "$UAT/.release.json.prev" ]; then mv -f "$UAT/.release.json.prev" "$UAT/.release.json"; fi
   systemctl restart 3rdvn-uat-api.service 3rdvn-uat-web.service
-  health && echo "Đã quay lại bản UAT cũ." || echo "LỖI NẶNG: UAT vẫn không trả lời"
-  exit 1
+  if health; then echo "Đã quay lại bản UAT cũ."; else echo "LỖI NẶNG: UAT vẫn không trả lời"; fi
+}
+on_exit() {
+  rc=$?
+  trap - EXIT
+  rm -rf "$UAT/web.new" "$UAT/bin/api.new"
+  if [ "$rc" != 0 ] && [ "$SWAPPED" = 1 ] && [ "$STAMPED" = 0 ]; then rollback; fi
+  rm -rf "$STASH"
+  exit "$rc"
+}
+trap on_exit EXIT
+
+# ---- worktree at the exact commit ----------------------------------------------------------------------------------
+git -C "$SRC" worktree prune
+if [ -e "$WT" ]; then
+  # Must be a worktree of THIS repo; a plain leftover directory is never deleted — the owner looks at it.
+  [ -e "$WT/.git" ] || die "$WT có sẵn nhưng không phải worktree git — kiểm tra/xoá tay rồi chạy lại"
+  c1=$(realpath "$(git -C "$SRC" rev-parse --path-format=absolute --git-common-dir)") || die "không đọc được git-common-dir của $SRC"
+  c2=$(realpath "$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)") || die "git không đọc được $WT"
+  [ "$c1" = "$c2" ] || die "$WT thuộc repo khác ($c2), không phải $c1"
+else
+  git -C "$SRC" worktree add --detach --force "$WT" "$SHA"
 fi
+# Dirty = somebody touched it by hand: refuse, do not paper over.
+if [ -n "$(git -C "$WT" status --porcelain)" ]; then
+  echo "LỖI: $WT không sạch — không build:" >&2; git -C "$WT" status --short >&2; exit 1
+fi
+git -C "$WT" checkout --detach --quiet "$SHA"
+[ "$(git -C "$WT" rev-parse HEAD)" = "$SHA" ] || die "worktree không ở $SHA"
+# Drop ignored build leftovers (deterministic build) but keep node_modules. -C pins it to $WT; refuse unless $WT is a toplevel.
+[ "$(realpath "$(git -C "$WT" rev-parse --show-toplevel)")" = "$(realpath "$WT")" ] || die "$WT không phải thư mục gốc worktree"
+git -C "$WT" clean -fdXq -e '!node_modules'
+cd "$WT"
+
+# Checks run directly here: scripts/check does `cd "$(dirname "$0")/.."`, so calling the live tree's copy would check
+# the LIVE tree, not this commit. (This is `check --quick` minus gofmt, which is a no-op on a clean tree anyway.)
+echo "[check] go vet"
+go vet ./backend/server/ ./backend/cmd/api/
+go mod tidy -diff >/dev/null 2>&1 || echo "[check] WARN: go.mod is not tidy (run: go mod tidy)"
+
+# Dependencies come from the lockfile of THIS commit, never from the live checkout's node_modules.
+if [ ! -d frontend/node_modules ] || [ "$(cat frontend/node_modules/.lock-sha 2>/dev/null)" != "$(sha256sum frontend/package-lock.json | cut -d' ' -f1)" ]; then
+  (cd frontend && "$SRC/scripts/heavy" npm ci && sha256sum package-lock.json | cut -d' ' -f1 > node_modules/.lock-sha)
+fi
+
+# ---- build (nothing under $UAT is live yet) ------------------------------------------------------------------------
+mkdir -p "$UAT/bin"
+"$SRC/scripts/heavy" go build -o "$UAT/bin/api.new" ./backend/cmd/api
+# Go embeds the commit in the binary (`go version -m` prints "build<TAB>vcs.revision=<sha>"): proof it is this SHA.
+# An empty value is a hard failure (git missing/unreadable, or someone passed -buildvcs=false).
+GOREV=$(go version -m "$UAT/bin/api.new" | awk '$2 ~ /^vcs\.revision=/{sub(/^vcs\.revision=/,"",$2);print $2}')
+GOMOD=$(go version -m "$UAT/bin/api.new" | awk '$2 ~ /^vcs\.modified=/{sub(/^vcs\.modified=/,"",$2);print $2}')
+[ -n "$GOREV" ] || die "binary không mang vcs.revision (git đọc lỗi?)"
+[ "$GOREV" = "$SHA" ] || die "binary mang SHA $GOREV, cần $SHA"
+[ "$GOMOD" = false ] || die "binary báo vcs.modified='$GOMOD' (cần false)"
+rm -rf "$UAT/web.new"
+(cd frontend && HUB_OUTPUT_DIR="$UAT/web.new" "$SRC/scripts/heavy" npm run build)
+[ -z "$(git status --porcelain)" ] || { echo "LỖI: build làm bẩn worktree:" >&2; git status --short >&2; exit 1; }
+
+# Hashes of what is about to be deployed: the tree_sha below is byte-identical to the one in promote-uat-v2 (checked by a test on a fixture; change both together).
+tree_sha() {
+  (cd "$1" && {
+    LC_ALL=C find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum -z
+    LC_ALL=C find . -type l -print0 | while IFS= read -r -d '' l; do printf 'L %s  %s\0' "$(readlink -- "$l")" "$l"; done
+  } | LC_ALL=C sort -z | sha256sum | cut -d' ' -f1)
+}
+API_SHA=$(sha256sum "$UAT/bin/api.new" | cut -d' ' -f1)
+WEB_SHA=$(tree_sha "$UAT/web.new")
+
+# Prod version: from the live release.json. Never guess a default — a wrong base would mis-number every UAT version.
+RJ="$RELEASE_STATE_DIR/release.json"
+[ -f "$RJ" ] || RJ="$SRC/config/release.json"
+[ -f "$RJ" ] || die "không có release.json ($RELEASE_STATE_DIR hay $SRC/config) — không biết phiên bản Prod"
+PRODV=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['desktop']['version'])" "$RJ") || die "không đọc được phiên bản Prod trong $RJ"
+[ -n "$PRODV" ] || die "phiên bản Prod trống trong $RJ"
+
+# ---- swap (from here on any failure rolls back, see on_exit) ----------------------------------------------------------
+# Stash what uat-release-note / the stamp will change, so a later failure loses nothing (notes are consumed by it).
+for f in uat-notes.json uat-release.json; do
+  if [ -f "$UAT/data/$f" ]; then cp -p "$UAT/data/$f" "$STASH/$f"; fi   # (an `&&` last in a for body would trip set -e)
+done
+[ -f "$UAT/.version" ] && cp -p "$UAT/.version" "$STASH/.version"
+SWAPPED=1   # arms the rollback before anything is changed; each step below records what exists so rollback only undoes what was done
+# An unstamped UAT is refused by promote-uat-v2; the old stamp is put back only by a rollback.
+rm -f "$UAT/.release.json.prev"   # a stale one from a killed earlier run must never be restored by mistake
+if [ -f "$UAT/.release.json" ]; then mv -f "$UAT/.release.json" "$UAT/.release.json.prev"; fi
+rm -rf "$UAT/web.old" "$UAT/bin/api.old" "$UAT/config.old"
+if [ -d "$UAT/web" ]; then mv "$UAT/web" "$UAT/web.old"; HAD_WEB=1; fi
+if [ -f "$UAT/bin/api" ]; then cp -p "$UAT/bin/api" "$UAT/bin/api.old"; HAD_API=1; fi
+mv "$UAT/web.new" "$UAT/web"
+mv "$UAT/bin/api.new" "$UAT/bin/api"
+# Config: rsync the LIVE tree's config/ (as the old deploy-uat did), NOT the committed copy at $SHA — release-items.json
+# and friends are mutated live (console ticks, release-item). release.json comes from the release state dir.
+if [ -d "$UAT/config" ]; then cp -a "$UAT/config" "$UAT/config.old"; HAD_CFG=1; fi
+rsync -a --exclude release.json "$SRC/config/" "$UAT/config/"
+cp "$RJ" "$UAT/config/release.json"
+systemctl restart 3rdvn-uat-api.service 3rdvn-uat-web.service
+if ! health; then echo "uat api=$a web=$w — health lỗi"; exit 1; fi
 echo "uat api=$a web=$w"
 
-BUILD=$(curl -s http://127.0.0.1:3421/app-version | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).build))')
+BUILD=$(curl -fsS --max-time 10 http://127.0.0.1:3421/app-version | python3 -c 'import json,sys;print(json.load(sys.stdin)["build"])') || BUILD=
+[ -n "$BUILD" ] || die "/app-version không trả JSON có trường build"
 echo "$BUILD" > "$UAT/.version"
-PRODV=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('desktop',{}).get('version','2.0.0'))" "$UAT/config/release.json" 2>/dev/null || echo 2.0.0)
-VER=$(scripts/uat-release-note "$UAT/data/uat-release.json" "$BUILD" "$PRODV" "$UAT/data/uat-notes.json")
+VER=$("$SRC/scripts/uat-release-note" "$UAT/data/uat-release.json" "$BUILD" "$PRODV" "$UAT/data/uat-notes.json")
 
-# Hashes: shared definition with promote-uat-v2 (keep the two functions identical).
-tree_sha() { (cd "$1" && LC_ALL=C find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1); }
-API_SHA=$(sha256sum "$UAT/bin/api" | cut -d' ' -f1)
-WEB_SHA=$(tree_sha "$UAT/web")
 python3 - "$UAT/.release.json" "$SHA" "$SHORT" "$REF" "$API_SHA" "$WEB_SHA" "$VER" <<'PY'
 import json, os, sys, datetime
 out, sha, short, ref, api, web, ver = sys.argv[1:8]
@@ -94,4 +165,6 @@ json.dump({"sha": sha, "short": short, "built_at": datetime.datetime.now(datetim
            "ref": ref, "api_sha256": api, "web_tree_sha256": web, "hub_version": ver}, open(out + ".tmp", "w"), indent=2)
 os.replace(out + ".tmp", out)
 PY
+STAMPED=1   # the new build is now fully recorded; no rollback after this point
+rm -rf "$UAT/.release.json.prev" "$UAT/config.old"
 echo "UAT now runs $VER (commit $SHORT, build ${BUILD:0:8}) — test on https://uat-app.3rdvn.io.vn, then Hệ thống → Phát hành → Áp dụng cho Prod"
