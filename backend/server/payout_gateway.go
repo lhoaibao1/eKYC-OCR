@@ -16,7 +16,7 @@ import (
 	"github.com/google/uuid"
 	payos "github.com/payOSHQ/payos-lib-golang/v2"
 
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 )
 
 // Rút tiền tự động (owner, 2026-10-11: "thêm đại hết vào"). A withdrawal the admin approves is transferred through a
@@ -234,7 +234,20 @@ func refusedByGateway(err error) bool {
 
 // ---- withdrawals ----
 
+// gatewayColumnsReady: pools whose withdrawals table already has the gateway columns. Review 2026-11-02: this ran
+// seven ALTER TABLEs (each takes a short exclusive lock) on every wallet page, cancel and 2-minute check.
+var gatewayColumnsReady sync.Map
+
 func (s *Server) ensurePayoutGatewayColumns(ctx context.Context) {
+	if _, ok := gatewayColumnsReady.Load(s.pool); ok {
+		return
+	}
+	failed := false
+	defer func() {
+		if !failed {
+			gatewayColumnsReady.Store(s.pool, true)
+		}
+	}()
 	for _, q := range []string{
 		`ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS gateway text NOT NULL DEFAULT ''`,
 		`ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS gateway_ref text NOT NULL DEFAULT ''`,
@@ -246,6 +259,7 @@ func (s *Server) ensurePayoutGatewayColumns(ctx context.Context) {
 	} {
 		if _, err := s.pool.Exec(ctx, q); err != nil {
 			slog.Warn("payout gateway columns", "err", err.Error())
+			failed = true // try again next time
 		}
 	}
 }
@@ -315,18 +329,42 @@ func (s *Server) sendWithdrawal(ctx context.Context, tenant, id uuid.UUID, by st
 	// Take the request: only one transfer at a time, never twice after success, never one on a payment order
 	// (Đối soát → Lệnh chi pays those by bank transfer).
 	s.ensureFinance(ctx)
+	// Review 2026-11-02: the claim is one short transaction — lock the row, read the payment order in a LATER statement,
+	// then claim and write the reference together — and only after it commits does the network call happen (never
+	// under the lock). Before, the "not on an order" test was a subquery of the UPDATE and could be stale.
 	var attempt int
-	if err := s.pool.QueryRow(ctx, `UPDATE withdrawals SET gateway = $3, gateway_state = 'processing', gateway_error = '', gateway_attempts = gateway_attempts + 1, gateway_sent_at = now(), gateway_ref = ''
-WHERE id = $1 AND tenant_id = $2 AND status = 'pending' AND gateway_state IN ('', 'failed')
-  AND NOT EXISTS (SELECT 1 FROM payment_order_lines l WHERE l.withdrawal_id = withdrawals.id AND l.open) RETURNING gateway_attempts`, id, tenant, cfg.Active).Scan(&attempt); err != nil {
-		return "", errGatewayBusy
-	}
-	reference := fmt.Sprintf("WD%s-%d", strings.ReplaceAll(id.String(), "-", "")[:16], attempt)
-	// Review 2026-11-02: the reference is what the status check finds the transfer by, so a failed write must stop
-	// here (the claim is released, nothing was sent) instead of leaving a 'processing' row nobody can look up.
-	if _, err := s.pool.Exec(ctx, `UPDATE withdrawals SET gateway_reference = $2 WHERE id = $1`, id, reference); err != nil {
-		_, _ = s.pool.Exec(ctx, `UPDATE withdrawals SET gateway_state = 'failed', gateway_error = 'Chưa ghi được mã tham chiếu, chưa gửi lệnh' WHERE id = $1 AND gateway_state = 'processing'`, id)
-		return "", err
+	var reference string
+	claimErr := func() error {
+		tx, err := s.pool.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback(ctx)
+		var st, gs string
+		if err := tx.QueryRow(ctx, `SELECT status, gateway_state FROM withdrawals WHERE id = $1 AND tenant_id = $2 FOR UPDATE`, id, tenant).Scan(&st, &gs); err != nil {
+			return errGatewayBusy
+		}
+		var onOrder bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM payment_order_lines WHERE withdrawal_id = $1 AND open)`, id).Scan(&onOrder); err != nil {
+			return err
+		}
+		if st != "pending" || (gs != "" && gs != "failed") || onOrder {
+			return errGatewayBusy
+		}
+		if err := tx.QueryRow(ctx, `UPDATE withdrawals SET gateway = $3, gateway_state = 'processing', gateway_error = '', gateway_attempts = gateway_attempts + 1, gateway_sent_at = now(), gateway_ref = '' WHERE id = $1 AND tenant_id = $2 RETURNING gateway_attempts`, id, tenant, cfg.Active).Scan(&attempt); err != nil {
+			return err
+		}
+		reference = fmt.Sprintf("WD%s-%d", strings.ReplaceAll(id.String(), "-", "")[:16], attempt)
+		if _, err := tx.Exec(ctx, `UPDATE withdrawals SET gateway_reference = $2 WHERE id = $1`, id, reference); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
+	}()
+	if claimErr != nil {
+		if errors.Is(claimErr, errGatewayBusy) {
+			return "", errGatewayBusy
+		}
+		return "", claimErr
 	}
 	ref, state, err := sender.Send(ctx, reference, id.String()+"-"+strconv.Itoa(attempt), amount, "3RDHub rut tien", bin, strings.TrimSpace(account))
 	if err != nil && (state == "failed" || refusedByGateway(err)) {
@@ -352,7 +390,7 @@ func (s *Server) finishWithdrawal(ctx context.Context, tenant, id uuid.UUID, gat
 	var amount int64
 	var bn, bno, bh string
 	err := s.pool.QueryRow(ctx, `UPDATE withdrawals SET status = 'paid', gateway_state = 'succeeded', decided_at = now(), note = $3
-WHERE id = $1 AND tenant_id = $2 AND status = 'pending' RETURNING publisher_id, amount - tax, bank_name, bank_account_number, bank_account_name`, id, tenant, trim("Chuyển tự động qua "+gateway+" · "+ref, 300)).Scan(&pub, &amount, &bn, &bno, &bh)
+WHERE id = $1 AND tenant_id = $2 AND status = 'pending' AND gateway_state = 'processing' RETURNING publisher_id, amount - tax, bank_name, bank_account_number, bank_account_name`, id, tenant, trim("Chuyển tự động qua "+gateway+" · "+ref, 300)).Scan(&pub, &amount, &bn, &bno, &bh)
 	if err != nil {
 		return
 	}

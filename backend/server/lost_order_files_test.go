@@ -17,7 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 )
 
 // Proof images on a lost-order ticket: the person who filed it adds them and sees them; another member does not.

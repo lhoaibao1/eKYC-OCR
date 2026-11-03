@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# One place in the repo to see where every running build lives (owner, 2026-11-03: "chung 1 thư mục code … UAT-Desktop,
+# PROD-Desktop, UAT-PWA, PROD-PWA, Commission-UAT, Commission-PROD"). Only symlinks into the real folders: nothing moves,
+# no service or deploy script changes. Links are git-ignored (they point outside the repo); re-run this on a new machine.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p releases
+# Everything that runs lives INSIDE this tree (2026-11-03, owner: "mọi thứ trong cây thư mục này"). The old /opt paths
+# are symlinks back here, so systemd units and scripts did not change:
+#   /opt/3rdvn-uat         -> releases/UAT-Desktop   (UAT api, data, .env, config, console, web/)
+#   /opt/3rdvn-prod-mobile -> releases/PROD-PWA      (Prod PWA web, :3422)
+#   /opt/3rdvn-doisoat     -> commission/            (uat/, prod/, release.json, promote.log, rollback/)
+# On a new machine only these two plain links need recreating:
+ln -sfn UAT-Desktop releases/UAT-PWA                       # UAT has ONE web build
+ln -sfn "$PWD/frontend/.output" releases/PROD-Desktop      # :3420
+ls -l releases | sed 1d

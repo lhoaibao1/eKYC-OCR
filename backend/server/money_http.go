@@ -27,8 +27,8 @@ import (
 	"github.com/3rdvn/affiliate-saas/backend/internal/integration"
 	"github.com/3rdvn/affiliate-saas/backend/internal/ledger"
 	"github.com/3rdvn/affiliate-saas/backend/internal/licensing"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 	"github.com/3rdvn/affiliate-saas/backend/internal/usage"
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
 	dbgen "github.com/3rdvn/affiliate-saas/sql/generated"
 )
 
@@ -55,7 +55,7 @@ func (s *Server) trackClick(w http.ResponseWriter, r *http.Request) {
 	}
 	sub := func(q, fallback string) string {
 		if v := strings.TrimSpace(r.URL.Query().Get(q)); v != "" {
-			return v
+			return trim(v, 255) // Review 2026-11-02: anyone can call this open link; keep a click row small
 		}
 		return fallback
 	}

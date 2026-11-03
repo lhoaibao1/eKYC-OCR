@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 )
 
 // Số dư & rút tiền (owner, 2026-10-08): a member's available balance is what the owner's uploaded files credited
@@ -309,6 +309,8 @@ VALUES ($1, $2, $3, $7, 'pending', $4, $5, $6) RETURNING id`, tenant, pub, amoun
 }
 
 // POST /wallet/withdrawals/{id}/cancel — take back my request while it waits.
+var errWithdrawalOnOrder = errors.New("withdrawal is on a payment order")
+
 func (s *Server) cancelMyWithdrawal(w http.ResponseWriter, r *http.Request) {
 	if !s.allow(w, r, "payments", "wallet.withdraw") {
 		return
@@ -339,8 +341,37 @@ func (s *Server) cancelMyWithdrawal(w http.ResponseWriter, r *http.Request) {
 		platformhttp.WriteError(w, r, http.StatusConflict, "on_order", "yêu cầu đang được kế toán xử lý chi, không hủy được nữa")
 		return
 	}
+	// Review 2026-11-02: lock the row, then look at the payment order in a later statement (see settleWithdrawalTx).
 	var amount int64
-	err := s.pool.QueryRow(ctx, `UPDATE withdrawals SET status = 'cancelled', note = $4, decided_at = now() WHERE id = $1 AND tenant_id = $2 AND publisher_id = $3 AND status = 'pending' AND gateway_state <> 'processing' RETURNING amount`, id, s.tenantOf(r), pub, reason).Scan(&amount)
+	err := func() error {
+		tx, err := s.pool.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback(ctx)
+		var cur, gate string
+		if err := tx.QueryRow(ctx, `SELECT status, gateway_state FROM withdrawals WHERE id = $1 AND tenant_id = $2 AND publisher_id = $3 FOR UPDATE`, id, s.tenantOf(r), pub).Scan(&cur, &gate); err != nil {
+			return err
+		}
+		var on bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM payment_order_lines WHERE withdrawal_id = $1 AND open)`, id).Scan(&on); err != nil {
+			return err
+		}
+		if on {
+			return errWithdrawalOnOrder
+		}
+		if cur != "pending" || gate == "processing" {
+			return pgx.ErrNoRows
+		}
+		if err := tx.QueryRow(ctx, `UPDATE withdrawals SET status = 'cancelled', note = $2, decided_at = now() WHERE id = $1 AND status = 'pending' RETURNING amount`, id, reason).Scan(&amount); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
+	}()
+	if errors.Is(err, errWithdrawalOnOrder) {
+		platformhttp.WriteError(w, r, http.StatusConflict, "on_order", "yêu cầu đang được kế toán xử lý chi, không hủy được nữa")
+		return
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		platformhttp.WriteError(w, r, http.StatusConflict, "closed", "yêu cầu đã được xử lý")
 		return
@@ -547,17 +578,61 @@ func (s *Server) decideWithdrawal(w http.ResponseWriter, r *http.Request, status
 // balance, member told why); false when it was no longer pending. Used by the wallet page and by payment orders.
 func (s *Server) settleWithdrawal(ctx context.Context, tenant, actor uuid.UUID, v withdrawalView, status, note, link string) (bool, error) {
 	s.ensurePayoutGatewayColumns(ctx)
-	tag, err := s.pool.Exec(ctx, `UPDATE withdrawals SET status = $2, note = $3, decided_at = now(), decided_by = $4 WHERE id = $1 AND status = 'pending' AND gateway_state <> 'processing'`, v.ID, status, note, pgUUID(actor))
-	if err != nil || tag.RowsAffected() == 0 {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
 		return false, err
 	}
+	defer tx.Rollback(ctx)
+	done, err := s.settleWithdrawalTx(ctx, tx, tenant, actor, v, status, note, false)
+	if err != nil || !done {
+		return false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, err
+	}
+	s.settleAfter(ctx, tenant, v, status, note, link)
+	return true, nil
+}
+
+// settleWithdrawalTx is the money part of settleWithdrawal, inside the caller's transaction. Review 2026-11-02: the row
+// is locked first (FOR UPDATE) and "is it on a payment order / being sent by the gateway" is read by a LATER statement,
+// so a request that was just taken onto an order (createPaymentOrder) or claimed by the gateway (sendWithdrawal) can
+// never also be settled here: they all queue on this row. viaOrder: the caller is paying the order itself.
+func (s *Server) settleWithdrawalTx(ctx context.Context, tx pgx.Tx, tenant, actor uuid.UUID, v withdrawalView, status, note string, viaOrder bool) (bool, error) {
+	var cur, gate string
+	if err := tx.QueryRow(ctx, `SELECT status, gateway_state FROM withdrawals WHERE id = $1 AND tenant_id = $2 FOR UPDATE`, v.ID, tenant).Scan(&cur, &gate); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	if cur != "pending" || gate == "processing" {
+		return false, nil
+	}
+	if !viaOrder {
+		var on bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM payment_order_lines WHERE withdrawal_id = $1 AND open)`, v.ID).Scan(&on); err != nil {
+			return false, err
+		}
+		if on {
+			return false, nil
+		}
+	}
+	tag, err := tx.Exec(ctx, `UPDATE withdrawals SET status = $2, note = $3, decided_at = now(), decided_by = $4 WHERE id = $1 AND status = 'pending'`, v.ID, status, note, pgUUID(actor))
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// settleAfter: what follows a committed settle (signed slip, member told). Best effort, outside the transaction.
+func (s *Server) settleAfter(ctx context.Context, tenant uuid.UUID, v withdrawalView, status, note, link string) {
 	if status == "paid" {
 		s.signPayoutSlip(ctx, tenant, v.ID, s.memberCodeOf(ctx, tenant, v.Publisher), v.Amount, v.Tax, v.Net, time.Now(), note)
 		s.notifyPublisher(tenant, v.Publisher, "withdraw_paid", map[string]string{"so_tien": vnd(v.Net), "ngan_hang": v.Bank, "link": link})
 	} else {
 		s.notifyPublisher(tenant, v.Publisher, "withdraw_rejected", map[string]string{"so_tien": vnd(v.Amount), "ly_do": note, "link": link})
 	}
-	return true, nil
 }
 
 // POST /withdrawals/{id}/paid {note} — the money was transferred.

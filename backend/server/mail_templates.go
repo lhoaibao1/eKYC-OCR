@@ -12,7 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 )
 
 // Editable system emails. Admins change the words; the layout (logo colour, button, footer line) stays ours so

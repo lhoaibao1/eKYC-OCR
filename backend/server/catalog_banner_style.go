@@ -9,7 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 )
 
 // Banner frame and slide timing (owner, 2026-09-30): the admin sets the frame's shape (width:height), an optional

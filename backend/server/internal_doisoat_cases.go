@@ -13,7 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 )
 
 // GET /internal/doisoat/v1/cases?updated_since=&cursor=&limit= — the read side of the separate Đối soát app

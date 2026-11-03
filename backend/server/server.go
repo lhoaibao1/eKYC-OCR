@@ -20,9 +20,9 @@ import (
 
 	"github.com/3rdvn/affiliate-saas/backend/internal/artifact"
 	"github.com/3rdvn/affiliate-saas/backend/internal/auth"
+	"github.com/3rdvn/affiliate-saas/backend/internal/platform/config"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 	"github.com/3rdvn/affiliate-saas/backend/internal/signing"
-	"github.com/3rdvn/affiliate-saas/internal/platform/config"
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
 	dbgen "github.com/3rdvn/affiliate-saas/sql/generated"
 )
 
@@ -92,7 +92,11 @@ func New(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (*Server, erro
 	if err := lite.ensureContracts(context.Background()); err != nil { // contract_doc.template (2026-10-14) before anyone reads it
 		return nil, err
 	}
-	return &Server{log: log, pool: pool, q: dbgen.New(pool), cfg: cfg, dummyHash: dummy, blobs: blobs, signer: signer, lite: lite, live: newLiveHub()}, nil
+	srv := &Server{log: log, pool: pool, q: dbgen.New(pool), cfg: cfg, dummyHash: dummy, blobs: blobs, signer: signer, lite: lite, live: newLiveHub()}
+	if cfg.AppEnv != "test" {
+		goSafe("hot indexes", func() { srv.ensureHotIndexes(context.Background()) }) // migrations/0025
+	}
+	return srv, nil
 }
 
 func (s *Server) Handler() http.Handler {

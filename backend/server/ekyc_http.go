@@ -14,7 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 )
 
 // The eKYC site (owner, 2026-09-29): identity checks run on their own web (ekyc.3rdvn.io.vn), not inside the app,

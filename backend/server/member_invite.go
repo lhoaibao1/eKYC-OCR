@@ -10,7 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 )
 
 // Link mời CTV (owner, 2026-10-28: "thêm 1 kiểu đường link chia sẻ CTV … tự động sinh ra token/mã để map về đúng

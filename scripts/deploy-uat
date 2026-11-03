@@ -5,14 +5,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 UAT=/opt/3rdvn-uat
+UAT_WEB=${UAT_WEB:-$UAT/web}   # $UAT (/opt/3rdvn-uat) is a link into this tree: releases/UAT-Desktop
 scripts/check --quick
 scripts/heavy go build -o "$UAT/bin/api.new" ./backend/cmd/api
-rm -rf "$UAT/web.new"
-(cd frontend && HUB_OUTPUT_DIR="$UAT/web.new" ../scripts/heavy npm run build)
+rm -rf "$UAT_WEB.new"
+(cd frontend && HUB_OUTPUT_DIR="$UAT_WEB.new" ../scripts/heavy npm run build)
 rsync -a config/ "$UAT/config/"
-rm -rf "$UAT/web.old"
-[ -d "$UAT/web" ] && mv "$UAT/web" "$UAT/web.old"
-mv "$UAT/web.new" "$UAT/web"
+rm -rf "$UAT_WEB.old"
+[ -d "$UAT_WEB" ] && mv "$UAT_WEB" "$UAT_WEB.old"
+mv "$UAT_WEB.new" "$UAT_WEB"
 mv "$UAT/bin/api.new" "$UAT/bin/api"
 systemctl restart 3rdvn-uat-api.service 3rdvn-uat-web.service
 for _ in $(seq 1 40); do

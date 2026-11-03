@@ -20,7 +20,7 @@ import (
 
 	"github.com/google/uuid"
 
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 )
 
 // Zalo Official Account (owner, 2026-10-30): the unit's OA, connected once by its admin. Cài đặt → Nội dung thông

@@ -6,7 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 )
 
 // Turning a campaign off and deleting it (owner, 2026-10-01). Off = status paused / ended (links stop, postbacks

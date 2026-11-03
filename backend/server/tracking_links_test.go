@@ -10,7 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 )
 
 // A link belongs to whoever makes it; only Admin / Sale Admin make one for someone else; 4 working links per

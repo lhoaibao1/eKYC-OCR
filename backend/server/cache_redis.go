@@ -18,7 +18,7 @@ import (
 
 	"github.com/google/uuid"
 
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 )
 
 // Redis (owner, 2026-10-24: "thêm redis … để phân bổ"): HUB's own instance, docker 3rdvn-hub-redis on

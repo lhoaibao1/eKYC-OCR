@@ -14,11 +14,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/3rdvn/affiliate-saas/backend/internal/platform/config"
+	"github.com/3rdvn/affiliate-saas/backend/internal/platform/db"
+	"github.com/3rdvn/affiliate-saas/backend/internal/platform/logger"
+	"github.com/3rdvn/affiliate-saas/backend/internal/platform/observability"
 	"github.com/3rdvn/affiliate-saas/backend/server"
-	"github.com/3rdvn/affiliate-saas/internal/platform/config"
-	"github.com/3rdvn/affiliate-saas/internal/platform/db"
-	"github.com/3rdvn/affiliate-saas/internal/platform/logger"
-	"github.com/3rdvn/affiliate-saas/internal/platform/observability"
 )
 
 func main() {
@@ -345,6 +345,7 @@ func main() {
 		go server.Supervise(workers, "RunPricingCatchUp", srv.RunPricingCatchUp)
 		go server.Supervise(workers, "RunAssetSweep", srv.RunAssetSweep)
 		go server.Supervise(workers, "RunPayoutGateway", srv.RunPayoutGateway)
+		go server.Supervise(workers, "RunLiteReconcileLoop", srv.RunLiteReconcileLoop)
 		// No automatic payment slips (owner, 2026-10-08: payouts are recorded from the owner's Excel file).
 		// go srv.RunPayoutLoop(workers)
 	}

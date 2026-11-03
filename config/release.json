@@ -1,12 +1,22 @@
 {
   "desktop": {
-    "version": "2.1.13",
-    "date": "2026-11-02",
+    "version": "2.1.14",
+    "date": "2026-11-03",
     "notes": [
-      "Sửa Banner thông báo không hiện và không up được ảnh; up được ảnh GIF; banner hiện to đúng khung ảnh",
-      "Sửa trang Cài đặt → Chia sẻ link"
+      "Chi tiền an toàn hơn: chi lệnh chi làm trọn một lần; một yêu cầu rút không thể vừa vào lệnh chi vừa bị chi tay hoặc gửi qua cổng chi hộ; mã lệnh chi không trùng",
+      "Trang chủ của thành viên tải nhanh hơn",
+      "Bảo mật: giới hạn số lần thử đăng nhập, đổi mật khẩu và passkey; đổi mật khẩu thì các thiết bị khác bị đăng xuất",
+      "Ổn định: tác vụ nền lỗi bất ngờ tự chạy lại; thêm chỉ mục để các truy vấn nặng nhanh hơn"
     ],
     "history": [
+      {
+        "version": "2.1.13",
+        "date": "2026-11-02",
+        "notes": [
+          "Sửa Banner thông báo không hiện và không up được ảnh; up được ảnh GIF; banner hiện to đúng khung ảnh",
+          "Sửa trang Cài đặt → Chia sẻ link"
+        ]
+      },
       {
         "version": "2.1.12",
         "date": "2026-11-02",
@@ -133,12 +143,22 @@
     ]
   },
   "mobile": {
-    "version": "2.1.12",
-    "date": "2026-11-02",
+    "version": "2.1.13",
+    "date": "2026-11-03",
     "notes": [
-      "Sửa Banner thông báo không hiện"
+      "Chi tiền an toàn hơn: chi lệnh chi làm trọn một lần; một yêu cầu rút không thể vừa vào lệnh chi vừa bị chi tay hoặc gửi qua cổng chi hộ; mã lệnh chi không trùng",
+      "Trang chủ của thành viên tải nhanh hơn",
+      "Bảo mật: giới hạn số lần thử đăng nhập, đổi mật khẩu và passkey; đổi mật khẩu thì các thiết bị khác bị đăng xuất",
+      "Ổn định: tác vụ nền lỗi bất ngờ tự chạy lại; thêm chỉ mục để các truy vấn nặng nhanh hơn"
     ],
     "history": [
+      {
+        "version": "2.1.12",
+        "date": "2026-11-02",
+        "notes": [
+          "Sửa Banner thông báo không hiện"
+        ]
+      },
       {
         "version": "2.1.11",
         "date": "2026-11-02",
@@ -252,11 +272,14 @@
     ]
   },
   "mini": {
-    "version": "2.1.12",
+    "version": "2.1.13",
     "min": "2.1.1",
-    "date": "2026-11-02",
+    "date": "2026-11-03",
     "notes": [
-      "Sửa Banner thông báo không hiện"
+      "Chi tiền an toàn hơn: chi lệnh chi làm trọn một lần; một yêu cầu rút không thể vừa vào lệnh chi vừa bị chi tay hoặc gửi qua cổng chi hộ; mã lệnh chi không trùng",
+      "Trang chủ của thành viên tải nhanh hơn",
+      "Bảo mật: giới hạn số lần thử đăng nhập, đổi mật khẩu và passkey; đổi mật khẩu thì các thiết bị khác bị đăng xuất",
+      "Ổn định: tác vụ nền lỗi bất ngờ tự chạy lại; thêm chỉ mục để các truy vấn nặng nhanh hơn"
     ]
   }
 }

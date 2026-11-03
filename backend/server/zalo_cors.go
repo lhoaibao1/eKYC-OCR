@@ -29,7 +29,7 @@ func zaloCORS(next http.Handler) http.Handler {
 func zaloOrigin(origin string) bool {
 	u, err := url.Parse(origin)
 	// Zalo's iOS webview sends its own scheme (zbrowser://h5.zdn.vn); Android sends https.
-	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http" && u.Scheme != "zbrowser") {
+	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "zbrowser") {
 		return false
 	}
 	host := strings.ToLower(u.Hostname())

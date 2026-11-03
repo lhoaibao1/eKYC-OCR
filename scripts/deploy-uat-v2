@@ -16,6 +16,7 @@ export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*'
 SRC="$(cd "$(dirname "$0")/.." && pwd)"          # the repo this script lives in (the LIVE tree: tooling + config)
 BUILD_ROOT=${BUILD_ROOT:-/opt/3rdvn-build}
 UAT=${UAT:-/opt/3rdvn-uat}
+UAT_WEB=${UAT_WEB:-$UAT/web}   # $UAT (/opt/3rdvn-uat) is a link into this tree: releases/UAT-Desktop
 # Prefer the out-of-repo state dir promote-uat-v2 writes once it exists; until then the live tree's config/ (same file, mirrored).
 if [ -z "${RELEASE_STATE_DIR:-}" ]; then if [ -f /opt/3rdvn-prod/release.json ]; then RELEASE_STATE_DIR=/opt/3rdvn-prod; else RELEASE_STATE_DIR="$SRC/config"; fi; fi
 WT="$BUILD_ROOT/uat-src"
@@ -44,7 +45,7 @@ health() {
 rollback() {
   set +e   # every step must run, whatever fails
   echo "LỖI giữa chừng sau khi đổi bản — đang quay lại bản UAT cũ"
-  if [ "$HAD_WEB" = 1 ]; then rm -rf "$UAT/web"; mv "$UAT/web.old" "$UAT/web"; else rm -rf "$UAT/web"; fi
+  if [ "$HAD_WEB" = 1 ]; then rm -rf "$UAT_WEB"; mv "$UAT_WEB.old" "$UAT_WEB"; else rm -rf "$UAT_WEB"; fi
   if [ "$HAD_API" = 1 ]; then mv -f "$UAT/bin/api.old" "$UAT/bin/api"; fi
   if [ "$HAD_CFG" = 1 ]; then rm -rf "$UAT/config"; mv "$UAT/config.old" "$UAT/config"; fi
   # notes / release file / version / stamp as they were before this run
@@ -58,7 +59,7 @@ rollback() {
 on_exit() {
   rc=$?
   trap - EXIT
-  rm -rf "$UAT/web.new" "$UAT/bin/api.new"
+  rm -rf "$UAT_WEB.new" "$UAT/bin/api.new"
   if [ "$rc" != 0 ] && [ "$SWAPPED" = 1 ] && [ "$STAMPED" = 0 ]; then rollback; fi
   rm -rf "$STASH"
   exit "$rc"
@@ -120,8 +121,8 @@ GOMOD=$(go version -m "$UAT/bin/api.new" | awk '$2 ~ /^vcs\.modified=/{sub(/^vcs
 [ -n "$GOREV" ] || die "binary không mang vcs.revision (git đọc lỗi?)"
 [ "$GOREV" = "$SHA" ] || die "binary mang SHA $GOREV, cần $SHA"
 [ "$GOMOD" = false ] || die "binary báo vcs.modified='$GOMOD' (cần false)"
-rm -rf "$UAT/web.new"
-(cd frontend && HUB_OUTPUT_DIR="$UAT/web.new" "$SRC/scripts/heavy" npm run build)
+rm -rf "$UAT_WEB.new"
+(cd frontend && HUB_OUTPUT_DIR="$UAT_WEB.new" "$SRC/scripts/heavy" npm run build)
 [ -z "$(git status --porcelain)" ] || { echo "LỖI: build làm bẩn worktree:" >&2; git status --short >&2; exit 1; }
 
 # Hashes of what is about to be deployed: the tree_sha below is byte-identical to the one in promote-uat-v2 (checked by a test on a fixture; change both together).
@@ -132,7 +133,7 @@ tree_sha() {
   } | LC_ALL=C sort -z | sha256sum | cut -d' ' -f1)
 }
 API_SHA=$(sha256sum "$UAT/bin/api.new" | cut -d' ' -f1)
-WEB_SHA=$(tree_sha "$UAT/web.new")
+WEB_SHA=$(tree_sha "$UAT_WEB.new")
 
 # Prod version: from the live release.json. Never guess a default — a wrong base would mis-number every UAT version.
 RJ="$RELEASE_STATE_DIR/release.json"
@@ -151,10 +152,10 @@ SWAPPED=1   # arms the rollback before anything is changed; each step below reco
 # An unstamped UAT is refused by promote-uat-v2; the old stamp is put back only by a rollback.
 rm -f "$UAT/.release.json.prev"   # a stale one from a killed earlier run must never be restored by mistake
 if [ -f "$UAT/.release.json" ]; then mv -f "$UAT/.release.json" "$UAT/.release.json.prev"; fi
-rm -rf "$UAT/web.old" "$UAT/bin/api.old" "$UAT/config.old"
-if [ -d "$UAT/web" ]; then mv "$UAT/web" "$UAT/web.old"; HAD_WEB=1; fi
+rm -rf "$UAT_WEB.old" "$UAT/bin/api.old" "$UAT/config.old"
+if [ -d "$UAT_WEB" ]; then mv "$UAT_WEB" "$UAT_WEB.old"; HAD_WEB=1; fi
 if [ -f "$UAT/bin/api" ]; then cp -p "$UAT/bin/api" "$UAT/bin/api.old"; HAD_API=1; fi
-mv "$UAT/web.new" "$UAT/web"
+mv "$UAT_WEB.new" "$UAT_WEB"
 mv "$UAT/bin/api.new" "$UAT/bin/api"
 # Config: rsync the LIVE tree's config/ (as the old deploy-uat did), NOT the committed copy at $SHA — release-items.json
 # and friends are mutated live (console ticks, release-item). release.json comes from the release state dir.

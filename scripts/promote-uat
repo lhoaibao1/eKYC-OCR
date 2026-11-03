@@ -5,6 +5,7 @@
 set -euo pipefail
 REPO=/opt/3rdvn-affiliate-saas
 UAT=/opt/3rdvn-uat
+UAT_WEB=${UAT_WEB:-$UAT/web}   # $UAT (/opt/3rdvn-uat) is a link into this tree: releases/UAT-Desktop
 BACK="$UAT/rollback"
 exec >> "$UAT/data/promote.log" 2>&1
 NOTES="$UAT/data/promote-notes.json"
@@ -34,9 +35,9 @@ cp "$REPO/bin/api" "$BACK/api"
 for t in $TARGETS; do rsync -a --delete "$(slot $t)/" "$BACK/web-$t/"; done
 echo "- chép bản dựng UAT sang Prod ($TARGETS)"
 mkdir -p /var/www/hub-nuxt-assets/_nuxt
-cp -r "$UAT/web/public/_nuxt/." /var/www/hub-nuxt-assets/_nuxt/
+cp -r "$UAT_WEB/public/_nuxt/." /var/www/hub-nuxt-assets/_nuxt/
 chmod -R a+rX /var/www/hub-nuxt-assets
-for t in $TARGETS; do rsync -a --delete "$UAT/web/" "$(slot $t)/"; done
+for t in $TARGETS; do rsync -a --delete "$UAT_WEB/" "$(slot $t)/"; done
 RESTART=""
 for t in $TARGETS; do RESTART="$RESTART $(unit $t)"; done
 if ! cmp -s "$UAT/bin/api" "$REPO/bin/api"; then

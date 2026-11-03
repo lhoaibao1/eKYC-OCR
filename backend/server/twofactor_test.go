@@ -13,7 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 )
 
 // RFC 6238 appendix B: secret "12345678901234567890", T = 59 s → 94287082, so 287082 with six digits.

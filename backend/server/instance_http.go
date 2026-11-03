@@ -10,8 +10,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/3rdvn/affiliate-saas/backend/internal/instance"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 	"github.com/3rdvn/affiliate-saas/backend/internal/release"
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
 	dbgen "github.com/3rdvn/affiliate-saas/sql/generated"
 )
 

@@ -16,13 +16,14 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 	dbgen "github.com/3rdvn/affiliate-saas/sql/generated"
 )
 
@@ -431,7 +432,7 @@ func checkPostbackTarget(ctx context.Context, raw string) error {
 		return errors.New("Không phân giải được tên miền của link postback")
 	}
 	for _, ip := range ips {
-		if ip.IP.IsLoopback() || ip.IP.IsPrivate() || ip.IP.IsLinkLocalUnicast() || ip.IP.IsUnspecified() {
+		if blockedPostbackIP(ip.IP) {
 			return errors.New("Link postback trỏ vào mạng nội bộ, không được phép")
 		}
 	}
@@ -441,7 +442,34 @@ func checkPostbackTarget(ctx context.Context, raw string) error {
 // postbackTargetCheck is checkPostbackTarget; tests point it at a local server.
 var postbackTargetCheck = checkPostbackTarget
 
-var partnerHTTP = &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+// Review 2026-11-02: the name was checked once and then resolved again by the client, so a DNS answer that changes
+// (rebinding) could still reach the inside. The address actually dialled is checked here, at connect time.
+// Tests point postbackTargetCheck at a local server and switch this off with postbackDialGuard.
+var postbackDialGuard = true
+
+func blockedPostbackIP(ip net.IP) bool {
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast() ||
+		ip.IsInterfaceLocalMulticast() || (ip.To4() != nil && ip.To4()[0] == 100 && ip.To4()[1]&0xC0 == 64) // 100.64.0.0/10
+}
+
+var partnerHTTP = &http.Client{
+	Timeout:       10 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	Transport: &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: (&net.Dialer{Timeout: 10 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
+			host, _, err := net.SplitHostPort(address)
+			if err != nil {
+				return err
+			}
+			if ip := net.ParseIP(host); postbackDialGuard && ip != nil && blockedPostbackIP(ip) {
+				return errors.New("Link postback trỏ vào mạng nội bộ, không được phép")
+			}
+			return nil
+		}}).DialContext,
+		TLSHandshakeTimeout: 10 * time.Second,
+	},
+}
 
 // sendPartnerPostback calls the Partner once; 2xx is delivered.
 func sendPartnerPostback(ctx context.Context, method, target, body string) (int, string, error) {

@@ -8,7 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 )
 
 // Banner thông báo (owner, 2026-10-26: "thêm 1 kiểu thông báo banner … giới thiệu camp hot … k phải reload là nó

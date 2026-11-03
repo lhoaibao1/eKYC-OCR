@@ -14,7 +14,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/3rdvn/affiliate-saas/internal/platform/config"
+	"github.com/3rdvn/affiliate-saas/backend/internal/platform/config"
 )
 
 // fakeS3 keeps objects in memory and answers PUT / GET / DELETE / ListObjectsV2 (signatures are not checked here;

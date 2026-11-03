@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 )
 
 // Session policy (owner, 2026-09-30): a sign-in must not last forever. Two limits, both set by an admin:

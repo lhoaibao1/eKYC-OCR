@@ -84,7 +84,8 @@ func TestPartnerAPIAndPostbacks(t *testing.T) {
 	defer partner.Close()
 	old := postbackTargetCheck
 	postbackTargetCheck = func(context.Context, string) error { return nil }
-	defer func() { postbackTargetCheck = old }()
+	postbackDialGuard = false // the test server is on 127.0.0.1
+	defer func() { postbackTargetCheck = old; postbackDialGuard = true }()
 
 	key, err := newAPIKey()
 	if err != nil || len(key) != 40 {

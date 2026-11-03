@@ -15,7 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 )
 
 // Lệnh chi (owner, 2026-10-30, Đối soát đợt 2: "duyệt 2 bước", UNC, Techcombank). Members' withdrawal requests
@@ -357,15 +357,33 @@ func (s *Server) createPaymentOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(ctx)
 	now := time.Now().In(vnZone)
+	// Review 2026-11-02: two accountants creating at once both got count(*)+1. One lock per unit for the number, and
+	// max(suffix)+1 so a deleted order cannot make it repeat.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "payorder:"+tenant.String()); err != nil {
+		writeInternal(w, r, err)
+		return
+	}
 	var n int
-	_ = tx.QueryRow(ctx, `SELECT count(*) FROM payment_orders WHERE tenant_id = $1 AND code LIKE $2`, tenant, fmt.Sprintf("LC-%s-%%", now.Format("200601"))).Scan(&n)
+	if err := tx.QueryRow(ctx, `SELECT coalesce(max(substring(code from '[0-9]+$')::int), 0) FROM payment_orders WHERE tenant_id = $1 AND code LIKE $2`, tenant, fmt.Sprintf("LC-%s-%%", now.Format("200601"))).Scan(&n); err != nil {
+		writeInternal(w, r, err)
+		return
+	}
 	code := fmt.Sprintf("LC-%s-%03d", now.Format("200601"), n+1)
 	var id uuid.UUID
 	if err := tx.QueryRow(ctx, `INSERT INTO payment_orders (tenant_id, code, note, created_by) VALUES ($1,$2,$3,$4) RETURNING id`, tenant, code, note, pgUUID(actor)).Scan(&id); err != nil {
 		writeInternal(w, r, err)
 		return
 	}
-	for _, wid := range body.WithdrawalIDs {
+	// Lock the requests in id order (no deadlock between two overlapping orders), THEN test each in a later statement:
+	// the gateway (sendWithdrawal) and the member's cancel take the same row lock first.
+	ids := slices.Clone(body.WithdrawalIDs)
+	slices.SortFunc(ids, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+	ids = slices.Compact(ids)
+	if _, err := tx.Exec(ctx, `SELECT id FROM withdrawals WHERE tenant_id = $1 AND id = ANY($2) ORDER BY id FOR UPDATE`, tenant, ids); err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	for _, wid := range ids {
 		tag, err := tx.Exec(ctx, `INSERT INTO payment_order_lines (order_id, withdrawal_id, publisher_id, amount, tax, bank_name, bank_account_number, bank_account_name)
 SELECT $1, w.id, w.publisher_id, w.amount, w.tax, w.bank_name, w.bank_account_number, w.bank_account_name FROM withdrawals w
 WHERE w.id = $2 AND w.tenant_id = $3 AND w.status = 'pending' AND w.gateway_state IN ('', 'failed')
@@ -383,7 +401,7 @@ WHERE w.id = $2 AND w.tenant_id = $3 AND w.status = 'pending' AND w.gateway_stat
 		writeInternal(w, r, err)
 		return
 	}
-	s.financeAudit(ctx, tenant, "finance.order.create", code, map[string]any{"requests": len(body.WithdrawalIDs)})
+	s.financeAudit(ctx, tenant, "finance.order.create", code, map[string]any{"requests": len(ids)})
 	platformhttp.WriteData(w, http.StatusCreated, map[string]any{"id": id, "code": code})
 }
 
@@ -392,6 +410,14 @@ func (s *Server) orderStep(ctx context.Context, tenant, id uuid.UUID, from []str
 	var code string
 	q := `UPDATE payment_orders SET ` + set + ` WHERE tenant_id = $1 AND id = $2 AND status = ANY($3) RETURNING code`
 	err := s.pool.QueryRow(ctx, q, append([]any{tenant, id, from}, args...)...).Scan(&code)
+	return code, err
+}
+
+// orderStepTx is orderStep inside the caller's transaction.
+func orderStepTx(ctx context.Context, tx pgx.Tx, tenant, id uuid.UUID, from []string, set string, args ...any) (string, error) {
+	var code string
+	q := `UPDATE payment_orders SET ` + set + ` WHERE tenant_id = $1 AND id = $2 AND status = ANY($3) RETURNING code`
+	err := tx.QueryRow(ctx, q, append([]any{tenant, id, from}, args...)...).Scan(&code)
 	return code, err
 }
 
@@ -519,10 +545,21 @@ func (s *Server) payPaymentOrder(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, r, "nhập ngày chuyển (không ở tương lai) và số tham chiếu ngân hàng")
 		return
 	}
-	ctx := r.Context()
+	// Review 2026-11-02: the order turning 'paid', every request on it turning 'paid' and the lines closing are ONE
+	// transaction (before: the order committed first, and a drop in the loop left it 'paid' with requests still
+	// pending and no way to run it again). It also outlives a closed browser tab. Locks: the order row first, then
+	// the requests in id order — the same order createPaymentOrder / the gateway use.
+	ctx := context.WithoutCancel(r.Context())
 	tenant := s.tenantOf(r)
 	actor, _ := platformhttp.UserID(ctx)
-	code, err := s.orderStep(ctx, tenant, id, []string{"approved"}, `status = 'paid', paid_by = $4, paid_at = now(), paid_on = $5, bank_ref = $6`, pgUUID(actor), day, ref)
+	s.ensurePayoutGatewayColumns(ctx)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	defer tx.Rollback(ctx)
+	code, err := orderStepTx(ctx, tx, tenant, id, []string{"approved"}, `status = 'paid', paid_by = $4, paid_at = now(), paid_on = $5, bank_ref = $6`, pgUUID(actor), day, ref)
 	if errors.Is(err, pgx.ErrNoRows) {
 		platformhttp.WriteError(w, r, http.StatusConflict, "state", "lệnh chi chưa được duyệt hoặc đã chi")
 		return
@@ -536,24 +573,44 @@ func (s *Server) payPaymentOrder(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, r, err)
 		return
 	}
+	slices.SortFunc(lines, func(a, b orderLine) int { return strings.Compare(a.WithdrawalID.String(), b.WithdrawalID.String()) })
 	note := strings.TrimSpace(code + " · " + ref + " · " + strings.TrimSpace(body.Note))
 	link := s.publicBase(ctx) + "/payment/wallet"
-	var paid, skipped int
+	type settled struct {
+		v withdrawalView
+	}
+	var done []settled
+	var skipped int
 	for _, l := range lines {
+		if !l.Open {
+			continue
+		}
 		v := withdrawalView{ID: l.WithdrawalID, Publisher: l.PublisherID, Amount: l.Amount, Tax: l.Tax, Net: l.Net,
 			Bank: walletBank{Name: l.BankName, Number: l.AccountNumber, Holder: l.AccountName}.label()}
-		done, err := s.settleWithdrawal(ctx, tenant, actor, v, "paid", note, link)
+		ok, err := s.settleWithdrawalTx(ctx, tx, tenant, actor, v, "paid", note, true)
 		if err != nil {
-			s.log.Warn("payment order line", "order", code, "withdrawal", l.WithdrawalID, "err", err)
+			writeInternal(w, r, err) // rolls everything back: the order stays 'approved' and can be paid again
+			return
 		}
-		if done {
-			s.dsNotify(tenant, []uuid.UUID{s.publisherUser(ctx, tenant, l.PublisherID)}, "my_money", "Đã chi "+groupThousands(l.Net)+" đ cho bạn", "Lệnh chi "+code+" · "+day.Format("02/01/2006"), "")
-			paid++
+		if ok {
+			done = append(done, settled{v})
 		} else {
-			skipped++
+			skipped++ // cancelled meanwhile, or the gateway has it
 		}
 	}
-	_, _ = s.pool.Exec(ctx, `UPDATE payment_order_lines SET open = false WHERE order_id = $1`, id)
+	if _, err := tx.Exec(ctx, `UPDATE payment_order_lines SET open = false WHERE order_id = $1`, id); err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	paid := len(done)
+	for _, d := range done {
+		s.settleAfter(ctx, tenant, d.v, "paid", note, link)
+		s.dsNotify(tenant, []uuid.UUID{s.publisherUser(ctx, tenant, d.v.Publisher)}, "my_money", "Đã chi "+groupThousands(d.v.Net)+" đ cho bạn", "Lệnh chi "+code+" · "+day.Format("02/01/2006"), "")
+	}
 	s.financeAudit(ctx, tenant, "finance.order.paid", code, map[string]any{"paid": paid, "skipped": skipped, "bank_ref": ref})
 	s.dsNotify(tenant, s.dsFinanceTeam(ctx, tenant), "order_paid", "Lệnh chi "+code+" đã chi", fmt.Sprintf("%d khoản đã chuyển · %s", paid, ref), "lenh-chi")
 	platformhttp.WriteData(w, http.StatusOK, map[string]any{"code": code, "paid": paid, "skipped": skipped})
@@ -704,4 +761,3 @@ func techcombankBatchSheet(code, fromAccount string, lines []orderLine) (xlsxShe
 func tcbFileName(code string, at time.Time) string {
 	return strings.ReplaceAll(tcbText(code, 64, true), " ", "") + "_TCB_" + at.In(vnZone).Format("20060102_150405") + ".xlsx"
 }
-

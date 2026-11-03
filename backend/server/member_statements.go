@@ -17,7 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 )
 
 // Đối soát thành viên (owner, 2026-11-01: "phần chi cho cá nhân á, chưa có lập đối soát á m. lập đối soát xong chốt

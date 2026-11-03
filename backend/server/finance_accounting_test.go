@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )

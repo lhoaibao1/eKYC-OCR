@@ -66,7 +66,7 @@ sqlc generate
 backups). Almost all logic lives in one large package, `backend/server/` (~250 files, one feature per file);
 `server.go` `Handler()` holds the whole chi route table (public `/api/v1/...`, `/api/v1/tenant/...` behind auth,
 partner API). `backend/internal/*` holds smaller domain packages (rbac, conversion status, commission, signing…),
-`internal/platform/*` config/db/http helpers (`platformhttp.WriteData/WriteError`, context user/tenant ids).
+`backend/internal/platform/*` config/db/http helpers (`platformhttp.WriteData/WriteError`, context user/tenant ids).
 
 - **Two stores by design:** Postgres (pgx + sqlc) holds money and events — campaigns, conversions (orders), clicks,
   earnings, payouts, withdrawals, wallet credits, partner payments, finance tables. SQLite (`backend/server/lite.go`,

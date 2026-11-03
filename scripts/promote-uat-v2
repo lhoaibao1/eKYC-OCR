@@ -9,6 +9,7 @@
 # Release state is written to $RELEASE_STATE_DIR (outside the repo).
 set -euo pipefail
 UAT=${UAT:-/opt/3rdvn-uat}
+UAT_WEB=${UAT_WEB:-$UAT/web}   # $UAT (/opt/3rdvn-uat) is a link into this tree: releases/UAT-Desktop
 # Log first, so every refusal below lands in promote.log (shown on the UAT page).
 exec >> "$UAT/data/promote.log" 2>&1
 [ $# -eq 1 ] || { echo "usage: HUB_BY=<who> CONFIRM_PROD=<tag> scripts/promote-uat-v2 <tag>"; exit 2; }
@@ -54,7 +55,7 @@ WANT_API=$(rj api_sha256) || refuse ".release.json thiếu trường api_sha256"
 WANT_WEB=$(rj web_tree_sha256) || refuse ".release.json thiếu trường web_tree_sha256"
 [ "$UAT_SHA" = "$TAG_SHA" ] || refuse "UAT chạy ${UAT_SHA:0:12} nhưng tag $TAG là ${TAG_SHA:0:12}"
 [ "$(sha256sum "$UAT/bin/api" | cut -d' ' -f1)" = "$WANT_API" ] || refuse "bin/api của UAT không khớp hash đã ghi"
-[ "$(tree_sha "$UAT/web")" = "$WANT_WEB" ] || refuse "web của UAT không khớp hash đã ghi"
+[ "$(tree_sha "$UAT_WEB")" = "$WANT_WEB" ] || refuse "web của UAT không khớp hash đã ghi"
 
 BUILD=$(cat "$UAT/.version")
 VERSION=$(python3 -c "import json;d=json.load(open('$NOTES'));print(' và '.join(({'desktop':'Desktop','mobile':'PWA'}[t])+' '+d[t]['version'] for t in d['targets']))")
@@ -115,9 +116,9 @@ ARMED=1   # from here a failure rolls back
 for t in $TARGETS; do RESTART="$RESTART $(unit $t)"; done
 echo "- chép bản dựng UAT sang Prod ($TARGETS)"
 mkdir -p /var/www/hub-nuxt-assets/_nuxt
-cp -r "$UAT/web/public/_nuxt/." /var/www/hub-nuxt-assets/_nuxt/
+cp -r "$UAT_WEB/public/_nuxt/." /var/www/hub-nuxt-assets/_nuxt/
 chmod -R a+rX /var/www/hub-nuxt-assets
-for t in $TARGETS; do rsync -a --delete "$UAT/web/" "$(slot $t)/"; done
+for t in $TARGETS; do rsync -a --delete "$UAT_WEB/" "$(slot $t)/"; done
 if ! cmp -s "$UAT/bin/api" "$PROD_API"; then
   RESTART="3rdvn-hub-api.service$RESTART"
   cp "$UAT/bin/api" "$PROD_API.new" && mv "$PROD_API.new" "$PROD_API"

@@ -22,8 +22,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/3rdvn/affiliate-saas/internal/platform/config"
-	"github.com/3rdvn/affiliate-saas/internal/platform/db"
+	"github.com/3rdvn/affiliate-saas/backend/internal/platform/config"
+	"github.com/3rdvn/affiliate-saas/backend/internal/platform/db"
 )
 
 // fakeSMTP accepts mail on localhost and hands each message body to the channel.

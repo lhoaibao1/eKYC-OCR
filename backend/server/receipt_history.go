@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 )
 
 // Lịch sử xử lý of a receipt (Tiền về; owner, 2026-10-31: "sao lại k cho t bấm vào xem chi tiết + lịch sử xử lý"):

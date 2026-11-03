@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/3rdvn/affiliate-saas/backend/internal/auth"
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 )
 
 // Changing a login's email. Doing it yourself takes the current password and a one-hour link sent to the new

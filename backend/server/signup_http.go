@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/mail"
 	"net/url"
@@ -16,7 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/3rdvn/affiliate-saas/backend/internal/auth"
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 	dbgen "github.com/3rdvn/affiliate-saas/sql/generated"
 )
 
@@ -694,24 +695,40 @@ func (s *Server) createMemberAccount(ctx context.Context, m newMember) (dbgen.Us
 	if publisher != uuid.Nil && m.Phone != "" {
 		_ = s.saveMemberProfile(ctx, publisher, memberProfile{Phone: m.Phone})
 	}
-	_, _ = s.lite.ReferralCode(ctx, m.Tenant, member.ID) // newcomers can invite others right away
+	// Review 2026-11-02: the member is committed in Postgres; these steps are SQLite. A busy file is retried, and a
+	// failure is logged as lite_drift (before: dropped with `_ =`, leaving a member with no role and nobody told).
+	// RunLiteReconcileLoop (reconcile_lite.go) lists members that still end up without a role.
+	lite := func(step string, fn func() error) {
+		if err := retryLite(ctx, fn); err != nil {
+			slog.Error("lite_drift", "step", step, "tenant", m.Tenant, "member", member.ID, "err", err.Error())
+		}
+	}
+	lite("referral_code", func() error { _, err := s.lite.ReferralCode(ctx, m.Tenant, member.ID); return err }) // newcomers can invite others right away
 	if mgr, err := uuid.Parse(m.Manager); err == nil {
-		_ = s.lite.SetManager(ctx, m.Tenant, member.ID, mgr, "referral")
+		lite("manager", func() error { return s.lite.SetManager(ctx, m.Tenant, member.ID, mgr, "referral") })
 	}
 	if m.Profile != nil {
 		p := *m.Profile
 		p.DisplayName = m.Name
-		_ = s.lite.SaveAccount(ctx, user.ID, p)
+		lite("account", func() error { return s.lite.SaveAccount(ctx, user.ID, p) })
 	}
 	if m.RoleID != uuid.Nil {
-		_ = s.lite.AssignRole(ctx, member.ID, m.RoleID)
-	} else if err := s.lite.ensureFixedRoles(ctx, m.Tenant); err == nil {
-		var roleID string
-		if s.lite.db.QueryRowContext(ctx, `SELECT id FROM roles WHERE tenant_id = ? AND code = 'publisher'`, m.Tenant.String()).Scan(&roleID) == nil {
-			if rid, err := uuid.Parse(roleID); err == nil {
-				_ = s.lite.AssignRole(ctx, member.ID, rid)
+		lite("role", func() error { return s.lite.AssignRole(ctx, member.ID, m.RoleID) })
+	} else {
+		lite("role", func() error {
+			if err := s.lite.ensureFixedRoles(ctx, m.Tenant); err != nil {
+				return err
 			}
-		}
+			var roleID string
+			if err := s.lite.db.QueryRowContext(ctx, `SELECT id FROM roles WHERE tenant_id = ? AND code = 'publisher'`, m.Tenant.String()).Scan(&roleID); err != nil {
+				return err
+			}
+			rid, err := uuid.Parse(roleID)
+			if err != nil {
+				return err
+			}
+			return s.lite.AssignRole(ctx, member.ID, rid)
+		})
 	}
 	return user, nil
 }

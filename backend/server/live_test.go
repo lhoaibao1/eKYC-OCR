@@ -13,7 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 )
 
 // Only topics whose fingerprint moved are sent, the first look sends nothing, and every page of the unit hears it.

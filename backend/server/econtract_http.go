@@ -14,7 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 )
 
 // The contract site (owner, 2026-10-11: "khi ký sẽ chuyển qua web econtract.3rdvn.io.vn giống như ekyc"). Signing

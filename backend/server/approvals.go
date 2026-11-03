@@ -3,7 +3,7 @@ package server
 import (
 	"net/http"
 
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 )
 
 // GET /approvals-summary — how many things wait for this person, per kind they may act on (owner, 2026-10-09,

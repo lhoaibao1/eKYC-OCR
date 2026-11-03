@@ -15,7 +15,7 @@ import (
 	dbgen "github.com/3rdvn/affiliate-saas/sql/generated"
 	"github.com/google/uuid"
 
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 )
 
 // Report fields (owner, 2026-10-01): every partner names its postback macros differently (fullname, cus_name,

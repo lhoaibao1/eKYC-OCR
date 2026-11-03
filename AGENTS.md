@@ -133,7 +133,7 @@ phía dưới là hiện trạng và việc còn dở lúc bàn giao — đọc 
 
 Người viết: Claude (phiên làm App Đối soát + HUB từ 2026-11-01 tới 2026-11-02). Đọc phần quy tắc ở trên và `CLAUDE.md`
 trước. Nhánh `lifecycle/v1.0.1-real-vps`, source `/opt/3rdvn-affiliate-saas`. Một agent khác cũng đang làm song song
-(rà soát code, xem `HANDOFF.md` và `CODE_REVIEW.md` ở gốc repo) — đọc cả file đó.
+(rà soát code, xem `docs/HANDOFF.md` và `docs/CODE_REVIEW.md`) — đọc cả file đó.
 
 ## 1. Đang chạy gì (kiểm tra 2026-11-03 04:55 UTC)
 
@@ -188,7 +188,7 @@ tháng 8 SFINANCE 68 case × 2,5% = 26.351.250; tổng 28.593.250).
 
 Agent rà soát code đã `deploy-uat` từ working tree với các sửa **chưa commit**: cổng payOS, giới hạn đăng nhập sai
 (40 lần/10 phút theo IP, 10 lần/15 phút theo email), `scripts/check` (deploy-uat gọi `--quick`), `safe_go.go`
-(`Supervise`/`goSafe`) cho mọi vòng nền. Chi tiết và việc chờ: `HANDOFF.md`.
+(`Supervise`/`goSafe`) cho mọi vòng nền. Chi tiết và việc chờ: `docs/HANDOFF.md`.
 
 - **Không đẩy Prod khi chủ sản phẩm chưa nói "đẩy prod"**. Đẩy HUB là chép nguyên bản UAT, nên sẽ mang cả các sửa trên.
 - Lần `deploy-doisoat-uat` tới cũng build từ working tree → App Đối soát cũng mang các sửa backend đó. Báo chủ sản phẩm

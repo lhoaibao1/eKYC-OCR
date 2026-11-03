@@ -13,7 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/3rdvn/affiliate-saas/backend/internal/auth"
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 	dbgen "github.com/3rdvn/affiliate-saas/sql/generated"
 )
 
@@ -155,6 +155,11 @@ func (s *Server) changeOwnPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	// An account made by signing up with Google / Microsoft / Zalo has a random password nobody knows: it sets one
 	// without the current password (owner, 2026-10-07). Every other account confirms the current one.
+	// Review 2026-11-02: no limit on guessing the current password with a stolen session.
+	if !signupLimiter.allow("pwchange:"+uid.String(), 10, 15*time.Minute) {
+		tooMany(w, r)
+		return
+	}
 	unknown := s.passwordUnknown(r.Context(), uid)
 	if !unknown && auth.VerifyPassword(user.PasswordHash, body.Current) != nil {
 		platformhttp.WriteError(w, r, http.StatusBadRequest, "validation", "mật khẩu hiện tại không đúng")
@@ -168,6 +173,15 @@ func (s *Server) changeOwnPassword(w http.ResponseWriter, r *http.Request) {
 	if _, err := s.pool.Exec(r.Context(), `UPDATE users SET password_hash = $1, updated_at = now() WHERE id = $2`, hash, uid); err != nil {
 		writeInternal(w, r, err)
 		return
+	}
+	// Review 2026-11-02: every other device is signed out when the password changes (the reset flow already did this);
+	// this browser keeps its session.
+	var keep []byte
+	if c, err := r.Cookie(sessionCookie); err == nil {
+		keep = hashToken(c.Value)
+	}
+	if _, err := s.pool.Exec(r.Context(), `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL AND token_hash IS DISTINCT FROM $2`, uid, keep); err != nil {
+		s.log.Warn("revoke other sessions", "err", err)
 	}
 	action := "auth.password_change"
 	if unknown {

@@ -4,11 +4,12 @@
 set -euo pipefail
 REPO=/opt/3rdvn-affiliate-saas
 UAT=/opt/3rdvn-uat
+UAT_WEB=${UAT_WEB:-$UAT/web}   # $UAT (/opt/3rdvn-uat) is a link into this tree: releases/UAT-Desktop
 exec > "$UAT/data/copy.log" 2>&1
 echo "$(date '+%F %T') UAT = Prod (bởi ${HUB_BY:-?})"
 systemctl stop 3rdvn-uat-web.service 3rdvn-uat-api.service || true
 cp "$REPO/bin/api" "$UAT/bin/api"
-rsync -a --delete "$REPO/frontend/.output/" "$UAT/web/"
+rsync -a --delete "$REPO/frontend/.output/" "$UAT_WEB/"
 rsync -a "$REPO/config/" "$UAT/config/"
 curl -s http://127.0.0.1:3420/app-version | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).build))' > "$UAT/.version"
 "$REPO/scripts/uat-refresh"

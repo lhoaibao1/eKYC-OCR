@@ -27,7 +27,7 @@ import (
 
 	dbgen "github.com/3rdvn/affiliate-saas/sql/generated"
 
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 )
 
 func TestSSOSignupFlow(t *testing.T) {

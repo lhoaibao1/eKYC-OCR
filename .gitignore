@@ -54,3 +54,15 @@ Techcombank/
 
 # Per-machine Claude Code permissions.
 .claude/settings.local.json
+
+# Symlinks to the running builds (scripts/releases-links); only the README is tracked.
+releases/*
+!releases/README.md
+
+# Đối soát builds that run (scripts/releases-links); the source is commission/frontend.
+commission/uat
+commission/prod
+commission/release.json
+commission/promote.log
+commission/rollback
+commission/prod-fix-*

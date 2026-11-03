@@ -19,7 +19,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/3rdvn/affiliate-saas/backend/internal/auth"
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 	dbgen "github.com/3rdvn/affiliate-saas/sql/generated"
 )
 
@@ -437,6 +437,11 @@ func (s *Server) passkeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 // 2026-11-01: a Mac popped the "scan this QR with your phone" sheet because it remembered a key it does not hold).
 // Passkey ids are random 16+ byte values, so answering yes / no tells nothing to someone guessing.
 func (s *Server) passkeyKnown(w http.ResponseWriter, r *http.Request) {
+	// Review 2026-11-02: open to anyone, so it must not be a free way to test which passkey ids exist.
+	if !signupLimiter.allow("passkey-known:"+platformhttp.ClientIP(r), 60, 10*time.Minute) {
+		tooMany(w, r)
+		return
+	}
 	var body struct {
 		ID string `json:"id"`
 	}

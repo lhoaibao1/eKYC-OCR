@@ -19,7 +19,7 @@ import (
 
 	"github.com/google/uuid"
 
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 )
 
 // Zalo Bot (owner, 2026-09-30) — the channel for notifications. The bot token is write-only through the API.

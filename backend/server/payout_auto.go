@@ -3,15 +3,17 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/3rdvn/affiliate-saas/backend/internal/ledger"
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 )
 
 // Payment slips the HUB prepares itself (owner, 2026-10-07: "thanh toán làm auto luôn tự lấy case và tạo hóa đơn, t
@@ -109,6 +111,14 @@ ORDER BY e.publisher_id, e.due_on`, tenant, today)
 		if err != nil {
 			return slips, err
 		}
+		if open != uuid.Nil {
+			// Review 2026-11-02: lock the draft and look again — markPayoutPaid / cancel may have closed it since it was read.
+			var st string
+			if err := tx.QueryRow(ctx, `SELECT status FROM payouts WHERE id = $1 FOR UPDATE`, open).Scan(&st); err != nil || st != "draft" {
+				tx.Rollback(ctx)
+				continue
+			}
+		}
 		if open == uuid.Nil {
 			if err := tx.QueryRow(ctx, `INSERT INTO payouts (tenant_id, publisher_id, status, amount, idempotency_key, auto) VALUES ($1, $2, 'draft', 0, $3, true) RETURNING id`,
 				tenant, pub, "auto:"+pub.String()+":"+uuid.NewString()).Scan(&open); err != nil {
@@ -117,12 +127,13 @@ ORDER BY e.publisher_id, e.due_on`, tenant, today)
 			}
 		}
 		for _, l := range lines {
-			if _, err := tx.Exec(ctx, `INSERT INTO payout_lines (tenant_id, payout_id, earning_id, amount) VALUES ($1, $2, $3, $4) ON CONFLICT (earning_id) DO UPDATE SET payout_id = excluded.payout_id, amount = excluded.amount`, tenant, open, l.id, l.amount); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO payout_lines (tenant_id, payout_id, earning_id, amount) VALUES ($1, $2, $3, $4) ON CONFLICT (earning_id) DO UPDATE SET payout_id = excluded.payout_id, amount = excluded.amount
+ WHERE (SELECT status FROM payouts WHERE id = payout_lines.payout_id) <> 'paid'`, tenant, open, l.id, l.amount); err != nil {
 				tx.Rollback(ctx)
 				return slips, err
 			}
 		}
-		if _, err := tx.Exec(ctx, `UPDATE payouts SET amount = (SELECT coalesce(sum(amount), 0) FROM payout_lines WHERE payout_id = $1) WHERE id = $1`, open); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE payouts SET amount = (SELECT coalesce(sum(amount), 0) FROM payout_lines WHERE payout_id = $1) WHERE id = $1 AND status = 'draft'`, open); err != nil {
 			tx.Rollback(ctx)
 			return slips, err
 		}
@@ -245,6 +256,29 @@ JOIN payouts p ON p.id = l.payout_id WHERE l.payout_id = $1 AND p.tenant_id = $2
 	platformhttp.WriteData(w, http.StatusOK, out)
 }
 
+var errSlipClosed = errors.New("payout slip is no longer a draft")
+
+// editDraftSlip runs fn in a transaction with the slip row locked and still a draft (same lock order as
+// markPayoutPaid: the slip first, then its earnings).
+func (s *Server) editDraftSlip(ctx context.Context, tenant, id uuid.UUID, fn func(tx pgx.Tx) error) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var st string
+	if err := tx.QueryRow(ctx, `SELECT status FROM payouts WHERE id = $1 AND tenant_id = $2 FOR UPDATE`, id, tenant).Scan(&st); err != nil {
+		return err
+	}
+	if st != "draft" {
+		return errSlipClosed
+	}
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 func (s *Server) draftSlip(w http.ResponseWriter, r *http.Request) (uuid.UUID, uuid.UUID, bool) {
 	if !s.allow(w, r, "payments", "payments.manage") {
 		return uuid.Nil, uuid.Nil, false
@@ -279,12 +313,30 @@ func (s *Server) removePayoutLine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	if _, err := s.pool.Exec(ctx, `DELETE FROM payout_lines WHERE payout_id = $1 AND earning_id = $2`, id, earning); err != nil {
+	// Review 2026-11-02: one transaction with the slip locked; before, a slip paid in between was still edited, and the
+	// commission was put on hold even when no line was removed.
+	if err := s.editDraftSlip(ctx, s.tenantOf(r), id, func(tx pgx.Tx) error {
+		var gone uuid.UUID
+		err := tx.QueryRow(ctx, `DELETE FROM payout_lines WHERE payout_id = $1 AND earning_id = $2 RETURNING earning_id`, id, earning).Scan(&gone)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE earnings SET on_hold = true WHERE id = $1`, earning); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE payouts SET amount = (SELECT coalesce(sum(amount), 0) FROM payout_lines WHERE payout_id = $1) WHERE id = $1`, id)
+		return err
+	}); err != nil {
+		if errors.Is(err, errSlipClosed) {
+			platformhttp.WriteError(w, r, http.StatusConflict, "closed", "phiếu đã chi hoặc đã hủy, không sửa được")
+			return
+		}
 		writeInternal(w, r, err)
 		return
 	}
-	_, _ = s.pool.Exec(ctx, `UPDATE earnings SET on_hold = true WHERE id = $1`, earning)
-	_, _ = s.pool.Exec(ctx, `UPDATE payouts SET amount = (SELECT coalesce(sum(amount), 0) FROM payout_lines WHERE payout_id = $1) WHERE id = $1`, id)
 	s.getPayoutSlip(w, r)
 }
 
@@ -295,12 +347,20 @@ func (s *Server) cancelPayoutSlip(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	_, _ = s.pool.Exec(ctx, `UPDATE earnings SET on_hold = true WHERE id IN (SELECT earning_id FROM payout_lines WHERE payout_id = $1)`, id)
-	if _, err := s.pool.Exec(ctx, `DELETE FROM payout_lines WHERE payout_id = $1`, id); err != nil {
-		writeInternal(w, r, err)
-		return
-	}
-	if _, err := s.pool.Exec(ctx, `UPDATE payouts SET status = 'cancelled', amount = 0 WHERE id = $1`, id); err != nil {
+	if err := s.editDraftSlip(ctx, s.tenantOf(r), id, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE earnings SET on_hold = true WHERE id IN (SELECT earning_id FROM payout_lines WHERE payout_id = $1)`, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM payout_lines WHERE payout_id = $1`, id); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE payouts SET status = 'cancelled', amount = 0 WHERE id = $1 AND status = 'draft'`, id)
+		return err
+	}); err != nil {
+		if errors.Is(err, errSlipClosed) {
+			platformhttp.WriteError(w, r, http.StatusConflict, "closed", "phiếu đã chi hoặc đã hủy, không sửa được")
+			return
+		}
 		writeInternal(w, r, err)
 		return
 	}

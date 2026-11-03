@@ -15,8 +15,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/3rdvn/affiliate-saas/backend/internal/api_license"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 	"github.com/3rdvn/affiliate-saas/backend/internal/usage"
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
 	dbgen "github.com/3rdvn/affiliate-saas/sql/generated"
 )
 
@@ -463,44 +463,46 @@ func (s *Server) tenantUsage(w http.ResponseWriter, r *http.Request) {
 func (s *Server) writeScopedUsage(w http.ResponseWriter, r *http.Request, tenantID uuid.UUID, scope dataScope) {
 	ctx := r.Context()
 	var clicks, conversions, approved, pending, paid, payable, paidMinor int64
-	if rows, err := s.q.ListClicks(ctx, tenantID); err == nil {
-		for _, c := range rows {
-			if scope.Click(c.PublisherID, c.CampaignID) {
-				clicks++
+	// Review 2026-11-02: this used to load every click, order and earning of the whole unit (clicks and earnings
+	// capped at 20000, orders not capped) and count the ones in reach in Go — for every member opening the home page,
+	// and wrong beyond the cap. The scope is now part of the WHERE.
+	ids := func(m map[uuid.UUID]bool) []uuid.UUID {
+		out := make([]uuid.UUID, 0, len(m))
+		for id, ok := range m {
+			if ok {
+				out = append(out, id)
 			}
 		}
+		return out
 	}
+	pubs, projs, camps := ids(scope.Publishers), ids(scope.Projects), ids(scope.Campaigns)
+	_ = s.pool.QueryRow(ctx, `SELECT count(*) FROM clicks WHERE tenant_id = $1 AND ($2::bool OR publisher_id = ANY($3) OR campaign_id = ANY($4))`,
+		tenantID, scope.All, pubs, camps).Scan(&clicks)
 	perCampaign := map[uuid.UUID]int64{}
-	if rows, err := s.q.ListConversions(ctx, tenantID); err == nil {
-		for _, c := range rows {
-			if !scope.Order(c.PublisherID, c.ProjectID) {
+	if rows, err := s.pool.Query(ctx, `SELECT campaign_id, status, count(*) FROM conversions
+WHERE tenant_id = $1 AND ($2::bool OR publisher_id = ANY($3) OR project_id = ANY($4)) GROUP BY campaign_id, status`, tenantID, scope.All, pubs, projs); err == nil {
+		for rows.Next() {
+			var camp uuid.UUID
+			var status string
+			var n int64
+			if rows.Scan(&camp, &status, &n) != nil {
 				continue
 			}
-			conversions++
-			perCampaign[c.CampaignID]++
-			switch c.Status {
+			conversions += n
+			perCampaign[camp] += n
+			switch status {
 			case "approved":
-				approved++
+				approved += n
 			case "pending":
-				pending++
+				pending += n
 			case "paid":
-				paid++
+				paid += n
 			}
 		}
+		rows.Close()
 	}
-	if rows, err := s.q.ListEarnings(ctx, tenantID); err == nil {
-		for _, e := range rows {
-			if !scope.Publisher(e.PublisherID) {
-				continue
-			}
-			switch e.Status {
-			case "payable":
-				payable += e.Amount
-			case "settled":
-				paidMinor += e.Amount
-			}
-		}
-	}
+	_ = s.pool.QueryRow(ctx, `SELECT coalesce(sum(amount) FILTER (WHERE status = 'payable'), 0), coalesce(sum(amount) FILTER (WHERE status = 'settled'), 0)
+FROM earnings WHERE tenant_id = $1 AND ($2::bool OR publisher_id = ANY($3))`, tenantID, scope.All, pubs).Scan(&payable, &paidMinor)
 	top := make([]map[string]any, 0)
 	if len(perCampaign) > 0 {
 		if camps, err := s.q.ListCampaigns(ctx, tenantID); err == nil {

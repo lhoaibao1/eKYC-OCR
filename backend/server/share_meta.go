@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/3rdvn/affiliate-saas/backend/internal/commission"
-	platformhttp "github.com/3rdvn/affiliate-saas/internal/platform/http"
+	platformhttp "github.com/3rdvn/affiliate-saas/backend/internal/platform/http"
 )
 
 // Thẻ chia sẻ link (owner, 2026-10-27: "chưa có thẻ SEO/Meta cho bản Desktop … khi dán link lên sẽ hiện ra banner và
