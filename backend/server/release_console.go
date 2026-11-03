@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -71,9 +72,18 @@ func consoleRunning() string {
 	return ""
 }
 
-func consoleStart(job, script, by string) error {
-	out, err := exec.Command("systemd-run", "--quiet", "--collect", "--unit=3rdvn-uat-"+job,
-		"--working-directory="+uatRepo, "--setenv=HUB_BY="+by, uatRepo+"/scripts/"+script).CombinedOutput()
+func consoleStart(job, script, by string, extra ...consoleExtra) error {
+	argv := []string{"--quiet", "--collect", "--unit=3rdvn-uat-" + job, "--working-directory=" + uatRepo, "--setenv=HUB_BY=" + by}
+	for _, x := range extra {
+		for _, e := range x.Env {
+			argv = append(argv, "--setenv="+e)
+		}
+	}
+	argv = append(argv, uatRepo+"/scripts/"+script)
+	for _, x := range extra {
+		argv = append(argv, x.Args...)
+	}
+	out, err := exec.Command("systemd-run", argv...).CombinedOutput()
 	if err != nil {
 		return &consoleErr{strings.TrimSpace(string(out))}
 	}
@@ -188,12 +198,23 @@ func ReleaseConsoleHandler() http.Handler {
 			items = append(items, k)
 		}
 		out["items"] = items
+		// HUB_PROMOTE_V2=1 only (default off): resolve the tag before anything is written; see release_console_v2.go.
+		plan, perr := consolePromotePlan()
+		if perr != nil {
+			code := http.StatusInternalServerError
+			var pr *promoteRefusal
+			if errors.As(perr, &pr) {
+				code = pr.Code
+			}
+			consoleJSON(w, code, map[string]string{"error": perr.Error()})
+			return
+		}
 		raw, _ := json.Marshal(out)
 		if err := os.WriteFile(uatNotes, raw, 0o600); err != nil {
 			consoleJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		if err := consoleStart("promote", "promote-uat", who); err != nil {
+		if err := consoleStart("promote", plan.Script, who, plan.Extra); err != nil {
 			consoleJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
