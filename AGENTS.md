@@ -1,8 +1,8 @@
 # QUY TẮC BẮT BUỘC — mọi AI làm việc trong repo này phải đọc và làm theo
 
-File này là **nơi duy nhất** giữ quy tắc của chủ sản phẩm (cập nhật 2026-10-31). Claude, Codex, Gemini, Cursor…
-đều đọc file này trước khi làm. Ai thêm quy tắc mới thì ghi vào đây, không ghi chỗ khác. Phần "bàn giao 2026-09-28"
-phía dưới là ghi chú cũ, nhiều chỗ đã lỗi thời — chỉ phần quy tắc này là hiện hành.
+File này là **nơi duy nhất** giữ quy tắc của chủ sản phẩm (cập nhật 2026-11-03). Claude, Codex, Gemini, Cursor…
+đều đọc file này trước khi làm. Ai thêm quy tắc mới thì ghi vào đây, không ghi chỗ khác. Phần "Bàn giao 2026-11-03"
+phía dưới là hiện trạng và việc còn dở lúc bàn giao — đọc tiếp sau phần quy tắc.
 
 ## 1. Phát hành: UAT trước, Prod sau
 
@@ -24,6 +24,12 @@ phía dưới là ghi chú cũ, nhiều chỗ đã lỗi thời — chỉ phần
 - **Nội dung cập nhật cho Prod do chủ sản phẩm duyệt.** Đề xuất, không tự ghi bừa.
 - Tính năng mới mà chủ sản phẩm nhìn thấy (HUB) phải có công tắc hạng mục trong `config/release-items.json`.
 - Deploy = build + restart + kiểm tra sống, làm trọn một lần; không để service nửa vời.
+- **Tách UAT khỏi Prod** (owner, 2026-11-03: "UAT + Prod dồn vào 1 … tách nhau ra"; cho phép làm miễn an toàn, không cần hỏi
+  lại): UAT chỉ build từ **một commit cụ thể** trong worktree sạch, bản build ghi mã commit (`.release.json`); Prod chỉ
+  nhận bản build đã qua UAT khi tag khớp mã commit đó. Script mới `scripts/deploy-uat-v2` / `scripts/promote-uat-v2`
+  (chưa nối vào Phát hành, chưa chạy thử trên VPS; xem `docs/split-scripts-draft/README-split-scripts.md`). Cho tới khi
+  chạy thử xong và chủ sản phẩm nói rõ, **vẫn dùng `deploy-uat` / `promote-uat` cũ**. Mỗi AI làm việc trong worktree
+  riêng (`git worktree add`), không sửa chung một cây. Không bao giờ đẩy Prod khi chủ sản phẩm chưa nói "đẩy prod".
 
 ## 2. An toàn
 
@@ -64,6 +70,8 @@ phía dưới là ghi chú cũ, nhiều chỗ đã lỗi thời — chỉ phần
 - **App Đối soát tách hẳn khỏi HUB:** giao diện kiểu Power BI (Fluent, góc vuông, Segoe UI), logo và tên riêng
   "3RDHub Vietnam", phiên bản riêng, thông báo riêng (kind `ds.*`), cài đặt riêng. Không đưa trang / kiểu HUB vào.
 - Trả lời chủ sản phẩm bằng tiếng Việt, ngắn, rõ; nói thật chỗ chưa làm / chưa kiểm tra được.
+- Làm sai thì nhận là mình sai, không đổ cho dữ liệu cũ, phiên bản cũ hay "bản chi" (owner, 2026-11-01). Làm đúng câu
+  chủ sản phẩm nói; không tự ý đổi cách tính.
 
 ## 5. Nghiệp vụ đã chốt (đừng làm khác)
 
@@ -80,143 +88,158 @@ phía dưới là ghi chú cũ, nhiều chỗ đã lỗi thời — chỉ phần
   là sẽ lấy phí dịch vụ theo giá trên bảng khoán hoa hồng"): tính lại từng case bằng `orderEarnings`, KHÔNG lấy số
   hoa hồng HUB đã ghi trên case (`earnings`) — số ghi sẵn có thể là giá mặc định cũ hoặc bị phiếu chi khóa.
 - Đối soát thành viên (owner, 2026-11-01): Thuế TNCN mặc định **10%** (thành viên "Không trừ thuế" = 0%); lập → chốt →
-  chỉ gửi mail khi chủ sản phẩm bấm Gửi mail, không bao giờ tự gửi (`backend/server/member_statements.go`).
+  chỉ gửi mail khi chủ sản phẩm bấm Gửi mail, không bao giờ tự gửi (`backend/server/member_statements.go`). Bố cục
+  **y như biên bản đối tác**. Bản nháp tự tính lại theo bảng Khoán mỗi lần mở. **Sửa tay được từng case** (owner,
+  2026-11-02): hoa hồng (giữ / % / số tiền cố định / về mặc định) và cách chi (theo lịch / chi đủ một lần / chia tuần
+  với kỳ 1 riêng), cho một case, cả chiến dịch hoặc các case chọn — bảng `member_statement_rates`.
+- Gán đơn cho Publisher (owner, 2026-11-01: "t muốn gán cho ai thì kệ mẹ t"): hiện **mọi case**, gán / chuyển cho bất kỳ
+  ai, lý do không bắt buộc, có hộp thoại hỏi lại và lịch sử gán (`conversion_assignments`). Chỉ chặn case đã chi xong.
+- Bảng hoa hồng trong Đối soát = **mức đã khoán cho từng người** (admin Khoán, AM/TL Chia), không phải bảng giá chiến
+  dịch; đọc trực tiếp từ HUB, HUB sửa là Đối soát biết (`commission_table.go`, `notifyPricingChanged`).
+- Lịch chi "chi tuần theo % hoa hồng" (owner, 2026-11-01): mọi người trong nhánh (sale, TL, AM) nhận **cùng %** hoa hồng
+  của mình mỗi tuần; đặt theo dự án hoặc riêng từng chiến dịch (`payout_plan_setting.go`, mode `share`).
+- App Đối soát: **mọi thao tác tạo / sửa / gán / ghi nhận mở bằng nút rồi hộp thoại (`BiDialog`)** có chọn kỳ, xem
+  trước, xác nhận — không để ô nhập trơ trọi trên trang (owner, 2026-11-01: "bấm tạo mới ra chọn kỳ … hộp thoại popup rõ
+  ràng").
 - Biên bản đối soát — tên gọi (owner, 2026-11-01): **"Hệ thống ghi nhận"** (số hệ thống tự tính, chỉ tham khảo — không gọi
   "Phải thu") và **"Đối soát chốt"** (số hai bên chốt); tiền đã về gọi "Đã nhận", "Còn phải nhận" = thực nhận sau VAT − đã nhận.
 - Biên bản đối soát: **VAT tính trên số đối tác xác nhận**, không tính trên số hệ thống. Có đúng 3 kiểu: Không tính
-  VAT; **Số tiền chưa bao gồm VAT** (+ VAT = tổng số tiền); **Số tiền đã bao gồm VAT** (tách thuế VAT ra). Thuế
-  5/8/10/15% hoặc tự nhập. **Chênh lệch = số đối tác xác nhận − số hệ thống** (mọi kiểu VAT). "Đã thu" chỉ tính tiền đã ghi
-  nhận thật (tiền về / thanh toán), không suy từ trạng thái case ("đã giải ngân" không phải tiền đối tác trả). **Ghi nhận tiền về = "Thực nhận sau VAT" − tiền đã
-  ghi nhận trước đó, KHÔNG cộng thêm VAT** (vd đã gồm VAT 10%: xác nhận 8.229.000 → thực nhận 7.480.909); chỉ cần
-  nhập mã thanh toán.
+  VAT; **Số tiền chưa bao gồm VAT**: VAT = số tiền × thuế suất, tổng = số tiền + VAT (13.000.000 → 14.300.000);
+  **Số tiền đã bao gồm VAT**: VAT = số tiền × thuế suất rồi **trừ ra**, KHÔNG chia cho (1 + thuế suất)
+  (13.000.000 → VAT 1.300.000 → thực nhận 11.700.000; owner, 2026-11-01). Thuế 5/8/10/15% hoặc tự nhập. Code:
+  `statementVAT` (`finance_accounting.go`) và `frontend/lib/biMoney.ts` phải luôn khớp nhau.
+  **Chênh lệch = số đối tác xác nhận − số hệ thống** (mọi kiểu VAT).
+- **"Đã nhận" của biên bản = tổng tiền về đã ghi nhận cho đúng biên bản đó** (`finance_receipts.statement_id`), không
+  suy từ trạng thái case (owner, 2026-11-01: "liên quan đéo gì đến các case có trạng thái … t xác nhận đúng 100% số tiền
+  là được"). **Ghi nhận tiền về = "Thực nhận sau VAT" − tiền đã ghi nhận trước đó, KHÔNG cộng thêm VAT**; nhập mã thanh
+  toán và **ngày tiền về**.
+- Hóa đơn của biên bản (owner, 2026-11-01): "Có xuất VAT" (bắt buộc ghi số hóa đơn khi chốt) hoặc "Không VAT, trừ
+  TNCN". **Chỉ là nhãn để lưu và tìm lại** (chủ sản phẩm ký cả cá nhân lẫn công ty) — **thuế vẫn tính như nhau**, không
+  đổi công thức tiền theo nhãn này. Cột `invoice_kind`, `invoice_no`.
+- Biên bản hiện rõ hệ số: % hoa hồng đối tác trả, tỉ lệ nhận, số hệ thống ghi nhận và số chốt cho từng case.
 - Ngoại lệ đối soát: chuyển kỳ case phải có lý do, có lịch sử và hoàn tác; điều chỉnh ± có lý do. Biên bản đã chốt
   không bị đổi.
 - Lệnh chi: Kế toán lập → Giám đốc duyệt (Giám đốc được tự duyệt lệnh mình lập, có ghi lại). File Techcombank theo
   mẫu `Payroll_Mixed` (8 cột), ngân hàng ghi **mã 8 số** theo danh sách `DomesticBeneficiaryBank`.
 - Ngày cập nhật của đơn = ngày lên đơn; chỉ đổi khi đơn thật sự thay đổi; lịch sử giữ ở "Lịch sử xử lý".
+- **App Đối soát tách thành app riêng** (owner, 2026-11-03: "đối soát nó sẽ là DB riêng luôn và call api số liệu về
+  HUB"): DB riêng, thư mục `commission/`, không import code HUB, chỉ gọi API nội bộ HUB. Đăng nhập qua API HUB, chỉ người
+  được cấp quyền; HUB giữ lịch chi, ví, cách tính hoa hồng; lệnh chi duyệt ở Đối soát rồi gọi HUB đánh dấu đã chi. Spec
+  và lộ trình: `docs/DOISOAT_TACH_RIENG.md`. Khi `commission/` đã có thì tính năng mới của Đối soát viết ở đó, không thêm vào `backend/server/`.
 
 ---
 
-# 3RDVN HUB — bàn giao cho Claude Code
+# Bàn giao 2026-11-03
 
-Ngày: 2026-09-28. Người dùng là chủ sản phẩm. Đọc file này rồi làm tiếp trên máy thật. Không đoán, không reset git, không đụng hệ thống khác trên cùng VPS.
+Người viết: Claude (phiên làm App Đối soát + HUB từ 2026-11-01 tới 2026-11-02). Đọc phần quy tắc ở trên và `CLAUDE.md`
+trước. Nhánh `lifecycle/v1.0.1-real-vps`, source `/opt/3rdvn-affiliate-saas`. Một agent khác cũng đang làm song song
+(rà soát code, xem `HANDOFF.md` và `CODE_REVIEW.md` ở gốc repo) — đọc cả file đó.
 
-## Việc cần làm tiếp
+## 1. Đang chạy gì (kiểm tra 2026-11-03 04:55 UTC)
 
-Sản phẩm là **một web affiliate tự host**, không phải SaaS.
+| | Prod | UAT |
+| --- | --- | --- |
+| HUB | Desktop **2.1.13**, PWA **2.1.12** (đẩy 2026-11-02 09:47, build `bead42d3`) | **2.1.14-uat.1** — bản của agent rà soát code, xem mục 2.4 |
+| App Đối soát | **1.0.18** (build `8f0ffc89`, đẩy 2026-11-01 11:51) | **1.0.18-uat.2** — cùng build với Prod |
 
-Khi vào `https://app.3rdvn.io.vn` phải là app affiliate bình thường. Không đưa người dùng vào control plane, license, API license, instance, channel.
+Xem lại: `curl -s 127.0.0.1:<port>/api/v1/app/release` (HUB Prod 3410, UAT 3411, Đối soát Prod 3450, UAT 3451).
+Nhật ký đẩy Prod: `/opt/3rdvn-uat/data/promote.log` (HUB), `/opt/3rdvn-doisoat/promote.log` (Đối soát).
 
-Chủ sản phẩm đã nói rõ:
+## 2. Việc còn dở — làm theo thứ tự này
 
-- Bỏ control / license khỏi trải nghiệm khách.
-- Bỏ module UPL và TKTT.
-- Không còn chữ PKFinance, PKF, PK, Phú Khang.
-- Postgres giữ hoa hồng, đơn, click, báo cáo.
-- SQLite giữ phân quyền, role, nội dung chiến dịch, cấu hình lặt vặt.
-- Năm giao diện phải khác **bố cục**, không chỉ đổi màu.
-- Chiến dịch phải là catalog offer, và trang xem một chiến dịch phải giống bố cục Accesstrade ở dưới.
+### 2.1 Hủy 8 phiếu chi tự động sai (tiền thật, cần chủ sản phẩm chạy)
 
-Ảnh mẫu chủ sản phẩm gửi ngày 2026-09-28:
+Ngày 07-08/10 hệ thống tự tạo 8 phiếu chi nhưng **chưa chi thật**; chủ sản phẩm đã bảo hủy hết ("t đã bảo là tháng 8
+hủy hết mà"). 4 phiếu `paid` (20.634.700 đ) + 4 phiếu `draft` (2.136.250 đ). Hoa hồng của các phiếu `paid` đang bị
+khóa `settled`, nên các case đó (Nam 68 case SFINANCE + 2 VPBANK, Trinh 3, Hòa 3, Triệu Thị Mai 1) chưa được tính lại
+theo bảng Khoán ở HUB.
 
-1. Danh sách: tiêu đề Chiến dịch, pill sắp xếp (Mới nhất / Nhiều người tham gia nhất / Đánh giá cao nhất), lưới thẻ. Mỗi thẻ có ảnh banner, tên, sao, số người tham gia, dòng hoa hồng.
-2. Chi tiết trên: banner trái, bên phải tên, hoa hồng, nhà quảng cáo, thời hạn, nút Tạo link ngay, số người tham gia, chu kỳ đối soát, CVR / EPC / tỉ lệ duyệt.
-3. Chi tiết dưới: bảng hoa hồng theo phân loại, accordion (Giới thiệu, Chính sách hoa hồng, Điều kiện ghi nhận, Cookies, Lý do hủy, Quy định traffic), thanh dính dưới cùng.
+- Script đã khóa đúng 8 id phiếu: `/opt/3rdvn-doisoat/prod-fix-2026-11-01/cancel-auto-slips.sql` (danh sách phiếu lúc
+  lập: `slips-before.csv` cùng thư mục). Đầu file có lệnh chạy.
+- **AI không được ghi vào DB Prod**, và lệnh đọc Prod từ AI cũng đang bị chặn. Đưa chủ sản phẩm câu lệnh để họ tự chạy
+  bằng `! …` trong Claude Code, rồi nhờ họ dán kết quả. Dòng `slips to cancel` phải là **8**; khác 8 thì dừng, hỏi lại.
+- Chưa biết chủ sản phẩm đã chạy chưa: lần trước họ chạy `fix.sql` (sửa phiếu tiền về HyperLead) nhưng phần hủy phiếu
+  chưa chạy. Hỏi họ hoặc nhờ họ chạy `SELECT status, count(*), sum(amount) FROM payouts WHERE auto GROUP BY 1`.
 
-Không copy ảnh VietCredit / Shinhan / Accesstrade vào sản phẩm. Không bịa chiến dịch, sao, hay số người tham gia. Thiếu ảnh thì để ô trống và cho upload. Thiếu đánh giá thì ghi chưa có, không gắn `(0)` giả cho có.
+### 2.2 Tính lại hoa hồng trên HUB Prod chưa thấy chạy
 
-## Hiện trạng thật, chưa xong
+HUB 2.1.12 thêm việc tính lại cả case "Đã giải ngân" (status `paid`) theo Khoán / Chia mới (`commission_recompute.go`:
+`recomputeCampaign`, `repriceOrder`, `RunPricingCatchUp` chạy một lần khi HUB Prod khởi động). Sau khi đẩy, theo dõi 200
+giây: hoa hồng chưa chi của SFINANCE vẫn **1,5%** (vd Bùi Văn Long), không đổi. Chưa tìm ra nguyên nhân. Hướng xem:
 
-Danh sách chiến dịch **chưa giống** ảnh mẫu. Bản đang chạy mới có thẻ chữ, pill sắp xếp, một chiến dịch thật `DEVELOPMENT Spring Offer`, hoa hồng `50.000 đ cố định`, 0 người tham gia, chưa có ảnh. CSS catalog vừa được gắn lại (`frontend/assets/offer-catalog.css`) để thẻ không còn kéo full ngang. Trang chi tiết đã đổi khung nhưng chưa đủ bảng hoa hồng, accordion, banner, thanh dính như ảnh 2–3.
+- `RunPricingCatchUp` có được gọi trong `backend/cmd/api/main.go` không, có bị bỏ qua vì đã đánh dấu chạy rồi không;
+  log `journalctl -u 3rdvn-hub-api --since …` tìm dòng catch-up / reprice.
+- Các earnings bị khóa `settled` bởi 8 phiếu ở 2.1 thì cố ý **không** tính lại — làm 2.1 trước rồi xem lại.
+- Lưu ý: agent rà soát code đang sửa `commission_recompute.go` (bọc goroutine bằng `goSafe`), chưa commit.
 
-Working tree **đang bẩn**. Mọi sửa gần đây chưa commit. Đừng `git reset`, đừng `git clean`, đừng checkout đè.
+Đối soát nhân sự **không** phụ thuộc việc này: nó tự tính từ bảng Khoán bằng `orderEarnings` (đã kiểm trên Prod: Nam
+tháng 8 SFINANCE 68 case × 2,5% = 26.351.250; tổng 28.593.250).
 
-## Máy và đường dẫn
+### 2.3 Banner thông báo (vừa đẩy Prod 2.1.13)
 
-| Mục | Giá trị |
-| --- | --- |
-| VPS | `180.93.32.170` |
-| Source đúng | `/opt/3rdvn-affiliate-saas` |
-| Public | `https://app.3rdvn.io.vn` |
-| Legacy, chỉ đọc | `/opt/3rdvn-hub-demo` |
-| Branch | `lifecycle/v1.0.1-real-vps` |
-| Commit cuối | `b8a1852` Stop tracking the local rollback binaries |
-| API | `127.0.0.1:3410`, systemd `3rdvn-hub-api.service` |
-| Nuxt | `127.0.0.1:3420`, systemd `3rdvn-hub-nuxt.service`, `node .output/server/index.mjs` |
-| Nginx site | `/etc/nginx/sites-enabled/app.3rdvn.io.vn.conf` |
-| Postgres | `DATABASE_URL` trong `/opt/3rdvn-affiliate-saas/.env` |
-| SQLite | `/opt/3rdvn-affiliate-saas/data/hub.sqlite` |
-| Ảnh thương hiệu | `/opt/3rdvn-affiliate-saas/data/branding/` |
+- Lỗi gốc: frontend gọi `/api/v1/promo-banners` nhưng route nằm trong `/api/v1/tenant/...` → 404 từ 25/10, banner
+  chưa từng hiện cho ai và không up được ảnh. Đã sửa (`be05b6a`), cùng lỗi ở trang Cài đặt → Chia sẻ link.
+- Up được GIF (server giữ nguyên ảnh động, `art_image.go`). Khung banner theo tỉ lệ ảnh: ngang tới 1000px, cao tối đa
+  80vh (`995c11e`, `components/layout/PromoBanners.vue`).
+- Còn: chủ sản phẩm phải up lại ảnh trên Prod và bấm **Lưu** (lần trước chỉ up trên UAT, chưa lưu). Kích thước khung
+  mới chưa ai xem bằng mắt — nếu họ chê thì chụp lại bằng harness (mục 4).
 
-Hai unit systemd là **transient** (`/run/systemd/transient/`). Restart được, nhưng reboot máy là mất unit. Đừng đụng nginx site khác, Cloudflare, PM2 legacy, DB legacy, `.env`, secret.
+### 2.4 Bản UAT HUB 2.1.14-uat.1 không phải của phiên này
 
-Sandbox không phải nơi triển khai. Sửa trên VPS, build trên VPS, restart service trên VPS.
+Agent rà soát code đã `deploy-uat` từ working tree với các sửa **chưa commit**: cổng payOS, giới hạn đăng nhập sai
+(40 lần/10 phút theo IP, 10 lần/15 phút theo email), `scripts/check` (deploy-uat gọi `--quick`), `safe_go.go`
+(`Supervise`/`goSafe`) cho mọi vòng nền. Chi tiết và việc chờ: `HANDOFF.md`.
 
-## Đăng nhập
+- **Không đẩy Prod khi chủ sản phẩm chưa nói "đẩy prod"**. Đẩy HUB là chép nguyên bản UAT, nên sẽ mang cả các sửa trên.
+- Lần `deploy-doisoat-uat` tới cũng build từ working tree → App Đối soát cũng mang các sửa backend đó. Báo chủ sản phẩm
+  trong ghi chú phiên bản.
+- Đừng revert hay commit hộ các file đó khi chưa được bảo.
 
-Tài khoản đang dùng trên site: `admin@dev.3rdvn.test` (hiển thị North admin). Còn `south-admin@dev.3rdvn.test`, `publisher@dev.3rdvn.test`, `platform@localhost`. Không đổi mật khẩu, không rotate secret. Mật khẩu không ghi trong file này.
+### 2.5 Git
 
-## Stack
+- Các commit của phiên này đã có trên nhánh (mới nhất `995c11e`). Chưa ai `git push` tay nhánh này; timer
+  `3rdvn-git-autopush` chụp và đẩy working tree lên nhánh riêng mỗi 5 phút (`scripts/git-autopush --status`).
+- `config/release.json` bị sửa bởi mỗi lần đẩy Prod HUB (ghi phiên bản 2.1.12/2.1.13) — chưa commit; commit cùng lần
+  sau khi chủ sản phẩm bảo commit.
+- Thư mục `Techcombank/` có tên và số tài khoản người thật — đã nằm trong `.gitignore`, không đọc thừa, không chép.
 
-- API: Go, chi, sqlc, module `github.com/3rdvn/affiliate-saas`. Binary `bin/api`.
-- Web: Nuxt 4, Vue, file trong `frontend/`.
-- Tiền và sự kiện: Postgres (`campaigns`, `clicks`, `conversions`, `earnings`, `payouts`, …).
-- Nội dung và quyền: SQLite, code `backend/server/lite.go`.
-- Giao diện cài đặt: bảng Postgres `install_appearance` (migration `migrations/0010_appearance.sql`). Cột thêm tay: `sidebar_mark_url` (logo lúc sidebar thu). Logo lúc bung là `sidebar_logo_url`.
+## 3. Đã làm 2026-11-01 → 2026-11-02 (để biết code ở đâu)
 
-## Việc đã làm trên cây đang bẩn
+App Đối soát (frontend `frontend/components/bi/*`, `frontend/pages/bi.vue`; backend `backend/server/`):
 
-Chưa commit. File mới đáng chú ý:
+- **Passkey** Face ID / Touch ID / vân tay: `passkey.go` (+ `passkey_test.go` với thiết bị ES256 giả),
+  `frontend/lib/passkey.ts`, Cài đặt → Bảo mật. Nhiều thiết bị một tài khoản, xóa rồi thêm lại được, chỉ khóa trên
+  thiết bị (không QR), tự quét khi mở trang đăng nhập trên máy đã bật, người đăng nhập Google/Microsoft không cần mật
+  khẩu để bật.
+- **Hiệu ứng Power BI**: `BiSplash`, `BiLoadBar`, `BiSkeleton`, CSS cuối `pages/bi.vue`,
+  `frontend/spa-loading-template.html` (splash riêng cho host doisoat). Plugin `stale-build.client.ts` xóa tham số `_v`
+  khỏi URL sau khi cập nhật.
+- **Hộp thoại chung `BiDialog.vue`** — teleport vào `.bi` (style nằm dưới `.bi`; teleport vào `body` thì nút mất style).
+  Mọi màn tạo/sửa đã chuyển sang dialog: Biên bản, Tiền về, Lệnh chi, Gán Publisher, Lịch chi, Ngoại lệ…
+- **Biên bản đối tác** (`BiStatements.vue`, `finance.go`, `finance_accounting.go`, `finance_statement_actions.go`):
+  tên "Hệ thống ghi nhận" / "Đối soát chốt", cột hệ số hoa hồng và tỉ lệ nhận, VAT đúng công thức chủ sản phẩm, nhãn
+  hóa đơn + số hóa đơn (migration `0023_finance_invoice_kind.sql`), tiền về gắn biên bản + ngày tiền về (`0024_receipt_statement.sql`).
+- **Đối soát nhân sự** (`member_statements.go`, `BiMemberStatements.vue`): lập theo kỳ cho người chọn, tính từ Khoán,
+  chốt / mở chốt, xem trước mail, gửi tay (UAT chỉ giả lập), sửa tay hoa hồng và cách chi từng case.
+- **Gán Publisher** (`reconcile_assign.go`, `BiAssignPublisher.vue`, `BiUnassigned.vue`), **Bảng hoa hồng**
+  (`commission_table.go`, `BiCommissionTable.vue`: tab Theo người / Theo chiến dịch, tự làm mới mỗi phút),
+  **Lịch chi** (`payout_plan_setting.go`, `earning_plan.go`, `BiPayoutPlans.vue`: theo dự án hoặc riêng chiến dịch,
+  kiểu `share`).
 
-- `backend/server/appearance_http.go` — GET/PUT appearance, upload và gỡ ảnh. JPEG nền xám gần trắng được tách nền rồi lưu PNG.
-- `backend/server/lite.go` — SQLite: role, permission, `campaign_content`.
-- `backend/server/account_http.go`, `member_profile.go` — hồ sơ thành viên, thanh toán, định danh, hợp đồng, đổi mật khẩu, API key.
-- `frontend/pages/app/settings/index.vue`, `appearance/`, `brand/` — thương hiệu và chọn UI.
-- `frontend/components/layout/SidebarNav.vue`, `UserMenu.vue` — logo bung/thu, menu tài khoản, icon sáng/tối trong menu.
-- `frontend/components/ui/Select.vue` — select native, bấm cả ô là mở list.
-- `frontend/pages/app/campaigns/index.vue` và `[id].vue` — catalog và trang chi tiết mới, chưa đạt ảnh mẫu.
-- `frontend/assets/offer-catalog.css` — style thẻ catalog. Bản build có file `.output/public/_nuxt/offer-catalog.*.css`.
-- `frontend/components/affiliate/RecordPage.vue` — prop `market` để trang chiến dịch không hiện bảng quản lý bên dưới.
+HUB: tính lại case đã giải ngân khi đổi Khoán (`80bdff3`), thông báo đổi hoa hồng sang Đối soát, banner (mục 2.3).
 
-Nav khách đang thấy: Tổng quan, Chiến dịch, Tạo link, Đơn hàng, Click, Lead, Báo mất đơn, Nhà quảng cáo, Dự án, Thành viên, Hoa hồng, Thanh toán, Thông báo, Giao diện, Phân quyền, Cài đặt.
+## 4. Kiểm tra và bẫy đã gặp
 
-Route `frontend/pages/app/upl` và `tktt` vẫn còn trong cây. Chủ sản phẩm muốn bỏ. Đừng xóa nhầm dữ liệu đơn hay hoa hồng khi gỡ UI.
-
-`frontend/pages/control/*` và bảng license/instance/release vẫn còn trong repo. Ẩn khỏi app khách. Đừng xóa dữ liệu license nếu chưa được yêu cầu riêng.
-
-## Sidebar logo
-
-- Bung: `sidebar_logo_url`. File đang dùng sau khi tách nền: `/api/v1/brand-assets/sidebar-wide.png`.
-- Thu: `sidebar_mark_url`. Chưa có thì lúc đóng sidebar không nhét logo ngang vào ô vuông.
-- Có logo thì không hiện chữ tên cạnh logo.
-- Upload có nút Gỡ.
-- Chủ sản phẩm vẫn chê logo lúc bung lệch và nhỏ. Lần sửa cuối kéo logo lên trên và tăng `max-height` khoảng 108px trong `frontend/public/astra/astra.css` và `frontend/public/themes/hub-themes.css` (mốc `/* sidebar-top */`). Cache CSS `?v=14` trong `frontend/nuxt.config.ts`.
-
-## Build và restart
-
-```bash
-cd /opt/3rdvn-affiliate-saas
-set -a && source .env && set +a
-go build -o bin/api ./backend/cmd/api
-systemctl restart 3rdvn-hub-api.service
-
-cd frontend
-npm run build
-systemctl restart 3rdvn-hub-nuxt.service
-```
-
-Sửa CSS public thì tăng query `?v=` trong `nuxt.config.ts` rồi build lại, nếu không trình duyệt giữ bản cũ.
-
-## Cấm
-
-- Không sửa `/opt/3rdvn-hub-demo`.
-- Không đổi Cloudflare, nginx site khác, PM2 legacy.
-- Không rotate `.env`, auth secret, mật khẩu user.
-- Không `git reset --hard`, không xóa file lạ trong working tree.
-- Không commit trừ khi chủ sản phẩm bảo.
-- Không bịa số liệu chiến dịch.
-- Không nhả partner release.
-
-## Cách kiểm tra
-
-Mở `https://app.3rdvn.io.vn/app/campaigns` bằng trình duyệt, tài khoản admin ở trên. So với ba ảnh Accesstrade. Chưa giống thì chưa báo xong.
+- Test: `set -a; . ./.env; set +a; unset DATABASE_URL; scripts/heavy go test ./backend/server/ -run '<tên>' -count=1`.
+  Test liên quan phiên này: `-run 'Passkey|FinanceAccounting|StatementVAT|Reprice|Reconcile|PayoutPlan|PayoutParts|Split|PricingFor'`
+  (Đối soát nhân sự / Khoán được thử trong `TestFinanceAccountingPaginationVATTaxAndPublisherAssignment`; chưa có test
+  riêng cho sửa tay từng case và gửi mail).
+- Xem giao diện: không có mật khẩu admin; chụp bằng harness CDP với API giả (xem `CLAUDE.md` mục Verifying UI). Xóa
+  profile trình duyệt giữa các lần build vì service worker giữ bundle cũ.
+- Route API cần đăng nhập nằm dưới `/api/v1/tenant/...` (`server.go`, `r.Route("/tenant", …)`). Gọi thiếu `/tenant` là
+  404 âm thầm — sau mỗi lần thêm trang, xem log `journalctl -u 3rdvn-uat-api | grep '"status":404'`.
+- Số hoa hồng ghi sẵn trên case (`earnings`) có thể cũ hoặc bị phiếu chi khóa — tính tiền cho đối soát luôn qua
+  `orderEarnings`.
+- UAT không gửi gì ra ngoài (mail, Zalo, push, payOS) — tính năng gửi mail chỉ thử được bằng xem trước.
+- Lệnh build/test nặng luôn qua `scripts/heavy`; Go hay báo trùng tên hàm/biến trong package `server` (~250 file) —
+  đặt tên riêng theo tính năng.

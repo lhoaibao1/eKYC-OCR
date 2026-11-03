@@ -7,7 +7,7 @@ The owner writes in Vietnamese; UI copy is Vietnamese.
 
 **Read the "QUY TẮC BẮT BUỘC" section at the top of `AGENTS.md` first — it is the single place for the owner's
 rules (release flow, UAT versions, safety, UI, settled business rules) shared by every AI working here. Add new
-rules there, not here.** The rest of `AGENTS.md` is an outdated 2026-09-28 hand-off note. `README.md` is outdated
+rules there, not here.** The rest of `AGENTS.md` is the latest hand-off (state, open work, traps) — read it too. `README.md` is outdated
 (there is no `worker/` any more).
 
 ## Commands
