@@ -64,10 +64,11 @@ Trạng thái môi trường lúc 2026-11-03 04:55 UTC (ghi lại từ AGENTS.md
    Thiết kế chi tiết nằm trong lịch sử phiên (kiểu `Env()` trả `prod|uat|unknown`, `HUB_PROD_DB` tùy chọn); viết lại nếu cần.
 3. **Kiểm tra Đối soát UAT dùng DB nào.** Bảng trong CLAUDE.md ghi "UAT data", nhưng `deploy-doisoat-uat` không kiểm tra
    tên DB như `uat-refresh` (bắt buộc `hub_uat`). Nếu nó trỏ vào DB Prod thì nó ghi được vào bảng tiền Prod.
-4. **Chạy thử `deploy-uat-v2`** trên UAT: `bash scripts/deploy-uat-v2 <commit>` (file không có bit chạy cố ý). Kiểm: `.release.json`
-   có `sha`; `/app-version`; rollback khi cố ý làm health check thất bại. Việc README liệt kê cần xác minh: hash thư mục web
-   có bị đổi do Nuxt/nitro ghi file lúc chạy không; `git clean -fdX -e '!node_modules'` có giữ `frontend/node_modules`
-   không; Go có nhúng `vcs.revision` từ worktree không; `/opt/3rdvn-build` quyền ghi.
+4. ~~Chạy thử `deploy-uat-v2`~~ **Đã chạy 2026-11-03** (Claude trên VPS): UAT = **2.1.14-uat.2**, commit `c232cbe`, có
+   `.release.json`; thử quay lại bản cũ (giả health lỗi) đạt. Sửa 2 lỗi của script (worktree không có dấu commit → dùng
+   `git clone --shared`; `git clean -e '!node_modules'` phá node_modules → dời ra rồi dời về). Phát hiện
+   `frontend/components/data/` chưa từng có trong git → đã thêm. Chi tiết: README trong `docs/split-scripts-draft/`.
+   Từ giờ **đừng chạy `scripts/deploy-uat` cũ xen vào** (không có khóa chung); bản cũ build cây đang sửa, không có dấu commit.
 5. Khi 4 chạy tốt: rebuild console, đặt `HUB_PROMOTE_V2=1` **chỉ khi chủ sản phẩm đồng ý**, thử một lượt promote trên môi
    trường thử. Việc **đẩy Prod thật** chỉ khi chủ sản phẩm bấm nút hoặc nói "đẩy prod".
 6. Đưa **systemd + nginx của UAT và Đối soát vào `deploy/`** (hiện chỉ có trên VPS, không versioned).

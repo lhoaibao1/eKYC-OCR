@@ -38,6 +38,21 @@ Everything at runtime: worktree add/refresh, npm ci, rollback paths, hash equali
 - Not done: the old `scripts/deploy-uat` was NOT edited and has no lock. It must never run concurrently with deploy-uat-v2 (or promote-v2); the flock only protects v2 scripts.
 - Not done: rollback does not undo DB migrations the new API may have run at startup.
 
+## Run on the VPS, 2026-11-03 (deploy-uat-v2 only; promote-uat-v2 still never run)
+- Run 1 stopped before the swap: Go does NOT stamp `vcs.revision` in a `git worktree` (`.git` is a file there), silently.
+  Fixed: the build checkout is now `git clone --shared --no-checkout $SRC $BUILD_ROOT/uat-src` (real `.git` dir, ~300 KB).
+- Run 2 deployed commit c232cbe → UAT **2.1.14-uat.2**; `.release.json` written; web tree hash and api sha256 recomputed
+  equal (nothing writes into web/ at runtime); `go version -m` shows the commit, `vcs.modified=false`.
+- Run 3 (same commit) stopped before the swap: `git clean -fdX -e '!node_modules'` walks into node_modules and deletes
+  every package's `bin/` and `dist/` (repo ignore rules). Fixed: node_modules is renamed aside during the clean; npm ci
+  also runs when `node_modules/.bin/nuxt` is missing, not only on a lockfile change.
+- Run 4: rollback test — a curl shim on PATH answered 503 to the first 40 `/healthz` probes. The script swapped, saw the
+  failure, rolled back; afterwards web hash, api sha, `.release.json`, `uat-release.json`, `.version` were byte-identical
+  to before and no `*.new`/`*.old`/`.prev` leftovers remained.
+- Found on the way: `frontend/components/data/` (DataTable, ColumnChooser, FilterBar) was never in git (root `data/`
+  ignore rule) — tracked in c232cbe; any build from a commit before that is broken.
+- Not yet seen: a run that reuses an intact node_modules (next normal run will show it).
+
 ## Still untested / verify on the VPS
 Everything (never executed, only `bash -n`). Check: `git rev-parse --path-format=absolute` (git >= 2.31); `git clean -e '!node_modules'` really keeps frontend/node_modules; `go version -m` output format on this Go; `$STASH` under BUILD_ROOT writable; `go mod tidy -diff` available; rollback by forcing a failed health (e.g. on a copy); that nothing else uses `.release.json.prev` / `config.old` names.
 

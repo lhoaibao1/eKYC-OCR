@@ -65,26 +65,37 @@ on_exit() {
 }
 trap on_exit EXIT
 
-# ---- worktree at the exact commit ----------------------------------------------------------------------------------
-git -C "$SRC" worktree prune
+# ---- clean checkout at the exact commit ----------------------------------------------------------------------------
+# A local clone sharing the repo's objects (`--shared`: no copy, every commit of $SRC is visible at once), not a
+# `git worktree`: Go stamps vcs.revision only when `.git` is a directory, and a worktree's `.git` is a file — the first
+# run (2026-11-03) built an unstamped binary from a worktree and stopped here. Keep $SRC's objects (no `git gc --prune`
+# of reachable history) or this clone breaks; then delete $WT and run again.
+FRESH=0
 if [ -e "$WT" ]; then
-  # Must be a worktree of THIS repo; a plain leftover directory is never deleted — the owner looks at it.
-  [ -e "$WT/.git" ] || die "$WT có sẵn nhưng không phải worktree git — kiểm tra/xoá tay rồi chạy lại"
-  c1=$(realpath "$(git -C "$SRC" rev-parse --path-format=absolute --git-common-dir)") || die "không đọc được git-common-dir của $SRC"
-  c2=$(realpath "$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)") || die "git không đọc được $WT"
-  [ "$c1" = "$c2" ] || die "$WT thuộc repo khác ($c2), không phải $c1"
+  # Must be a clone of THIS repo; a plain leftover directory is never deleted — the owner looks at it.
+  [ -d "$WT/.git" ] || die "$WT có sẵn nhưng không phải bản clone git (worktree cũ? xoá bằng: git -C $SRC worktree remove --force $WT) — kiểm tra rồi chạy lại"
+  o=$(git -C "$WT" config --get remote.origin.url) || die "git không đọc được $WT"
+  [ "$(realpath "$o")" = "$(realpath "$SRC")" ] || die "$WT là clone của $o, không phải $SRC"
 else
-  git -C "$SRC" worktree add --detach --force "$WT" "$SHA"
+  git clone --quiet --shared --no-checkout "$SRC" "$WT"
+  FRESH=1
 fi
-# Dirty = somebody touched it by hand: refuse, do not paper over.
-if [ -n "$(git -C "$WT" status --porcelain)" ]; then
+# Dirty = somebody touched it by hand: refuse, do not paper over (a fresh --no-checkout clone has nothing checked out yet).
+if [ "$FRESH" = 0 ] && [ -n "$(git -C "$WT" status --porcelain)" ]; then
   echo "LỖI: $WT không sạch — không build:" >&2; git -C "$WT" status --short >&2; exit 1
 fi
 git -C "$WT" checkout --detach --quiet "$SHA"
 [ "$(git -C "$WT" rev-parse HEAD)" = "$SHA" ] || die "worktree không ở $SHA"
 # Drop ignored build leftovers (deterministic build) but keep node_modules. -C pins it to $WT; refuse unless $WT is a toplevel.
 [ "$(realpath "$(git -C "$WT" rev-parse --show-toplevel)")" = "$(realpath "$WT")" ] || die "$WT không phải thư mục gốc worktree"
-git -C "$WT" clean -fdXq -e '!node_modules'
+# node_modules is moved aside (a rename, same disk) instead of `-e '!node_modules'`: that un-ignores the folder, so git
+# walks into it and deletes every package's bin/ and dist/ (the repo ignores those names) — tried 2026-11-03, nuxt
+# was gone on the second run. Pathspec excludes do not protect it either.
+NM_KEEP="$BUILD_ROOT/node_modules.keep"
+rm -rf "$NM_KEEP"
+if [ -d "$WT/frontend/node_modules" ]; then mv "$WT/frontend/node_modules" "$NM_KEEP"; fi
+git -C "$WT" clean -fdXq
+if [ -d "$NM_KEEP" ]; then mv "$NM_KEEP" "$WT/frontend/node_modules"; fi
 cd "$WT"
 
 # Checks run directly here: scripts/check does `cd "$(dirname "$0")/.."`, so calling the live tree's copy would check
@@ -94,7 +105,8 @@ go vet ./backend/server/ ./backend/cmd/api/
 go mod tidy -diff >/dev/null 2>&1 || echo "[check] WARN: go.mod is not tidy (run: go mod tidy)"
 
 # Dependencies come from the lockfile of THIS commit, never from the live checkout's node_modules.
-if [ ! -d frontend/node_modules ] || [ "$(cat frontend/node_modules/.lock-sha 2>/dev/null)" != "$(sha256sum frontend/package-lock.json | cut -d' ' -f1)" ]; then
+# The stamp alone is not proof the install is whole (a half-deleted node_modules kept it): nuxt must be there too.
+if [ ! -x frontend/node_modules/.bin/nuxt ] || [ "$(cat frontend/node_modules/.lock-sha 2>/dev/null)" != "$(sha256sum frontend/package-lock.json | cut -d' ' -f1)" ]; then
   (cd frontend && "$SRC/scripts/heavy" npm ci && sha256sum package-lock.json | cut -d' ' -f1 > node_modules/.lock-sha)
 fi
 
