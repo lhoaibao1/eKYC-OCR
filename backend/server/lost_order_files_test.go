@@ -132,4 +132,41 @@ VALUES ($1,$2,'AT1','','Camp '||$2,'',0,'','received','3RD tiếp nhận','[]'::
 	if r := get(stranger); r.Code != http.StatusNotFound {
 		t.Fatalf("stranger view: %d, want 404", r.Code)
 	}
+
+	// Who filed it and who moved it, when (owner, 2026-11-05: "báo mất đơn đéo biết của ai luôn").
+	adv := httptest.NewRequest(http.MethodPut, "/", bytes.NewBufferString(`{"status":"adv_confirmed","note":"đúng đơn"}`))
+	rec = httptest.NewRecorder()
+	s.advanceLostOrder(rec, as(filer, adv, map[string]string{"id": ticket.String()}))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("advance: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	s.listLostOrders(rec, as(filer, httptest.NewRequest(http.MethodGet, "/", nil), nil))
+	var detail struct {
+		Data []struct {
+			ID       string `json:"id"`
+			Reporter string `json:"reporter_name"`
+			History  []struct {
+				Status, By, Note, At string
+			} `json:"history"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &detail)
+	found := false
+	for _, row := range detail.Data {
+		if row.ID != ticket.String() {
+			continue
+		}
+		found = true
+		if row.Reporter != "filer" {
+			t.Fatalf("reporter_name = %q, want filer", row.Reporter)
+		}
+		last := row.History[len(row.History)-1]
+		if last.Status != "adv_confirmed" || last.By != "filer" || last.Note != "đúng đơn" || last.At == "" {
+			t.Fatalf("last step = %+v", last)
+		}
+	}
+	if !found {
+		t.Fatalf("ticket not listed: %s", rec.Body.String())
+	}
 }

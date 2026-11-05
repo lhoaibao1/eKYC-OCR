@@ -14,13 +14,15 @@ const lineExport = useLineExport("campaign_name", "Người báo")
 // Phone screen (approved concept H6, 2026-10-09): counts on the header, a card per ticket with its three steps,
 // the photos on tap, the answer buttons for those who may answer, and a floating "Báo mất đơn".
 const phone = usePhone()
-const tickets = useQuery({ queryKey: ["/api/v1/lost-orders"], queryFn: () => api<{ data: Record<string, unknown>[] }>("/api/v1/lost-orders"), enabled: phone })
+// Same key as RecordPage's list, so on a computer this shares its one request (the detail dialog reads from it).
+const tickets = useQuery({ queryKey: ["/api/v1/lost-orders"], queryFn: () => api<{ data: Record<string, unknown>[] }>("/api/v1/lost-orders") })
 const tFilter = ref("")
 const tAll = computed(() => tickets.data.value?.data ?? [])
 const tCount = (st: string) => tAll.value.filter((t) => (st === "open" ? t.status === "received" || t.status === "adv_confirmed" : t.status === st)).length
 const tList = computed(() => tAll.value.filter((t) => !tFilter.value || (tFilter.value === "open" ? t.status === "received" || t.status === "adv_confirmed" : t.status === tFilter.value)))
 const tStep = (st: unknown) => (st === "received" ? 1 : st === "adv_confirmed" ? 2 : 3)
 const tTone = (st: unknown): Tone => (st === "received" ? "orange" : st === "adv_confirmed" ? "blue" : st === "recorded" ? "green" : "red")
+const actionsFor = (row: Record<string, unknown>) => tActs(row)
 function tActs(row: Record<string, unknown>): [string, string][] {
   const out: [string, string][] = []
   if (row.status === "received" && answer.value) out.push(["adv_confirmed", "Xác nhận"], ["rejected", "Từ chối"])
@@ -52,6 +54,10 @@ function actions(row: Record<string, unknown>) {
 }
 const columns = computed(() => [
   { accessorKey: "code", header: "Mã phiếu" },
+  { accessorKey: "reporter_name", header: "Người báo", cell: (info: { row: { original: Record<string, unknown> } }) => {
+    const r = info.row.original
+    return r.reporter_name ? h("span", { class: "lost-who" }, [String(r.reporter_name), r.reporter_code ? h("small", String(r.reporter_code)) : null]) : "—"
+  }, meta: { added: "2026-11-05" } },
   { accessorKey: "order_code", header: "Mã đơn" },
   { accessorKey: "campaign_name", header: "Chiến dịch" },
   { accessorKey: "customer_phone", header: "SĐT" },
@@ -149,6 +155,15 @@ async function addToTicket(e: Event) {
     adding.value = false
   }
 }
+// Chi tiết phiếu (owner, 2026-11-05: "đéo bấm xem được chi tiết luôn"): a tap on a row opens everything about the
+// ticket — who filed it, the order, the description, the photos — and its Lịch sử xử lý (who did each step, when).
+type Step = { status?: string; label?: string; note?: string; by?: string; at?: string }
+const detailId = ref("")
+const detail = computed(() => tAll.value.find((t) => String(t.id) === detailId.value) ?? null)
+const openDetail = (row: Record<string, unknown>) => { detailId.value = String(row.id) }
+const steps = computed(() => [...((detail.value?.history as Step[] | undefined) ?? [])].reverse())
+const when = (iso?: unknown) => (iso ? new Date(String(iso)).toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" }) : "—")
+const ymd = (v: unknown) => String(v || "").split("-").reverse().join("/") || "—"
 const statuses = [
   { label: "3RD tiếp nhận", value: "received" },
   { label: "ADV xác nhận", value: "adv_confirmed" },
@@ -174,9 +189,9 @@ const statuses = [
         <button type="button" class="mx-chip" :aria-pressed="tFilter === 'rejected'" @click="tFilter = 'rejected'">Từ chối</button>
       </div>
       <article v-for="t in tList" :key="String(t.id)" class="mx-card mlo-t">
-        <button type="button" class="mlo-t__head" @click="openGallery(t)">
+        <button type="button" class="mlo-t__head" @click="openDetail(t)">
           <MxCover :name="String(t.campaign_name || '?')" :height="46" class="mlo-t__logo" :logo="false" /><span class="mlo-t__ini">{{ initials(String(t.campaign_name || "?")) }}</span>
-          <span class="mx-row__main"><b>{{ t.campaign_name || "—" }}</b><small>{{ t.code }} · #{{ t.order_code }}{{ t.occurred_at ? ` · ${String(t.occurred_at).split("-").reverse().slice(0, 2).join("/")}` : "" }}</small></span>
+          <span class="mx-row__main"><b>{{ t.campaign_name || "—" }}</b><small>{{ t.code }} · #{{ t.order_code }}{{ t.occurred_at ? ` · ${String(t.occurred_at).split("-").reverse().slice(0, 2).join("/")}` : "" }}</small><small v-if="t.reporter_name">Người báo: {{ t.reporter_name }}</small></span>
           <span class="mx-pill" :style="toneVar(tTone(t.status))">{{ t.status_label }}</span>
         </button>
         <div class="mlo-steps" :style="{ '--c': `var(--mx-${tTone(t.status)})` }">
@@ -197,7 +212,7 @@ const statuses = [
     </div>
     <button v-if="can('leads.read')" type="button" class="mx-fab" @click="startCreate"><Camera :size="20" /> Báo mất đơn</button>
   </div>
-  <RecordPage v-else :export-extra="lineExport" title="Báo mất đơn" module="leads" path="/api/v1/lost-orders" :columns="columns" search :status-options="statuses" date-field="created_at" description="Báo đơn khách đã làm nhưng đối tác chưa ghi nhận. Phiếu đi qua: 3RD tiếp nhận → ADV xác nhận → Ghi nhận thành công.">
+  <RecordPage v-else :export-extra="lineExport" title="Báo mất đơn" module="leads" path="/api/v1/lost-orders" :columns="columns" :row-click="openDetail" search :status-options="statuses" date-field="created_at" description="Báo đơn khách đã làm nhưng đối tác chưa ghi nhận. Phiếu đi qua: 3RD tiếp nhận → ADV xác nhận → Ghi nhận thành công.">
     <template #actions>
       <Button v-if="can('leads.read')" type="button" @click="startCreate"><Plus :size="15" /> Tạo phiếu</Button>
     </template>
@@ -223,6 +238,38 @@ const statuses = [
         <Button type="submit" :disabled="saving">Gửi phiếu</Button>
       </div>
     </form>
+  </FormDialog>
+  <FormDialog v-if="detail" :open="Boolean(detail)" size="lg" :title="`Phiếu ${detail.code}`" :description="String(detail.status_label || '')" @update:open="(v) => { if (!v) detailId = '' }">
+    <div class="lost-detail">
+      <dl class="lost-dl">
+        <div><dt>Người báo</dt><dd>{{ detail.reporter_name || "—" }}<small v-if="detail.reporter_code"> · {{ detail.reporter_code }}</small><small v-if="detail.reporter_email"> · {{ detail.reporter_email }}</small></dd></div>
+        <div><dt>Ngày gửi phiếu</dt><dd>{{ when(detail.created_at) }}</dd></div>
+        <div><dt>Chiến dịch</dt><dd>{{ detail.campaign_name || "—" }}</dd></div>
+        <div><dt>Mã đơn / hồ sơ</dt><dd>{{ detail.order_code || "—" }}</dd></div>
+        <div><dt>SĐT khách</dt><dd>{{ detail.customer_phone || "—" }}</dd></div>
+        <div><dt>Ngày phát sinh</dt><dd>{{ ymd(detail.occurred_at) }}</dd></div>
+        <div><dt>Giá trị đơn</dt><dd>{{ Number(detail.sale_amount) ? formatMinor(Number(detail.sale_amount)) : "—" }}</dd></div>
+        <div><dt>Trạng thái</dt><dd>{{ detail.status_label }}</dd></div>
+        <div class="lost-wide"><dt>Mô tả</dt><dd class="lost-desc">{{ detail.description || "—" }}</dd></div>
+      </dl>
+      <section>
+        <h4 class="lost-h">Ảnh chứng minh</h4>
+        <div class="lost-picks">
+          <button v-for="f in ((detail.files as string[] | undefined) ?? [])" :key="f" type="button" class="lost-pick" @click="openGallery(detail); big = fileURL(String(detail.id), f)"><img :src="fileURL(String(detail.id), f)" alt="" loading="lazy" /></button>
+          <button type="button" class="lost-add" @click="openGallery(detail)"><Images :size="20" /><span>{{ ((detail.files as string[] | undefined) ?? []).length ? "Xem / thêm" : "Thêm ảnh" }}</span></button>
+        </div>
+      </section>
+      <section>
+        <h4 class="lost-h">Lịch sử xử lý</h4>
+        <ol class="lost-steps">
+          <li v-for="(st, i) in steps" :key="i"><b>{{ st.label || st.status }}</b><span>{{ st.by || "—" }} · {{ when(st.at) }}</span><p v-if="st.note">{{ st.note }}</p></li>
+          <li v-if="!steps.length"><span>Chưa có bước nào được ghi.</span></li>
+        </ol>
+      </section>
+      <div v-if="actionsFor(detail).length" class="lost-foot">
+        <Button v-for="[st, l] in actionsFor(detail)" :key="st" type="button" :variant="st === 'rejected' ? 'outline' : 'default'" @click="advance(detail, st, l)">{{ l }}</Button>
+      </div>
+    </div>
   </FormDialog>
   <FormDialog v-if="gallery" :open="Boolean(gallery)" size="lg" :title="`Ảnh phiếu ${gallery.code}`" :description="gallery.files.length ? `${gallery.files.length} ảnh chứng minh` : 'Phiếu chưa có ảnh'" @update:open="(v) => { if (!v) gallery = null }">
     <div class="lost-gallery">
@@ -256,6 +303,20 @@ const statuses = [
 .lost-hint { display: inline-flex; gap: 6px; align-items: center; color: var(--hub-muted, #6b7280); font-size: .78rem; margin: 0; }
 .lost-gallery { display: grid; gap: 12px; }
 .lost-big { width: 100%; max-height: 60vh; object-fit: contain; border-radius: 10px; background: #0f172a; cursor: zoom-out; }
+:deep(.lost-who) { display: inline-flex; flex-direction: column; line-height: 1.25; }
+:deep(.lost-who small) { color: var(--hub-muted, #6b7280); font-size: .76rem; }
+.lost-detail { display: grid; gap: 16px; }
+.lost-dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; margin: 0; }
+.lost-dl dt { font-size: .76rem; color: var(--hub-muted, #6b7280); }
+.lost-dl dd { margin: 2px 0 0; font-weight: 600; }
+.lost-dl dd small { font-weight: 400; color: var(--hub-muted, #6b7280); }
+.lost-desc { white-space: pre-wrap; font-weight: 400 !important; }
+.lost-h { margin: 0 0 8px; font-size: .9rem; font-weight: 700; }
+.lost-steps { display: grid; gap: 10px; margin: 0; padding: 0 0 0 16px; border-left: 2px solid var(--hub-line, #e5e7eb); list-style: none; }
+.lost-steps li { display: grid; gap: 2px; }
+.lost-steps li span { font-size: .8rem; color: var(--hub-muted, #6b7280); }
+.lost-steps li p { margin: 2px 0 0; font-size: .86rem; white-space: pre-wrap; }
+@media (max-width: 600px) { .lost-dl { grid-template-columns: 1fr; } }
 :deep(.lost-pics) { padding: 3px 10px; border-radius: 999px; border: 1px solid var(--hub-accent, #6d4aff); background: transparent; color: var(--hub-accent, #6d4aff); font: inherit; font-size: .8rem; cursor: pointer; white-space: nowrap; }
 :deep(.lost-pics--none) { border-color: #dc2626; color: #dc2626; }
 </style>

@@ -26,6 +26,7 @@ const props = withDefaults(defineProps<{
   extraActive?: boolean
   tableKey?: string // defaults to the list's API path
   exportExtra?: ExportExtra // columns only the Excel file carries
+  rowClick?: (row: Record<string, unknown>) => void // opens the page's detail dialog
 }>(), { nowrap: true })
 const tableKey = computed(() => props.tableKey || props.path.replace(/^\/api\/v1\//, "").replace(/[^a-z0-9]+/g, "."))
 const emit = defineEmits<{ clearFilters: [] }>()
@@ -88,7 +89,7 @@ const ui = computed(() => (phone.value ? "astra" : mine.value?.ui_system || "ast
     <div v-else-if="ui === 'executive'" class="record-system__split">
       <article class="nova-card">
         <FilterBar v-if="showFilters" :search="search" :status-options="statusOptions" :date="Boolean(dateField)" :campaigns="campaigns" :projects="projects" :publishers="publishers" :advertisers="advertisers" :extra-active="extraActive" @clear="emit('clearFilters')"><slot name="filters" /></FilterBar>
-        <DataTable bare :nowrap="nowrap" :rows="rows" :columns="columns" :loading="query.isPending.value" :error="error" :table-key="tableKey" :export-name="title" :export-extra="exportExtra" />
+        <DataTable bare :nowrap="nowrap" :rows="rows" :columns="columns" :loading="query.isPending.value" :error="error" :table-key="tableKey" :export-name="title" :export-extra="exportExtra" :row-click="rowClick" />
       </article>
       <slot name="catalog" :rows="rows" />
     </div>
@@ -96,7 +97,7 @@ const ui = computed(() => (phone.value ? "astra" : mine.value?.ui_system || "ast
       <slot name="catalog" :rows="rows" />
       <article class="nova-card">
         <FilterBar v-if="showFilters" :search="search" :status-options="statusOptions" :date="Boolean(dateField)" :campaigns="campaigns" :projects="projects" :publishers="publishers" :advertisers="advertisers" :extra-active="extraActive" @clear="emit('clearFilters')"><slot name="filters" /></FilterBar>
-        <DataTable bare :nowrap="nowrap" :rows="rows" :columns="columns" :loading="query.isPending.value" :error="error" :table-key="tableKey" :export-name="title" :export-extra="exportExtra" />
+        <DataTable bare :nowrap="nowrap" :rows="rows" :columns="columns" :loading="query.isPending.value" :error="error" :table-key="tableKey" :export-name="title" :export-extra="exportExtra" :row-click="rowClick" />
       </article>
     </div>
     <div v-else>
@@ -104,7 +105,7 @@ const ui = computed(() => (phone.value ? "astra" : mine.value?.ui_system || "ast
       <h2 v-if="$slots.catalog && ui === 'astra'" class="nova-wh__title">Bảng quản lý</h2>
       <article class="nova-card" :class="{ 'record-system__edge': ui === 'perspective', 'record-system__round': ui === 'charm' }">
         <FilterBar v-if="showFilters" :search="search" :status-options="statusOptions" :date="Boolean(dateField)" :campaigns="campaigns" :projects="projects" :publishers="publishers" :advertisers="advertisers" :extra-active="extraActive" @clear="emit('clearFilters')"><slot name="filters" /></FilterBar>
-        <DataTable bare :nowrap="nowrap" :rows="rows" :columns="columns" :loading="query.isPending.value" :error="error" :table-key="tableKey" :export-name="title" :export-extra="exportExtra" />
+        <DataTable bare :nowrap="nowrap" :rows="rows" :columns="columns" :loading="query.isPending.value" :error="error" :table-key="tableKey" :export-name="title" :export-extra="exportExtra" :row-click="rowClick" />
       </article>
     </div>
   </div>

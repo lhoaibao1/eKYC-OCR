@@ -36,6 +36,7 @@ const props = withDefaults(
     tableKey?: string // columns of this table are chosen and ordered by the Admin (saved for the unit)
     exportName?: string // shows "Xuất Excel": the rows after filters, the visible columns (lib/tableExport.ts)
     exportExtra?: ExportExtra // columns only the file carries (e.g. the member's TeamLead / AM)
+    rowClick?: (row: Record<string, unknown>) => void // a tap on a row opens the page's own detail (AGENTS.md §4)
   }>(),
   {
     nowrap: true,
@@ -237,6 +238,7 @@ function actionCells(row: Row<Record<string, unknown>>) {
 const sheetRow = ref<Row<Record<string, unknown>> | null>(null)
 function openRow(row: Row<Record<string, unknown>>, ev: MouseEvent) {
   if ((ev.target as HTMLElement).closest("a, button, input, select, label")) return
+  if (props.rowClick) return props.rowClick(row.original)
   sheetRow.value = row
 }
 function setSort(value: string) {
@@ -345,7 +347,7 @@ async function exportExcel() {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="row in table.getRowModel().rows" :key="row.id">
+            <tr v-for="row in table.getRowModel().rows" :key="row.id" :class="{ 'nova-row--click': rowClick }" @click="rowClick && openRow(row, $event)">
               <td v-for="cell in row.getVisibleCells()" :key="cell.id">
                 <FlexRender :render="cell.column.columnDef.cell" :props="cell.getContext()" />
               </td>
@@ -371,6 +373,8 @@ async function exportExcel() {
   </component>
 </template>
 <style scoped>
+.nova-row--click { cursor: pointer; }
+.nova-row--click:hover > td { background: var(--hub-hover, rgba(109, 74, 255, .05)); }
 .nova-table-wrap--nowrap {
   min-width: 0;
   max-width: 100%;

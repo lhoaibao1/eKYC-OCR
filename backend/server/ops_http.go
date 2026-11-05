@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
@@ -53,31 +54,52 @@ func (s *Server) listLostOrders(w http.ResponseWriter, r *http.Request) {
 	}
 	names := s.scopeCampaignNames(r.Context(), tenantID, scope)
 	// The member who filed the ticket (their member record): the report file carries their sales line (useLineExport).
+	// Who filed it and every step with who / when (owner, 2026-11-05: "báo mất đơn đéo biết của ai luôn … đéo bấm xem
+	// được chi tiết"): the list shows the reporter, a tap opens the ticket with its Lịch sử xử lý.
 	rows, err := s.pool.Query(r.Context(), `SELECT t.id, t.code, t.order_code, t.customer_phone, t.campaign_name, t.occurred_at, t.sale_amount, t.description, t.status, t.status_label, t.created_at,
-  (SELECT p.id FROM tenant_users tu JOIN users u ON u.id = tu.user_id JOIN publishers p ON p.email = u.email AND p.tenant_id = t.tenant_id WHERE tu.id = t.created_by_member LIMIT 1)
+  (SELECT p.id FROM tenant_users tu JOIN users u ON u.id = tu.user_id JOIN publishers p ON p.email = u.email AND p.tenant_id = t.tenant_id WHERE tu.id = t.created_by_member LIMIT 1),
+  t.created_by_member, COALESCE(t.history, '[]'::jsonb)::text, t.updated_at
 FROM lost_order_tickets t WHERE t.tenant_id=$1 AND ($2 OR t.created_by_member = ANY($3) OR lower(trim(t.campaign_name)) = ANY($4)) ORDER BY t.created_at DESC LIMIT 500`, tenantID, scope.All, members, names)
 	if err != nil {
 		writeInternal(w, r, err)
 		return
 	}
 	defer rows.Close()
+	people, _ := s.memberNames(r.Context(), tenantID)
+	codes := s.memberCodes(r.Context(), tenantID)
 	out := make([]map[string]any, 0)
 	var ids []uuid.UUID
 	for rows.Next() {
 		var id uuid.UUID
-		var code, order, phone, camp, occurred, desc, status, label string
+		var code, order, phone, camp, occurred, desc, status, label, historyJSON string
 		var amount int64
-		var created time.Time
-		var pub pgtype.UUID
-		if err := rows.Scan(&id, &code, &order, &phone, &camp, &occurred, &amount, &desc, &status, &label, &created, &pub); err != nil {
+		var created, updated time.Time
+		var pub, by pgtype.UUID
+		if err := rows.Scan(&id, &code, &order, &phone, &camp, &occurred, &amount, &desc, &status, &label, &created, &pub, &by, &historyJSON, &updated); err != nil {
 			writeInternal(w, r, err)
 			return
 		}
-		out = append(out, map[string]any{
+		var reporter memberName
+		var reporterCode string
+		if by.Valid {
+			reporter, reporterCode = people[uuid.UUID(by.Bytes)], codes[uuid.UUID(by.Bytes)]
+		}
+		history := []map[string]any{}
+		_ = json.Unmarshal([]byte(historyJSON), &history)
+		// Steps written before 2026-11-05 carry no who / when; the first one is the filing itself.
+		if len(history) > 0 && history[0]["status"] == "received" && history[0]["by"] == nil {
+			history[0]["by"], history[0]["at"] = reporter.Name, created.UTC()
+		}
+		row := map[string]any{
 			"id": id, "code": code, "order_code": order, "customer_phone": maskOpsPhone(phone, full || scope.Advertiser),
 			"campaign_name": camp, "occurred_at": occurred, "sale_amount": amount, "description": desc,
-			"status": status, "status_label": label, "created_at": created.UTC(), "publisher_id": uuidText(pub),
-		})
+			"status": status, "status_label": label, "created_at": created.UTC(), "updated_at": updated.UTC(), "publisher_id": uuidText(pub),
+			"reporter_name": reporter.Name, "reporter_code": reporterCode, "history": history,
+		}
+		if full {
+			row["reporter_email"] = reporter.Email
+		}
+		out = append(out, row)
 		ids = append(ids, id)
 	}
 	rows.Close()
@@ -114,10 +136,10 @@ func (s *Server) createLostOrder(w http.ResponseWriter, r *http.Request) {
 	var id uuid.UUID
 	err := s.pool.QueryRow(r.Context(), `INSERT INTO lost_order_tickets
 (tenant_id, code, order_code, customer_phone, campaign_name, occurred_at, sale_amount, description, status, status_label, history, created_by_member)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'received',$9,$10::jsonb,$11) RETURNING id`,
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'received',$9,jsonb_build_array(jsonb_build_object('status','received','label',$9::text,'note','Phiếu được gửi lên hệ thống','by',$10::text,'at',now())),$11) RETURNING id`,
 		tenantID, code, strings.TrimSpace(body.OrderCode), strings.TrimSpace(body.Phone), strings.TrimSpace(body.CampaignName),
 		strings.TrimSpace(body.OccurredAt), body.SaleAmount, strings.TrimSpace(body.Description), lostLabels["received"],
-		`[{"status":"received","label":"3RD tiếp nhận","note":"Ticket được gửi lên hệ thống"}]`, pgUUID(member),
+		s.memberDisplay(r.Context(), member), pgUUID(member),
 	).Scan(&id)
 	if err != nil {
 		writeInternal(w, r, err)
@@ -153,6 +175,7 @@ func (s *Server) advanceLostOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tenantID, _ := platformhttp.TenantID(r.Context())
+	actor, _ := platformhttp.TenantUserID(r.Context())
 	var current, campaignName string
 	var owner pgtype.UUID
 	err = s.pool.QueryRow(r.Context(), `SELECT status, campaign_name, created_by_member FROM lost_order_tickets WHERE tenant_id=$1 AND id=$2`, tenantID, id).Scan(&current, &campaignName, &owner)
@@ -193,8 +216,8 @@ func (s *Server) advanceLostOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	tag, err := s.pool.Exec(r.Context(), `UPDATE lost_order_tickets
 SET status=$3::text, status_label=$4::text, updated_at=now(),
-history = history || jsonb_build_array(jsonb_build_object('status',$3::text,'label',$4::text,'note',$5::text))
-WHERE tenant_id=$1 AND id=$2`, tenantID, id, body.Status, lostLabels[body.Status], strings.TrimSpace(body.Note))
+history = history || jsonb_build_array(jsonb_build_object('status',$3::text,'label',$4::text,'note',$5::text,'by',$6::text,'at',now()))
+WHERE tenant_id=$1 AND id=$2`, tenantID, id, body.Status, lostLabels[body.Status], strings.TrimSpace(body.Note), s.memberDisplay(r.Context(), actor))
 	if err != nil {
 		writeInternal(w, r, err)
 		return
@@ -204,6 +227,16 @@ WHERE tenant_id=$1 AND id=$2`, tenantID, id, body.Status, lostLabels[body.Status
 		return
 	}
 	platformhttp.WriteData(w, http.StatusOK, map[string]any{"id": id, "status": body.Status, "status_label": lostLabels[body.Status]})
+}
+
+// memberDisplay: a member's name (or email) for the "who" of a ticket step.
+func (s *Server) memberDisplay(ctx context.Context, member uuid.UUID) string {
+	var name, email string
+	_ = s.pool.QueryRow(ctx, `SELECT u.display_name, u.email FROM tenant_users tu JOIN users u ON u.id = tu.user_id WHERE tu.id = $1`, member).Scan(&name, &email)
+	if name == "" {
+		return email
+	}
+	return name
 }
 
 func indexOf(list []string, v string) int {
