@@ -1,11 +1,18 @@
 {
   "desktop": {
-    "version": "2.1.21",
+    "version": "2.1.22",
     "date": "2026-11-07",
     "notes": [
-      "Link mời CTV dùng mã nhân viên (vd /signup?ref=RD26001) thay cho mã ngẫu nhiên; link cũ đã gửi vẫn dùng được"
+      "Link chia sẻ (Zalo, Facebook) luôn có ảnh xem trước: ảnh và link dùng địa chỉ công khai của app"
     ],
     "history": [
+      {
+        "version": "2.1.21",
+        "date": "2026-11-07",
+        "notes": [
+          "Link mời CTV dùng mã nhân viên (vd /signup?ref=RD26001) thay cho mã ngẫu nhiên; link cũ đã gửi vẫn dùng được"
+        ]
+      },
       {
         "version": "2.1.20",
         "date": "2026-11-07",

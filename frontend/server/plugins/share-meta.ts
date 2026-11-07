@@ -51,13 +51,16 @@ export default defineNitroPlugin((nitro) => {
   nitro.hooks.hook("render:html", async (html, { event }) => {
     const path = (event.path || "/").split("?")[0] || "/"
     const [meta, look] = await Promise.all([
-      json<{ title: string; description: string; image_url: string }>(`${api}/api/v1/share-meta?path=${encodeURIComponent(path)}`),
+      json<{ title: string; description: string; image_url: string; origin?: string }>(`${api}/api/v1/share-meta?path=${encodeURIComponent(path)}`),
       json<Look>(`${api}/api/v1/appearance`),
     ])
     if (look) brand(html, look)
     if (!meta?.title) return
+    // Behind nginx this server sees only 127.0.0.1:342x, and a preview image there never loads in Zalo / Facebook
+    // (owner, 2026-11-07): a local host takes the app's public address from the API (signup PublicURL).
     const host = getRequestHeader(event, "x-forwarded-host") || getRequestHeader(event, "host") || "app.3rdvn.io.vn"
-    const origin = `${/^(127\.|localhost)/.test(host) ? "http" : "https"}://${host}`
+    const local = /^(127\.|localhost)/
+    const origin = !local.test(host) ? `https://${host}` : meta.origin && !local.test(meta.origin.replace(/^https?:\/\//, "")) ? meta.origin : `http://${host}`
     const abs = (u: string) => (/^https?:\/\//.test(u) ? u : origin + (u.startsWith("/") ? u : `/${u}`))
     const image = meta.image_url ? abs(meta.image_url) : ""
     const tags = [

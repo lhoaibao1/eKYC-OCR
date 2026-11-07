@@ -30,6 +30,9 @@ type shareMetaPage struct {
 	Title       string `json:"title"`
 	Description string `json:"description"`
 	ImageURL    string `json:"image_url"`
+	// Origin is the app's public address (signup PublicURL): the web server reads previews behind nginx, which hands it
+	// only 127.0.0.1, and Zalo cannot load an image from there (owner, 2026-11-07: "sao nó k hiện ta? k có cái hình").
+	Origin string `json:"origin,omitempty"`
 }
 
 type shareMetaConfig struct {
@@ -186,6 +189,9 @@ func (s *Server) getShareMeta(w http.ResponseWriter, r *http.Request) {
 			}
 			break
 		}
+	}
+	if c, err := s.signupConfig(r.Context()); err == nil && c.PublicURL != "" {
+		out.Origin = strings.TrimSuffix(c.PublicURL, "/")
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	platformhttp.WriteData(w, http.StatusOK, out)
