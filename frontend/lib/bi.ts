@@ -44,7 +44,7 @@ export async function saveXlsx(name: string, columns: string[], rows: (string | 
 }
 
 /** Uploads one file (chứng từ) to a receipt or a statement. */
-export async function uploadFinanceFile(kind: "receipt" | "statement", owner: string, file: File) {
+export async function uploadFinanceFile(kind: "receipt" | "statement" | "order", owner: string, file: File) {
   const body = new FormData()
   body.set("file", file)
   const res = await fetch(`/api/v1/tenant/finance/files?kind=${kind}&owner=${owner}`, { method: "POST", credentials: "include", body })

@@ -23,6 +23,8 @@ import BiMemberStatements from "~/components/bi/BiMemberStatements.vue"
 import BiCommissionTable from "~/components/bi/BiCommissionTable.vue"
 import BiReceipts from "~/components/bi/BiReceipts.vue"
 import BiStatements from "~/components/bi/BiStatements.vue"
+import BiColumns from "~/components/bi/BiColumns.vue"
+import { useMyColumns } from "~/composables/useMyColumns"
 import { exportReconciliation } from "~/lib/reconciliation"
 import { day, full, monthLabel, short, type BiRow } from "~/lib/bi"
 
@@ -253,6 +255,42 @@ const openProj = ref(new Set<string>())
 function toggleProj(k: string) { const n = new Set(openProj.value); if (n.has(k)) n.delete(k); else n.add(k); openProj.value = n }
 const pctPaid = (g: { a: number; b: number }) => (g.a > 0 ? `${Math.round((g.b / g.a) * 100)}%` : "—")
 const matrixTotal = computed(() => matrix.value.reduce((t, x) => ({ n: t.n + x.n, sale: t.sale + x.sale, a: t.a + x.a, b: t.b + x.b }), { n: 0, sale: 0, a: 0, b: 0 }))
+// Columns each person picks for themselves, per table (owner, 2026-11-07: "làm tất cả các modules"). Sort, search,
+// the case details pane and Excel export keep every column.
+const projTreeCols = useMyColumns("ds.overview.projects", () => [
+  { key: "name", label: "Dự án / Chiến dịch", required: true },
+  { key: "n", label: "Số case", cls: "n" },
+  { key: "sale", label: "Giải ngân", cls: "n" },
+  { key: "a", label: SERIES.value[0]!.label, cls: "n" },
+  { key: "b", label: SERIES.value[1]!.label, cls: "n" },
+  { key: "left", label: "Còn lại", cls: "n" },
+  { key: "pct", label: "Tỷ lệ", cls: "n" },
+])
+const matrixCols = useMyColumns("ds.overview.matrix", () => [
+  { key: "key", label: data.value?.role !== "member" ? "Sale" : "Chiến dịch", required: true },
+  { key: "n", label: "Số case", cls: "n" },
+  { key: "sale", label: "Giải ngân", cls: "n" },
+  { key: "a", label: SERIES.value[0]!.label, cls: "n" },
+  { key: "b", label: SERIES.value[1]!.label, cls: "n" },
+])
+const projectsCols = useMyColumns("ds.projects", [
+  { key: "name", label: "Dự án", required: true },
+  { key: "partner", label: "Đối tác" },
+  { key: "count", label: "Lead đã duyệt", cls: "n" },
+  { key: "total", label: "Hoa hồng", cls: "n" },
+  { key: "paid", label: "Đã thanh toán hoa hồng", cls: "n" },
+  { key: "unpaid", label: "Chưa thanh toán hoa hồng", cls: "n" },
+])
+const historyCols = useMyColumns("ds.payments", [
+  { key: "paid_on", label: "Ngày" },
+  { key: "order", label: "Mã đơn", required: true },
+  { key: "partner", label: "Đối tác" },
+  { key: "campaign", label: "Chiến dịch" },
+  { key: "amount", label: "Số tiền", cls: "n" },
+  { key: "note", label: "Ghi chú" },
+  { key: "by", label: "Người nhập" },
+  { key: "created_at", label: "Lúc nhập" },
+])
 
 // ---- Chi tiết case: a table visual with sorting and a total row ----
 type Col = { key: string; label: string; num?: boolean; get: (r: Row) => string | number; show?: boolean }
@@ -275,6 +313,9 @@ const cols = computed<Col[]>(() => ([
   { key: "mine", label: admin.value ? "Hoa hồng phải chi" : "Tiền của bạn", num: true, get: (r: Row) => r.mine_total },
   { key: "mine_paid", label: admin.value ? "Đã chi" : "Đã nhận", num: true, get: (r: Row) => r.mine_paid },
 ] as Col[]).filter((c) => c.show !== false))
+// The person's columns of Chi tiết case; `cols` (all of them) still drives sort, search fallback and the details pane.
+const casesCols = useMyColumns("ds.cases", () => cols.value.map((c) => ({ key: c.key, label: c.label, cls: c.num ? "n" : undefined, required: c.key === "order" })))
+const shownCaseCols = computed(() => { const by = new Map(cols.value.map((c) => [c.key, c])); return casesCols.shown.map((d) => by.get(d.key)!).filter(Boolean) })
 const sortBy = ref("approved")
 const sortDesc = ref(true)
 const tableSearch = ref("")
@@ -451,55 +492,96 @@ async function removePayment(p: Payment) {
             </section>
 
             <section class="v v-proj">
-              <header class="v-h"><h4>Theo Dự án và Chiến dịch</h4><span class="v-tools"><Maximize2 :size="13" /><MoreHorizontal :size="14" /></span></header>
+              <header class="v-h"><h4>Theo Dự án và Chiến dịch</h4><span style="display: flex; align-items: center; gap: 8px"><BiColumns :cols="projTreeCols" /><span class="v-tools"><Maximize2 :size="13" /><MoreHorizontal :size="14" /></span></span></header>
               <div class="v-scroll">
                 <table class="v-table">
-                  <thead><tr><th>Dự án / Chiến dịch</th><th class="n">Số case</th><th class="n">Giải ngân</th><th class="n">{{ SERIES[0]!.label }}</th><th class="n">{{ SERIES[1]!.label }}</th><th class="n">Còn lại</th><th class="n">Tỷ lệ</th></tr></thead>
+                  <thead><tr><th v-for="k in projTreeCols.shown" :key="k.key" :class="k.cls">{{ k.label }}</th></tr></thead>
                   <tbody>
                     <template v-for="p in byProject" :key="p.key">
-                      <tr class="v-proj__p" @click="toggleProj(p.key)"><td><component :is="openProj.has(p.key) ? ChevronDown : ChevronRight" :size="14" class="v-proj__chev" /><b>{{ p.name }}</b> <small class="bi-muted">{{ p.camps.length }} chiến dịch</small></td><td class="n">{{ full(p.n) }}</td><td class="n">{{ full(p.sale) }}</td><td class="n">{{ full(p.a) }}</td><td class="n">{{ full(p.b) }}</td><td class="n">{{ full(Math.max(p.a - p.b, 0)) }}</td><td class="n">{{ pctPaid(p) }}</td></tr>
+                      <tr class="v-proj__p" @click="toggleProj(p.key)">
+                        <template v-for="k in projTreeCols.shown" :key="k.key">
+                          <td v-if="k.key === 'name'"><component :is="openProj.has(p.key) ? ChevronDown : ChevronRight" :size="14" class="v-proj__chev" /><b>{{ p.name }}</b> <small class="bi-muted">{{ p.camps.length }} chiến dịch</small></td>
+                          <td v-else-if="k.key === 'n'" class="n">{{ full(p.n) }}</td>
+                          <td v-else-if="k.key === 'sale'" class="n">{{ full(p.sale) }}</td>
+                          <td v-else-if="k.key === 'a'" class="n">{{ full(p.a) }}</td>
+                          <td v-else-if="k.key === 'b'" class="n">{{ full(p.b) }}</td>
+                          <td v-else-if="k.key === 'left'" class="n">{{ full(Math.max(p.a - p.b, 0)) }}</td>
+                          <td v-else-if="k.key === 'pct'" class="n">{{ pctPaid(p) }}</td>
+                        </template>
+                      </tr>
                       <template v-if="openProj.has(p.key)">
-                        <tr v-for="c in p.camps" :key="p.key + c.key" class="v-proj__c" :class="{ dim: !on('campaign', c.key) }" @click="pick('campaign', c.key)"><td><span>{{ c.key }}</span> <small class="bi-muted">{{ c.name }}</small></td><td class="n">{{ full(c.n) }}</td><td class="n">{{ full(c.sale) }}</td><td class="n">{{ full(c.a) }}</td><td class="n">{{ full(c.b) }}</td><td class="n">{{ full(Math.max(c.a - c.b, 0)) }}</td><td class="n">{{ pctPaid(c) }}</td></tr>
+                        <tr v-for="c in p.camps" :key="p.key + c.key" class="v-proj__c" :class="{ dim: !on('campaign', c.key) }" @click="pick('campaign', c.key)">
+                          <template v-for="k in projTreeCols.shown" :key="k.key">
+                            <td v-if="k.key === 'name'"><span>{{ c.key }}</span> <small class="bi-muted">{{ c.name }}</small></td>
+                            <td v-else-if="k.key === 'n'" class="n">{{ full(c.n) }}</td>
+                            <td v-else-if="k.key === 'sale'" class="n">{{ full(c.sale) }}</td>
+                            <td v-else-if="k.key === 'a'" class="n">{{ full(c.a) }}</td>
+                            <td v-else-if="k.key === 'b'" class="n">{{ full(c.b) }}</td>
+                            <td v-else-if="k.key === 'left'" class="n">{{ full(Math.max(c.a - c.b, 0)) }}</td>
+                            <td v-else-if="k.key === 'pct'" class="n">{{ pctPaid(c) }}</td>
+                          </template>
+                        </tr>
                       </template>
                     </template>
-                    <tr v-if="!byProject.length"><td colspan="7" class="v-empty">(Trống)</td></tr>
+                    <tr v-if="!byProject.length"><td :colspan="projTreeCols.colspan()" class="v-empty">(Trống)</td></tr>
                   </tbody>
                 </table>
               </div>
             </section>
 
             <section class="v v-matrix">
-              <header class="v-h"><h4>{{ data.role !== "member" ? "Theo Sale" : "Theo Chiến dịch" }}</h4><span class="v-tools"><Maximize2 :size="13" /><MoreHorizontal :size="14" /></span></header>
+              <header class="v-h"><h4>{{ data.role !== "member" ? "Theo Sale" : "Theo Chiến dịch" }}</h4><span style="display: flex; align-items: center; gap: 8px"><BiColumns :cols="matrixCols" /><span class="v-tools"><Maximize2 :size="13" /><MoreHorizontal :size="14" /></span></span></header>
               <div class="v-scroll">
                 <table class="v-table">
-                  <thead><tr><th>{{ data.role !== "member" ? "Sale" : "Chiến dịch" }}</th><th class="n">Số case</th><th class="n">Giải ngân</th><th class="n">{{ SERIES[0]!.label }}</th><th class="n">{{ SERIES[1]!.label }}</th></tr></thead>
+                  <thead><tr><th v-for="k in matrixCols.shown" :key="k.key" :class="k.cls">{{ k.label }}</th></tr></thead>
                   <tbody>
                     <tr v-for="x in matrix" :key="x.key" :class="{ dim: data.role !== 'member' && !on('sale', x.key) }" @click="data.role !== 'member' && pick('sale', x.key)">
-                      <td>{{ x.key }}</td><td class="n">{{ full(x.n) }}</td><td class="n">{{ full(x.sale) }}</td><td class="n">{{ full(x.a) }}</td><td class="n">{{ full(x.b) }}</td>
+                      <template v-for="k in matrixCols.shown" :key="k.key">
+                        <td v-if="k.key === 'key'">{{ x.key }}</td>
+                        <td v-else-if="k.key === 'n'" class="n">{{ full(x.n) }}</td>
+                        <td v-else-if="k.key === 'sale'" class="n">{{ full(x.sale) }}</td>
+                        <td v-else-if="k.key === 'a'" class="n">{{ full(x.a) }}</td>
+                        <td v-else-if="k.key === 'b'" class="n">{{ full(x.b) }}</td>
+                      </template>
                     </tr>
                   </tbody>
-                  <tfoot><tr><td>Tổng</td><td class="n">{{ full(matrixTotal.n) }}</td><td class="n">{{ full(matrixTotal.sale) }}</td><td class="n">{{ full(matrixTotal.a) }}</td><td class="n">{{ full(matrixTotal.b) }}</td></tr></tfoot>
+                  <tfoot><tr><template v-for="k in matrixCols.shown" :key="k.key">
+                    <td v-if="k.key === 'key'">Tổng</td>
+                    <td v-else class="n">{{ full(matrixTotal[k.key as "n" | "sale" | "a" | "b"]) }}</td>
+                  </template></tr></tfoot>
                 </table>
               </div>
             </section>
           </div>
 
           <div v-else-if="page==='du-an'" class="bi-page">
-            <section class="v v-full"><header class="v-h"><h4>Tổng hợp {{projectRows.length}} dự án · gồm dự án có 0 lead đã duyệt</h4></header><div class="v-scroll"><table class="v-table v-table--projects"><thead><tr><th>Dự án</th><th>Đối tác</th><th class="n">Lead đã duyệt</th><th class="n">Hoa hồng</th><th class="n">Đã thanh toán hoa hồng</th><th class="n">Chưa thanh toán hoa hồng</th></tr></thead><tbody><tr v-for="project in projectRows" :key="project.id"><td>{{project.name}}</td><td>{{project.partner||'—'}}</td><td class="n">{{full(project.count)}}</td><td class="n">{{full(project.total)}}</td><td class="n">{{full(project.paid)}}</td><td class="n">{{full(project.unpaid)}}</td></tr><tr v-if="!projectRows.length"><td colspan="6" class="v-empty">Chưa có dự án.</td></tr></tbody></table></div></section>
+            <section class="v v-full"><header class="v-h"><h4>Tổng hợp {{projectRows.length}} dự án · gồm dự án có 0 lead đã duyệt</h4><BiColumns :cols="projectsCols" /></header><div class="v-scroll"><table class="v-table v-table--projects">
+              <thead><tr><th v-for="k in projectsCols.shown" :key="k.key" :class="k.cls">{{ k.label }}</th></tr></thead>
+              <tbody>
+                <tr v-for="project in projectRows" :key="project.id"><template v-for="k in projectsCols.shown" :key="k.key">
+                  <td v-if="k.key === 'name'">{{project.name}}</td>
+                  <td v-else-if="k.key === 'partner'">{{project.partner||'—'}}</td>
+                  <td v-else-if="k.key === 'count'" class="n">{{full(project.count)}}</td>
+                  <td v-else-if="k.key === 'total'" class="n">{{full(project.total)}}</td>
+                  <td v-else-if="k.key === 'paid'" class="n">{{full(project.paid)}}</td>
+                  <td v-else-if="k.key === 'unpaid'" class="n">{{full(project.unpaid)}}</td>
+                </template></tr>
+                <tr v-if="!projectRows.length"><td :colspan="projectsCols.colspan()" class="v-empty">Chưa có dự án.</td></tr>
+              </tbody></table></div></section>
           </div>
           <!-- Chi tiết case -->
           <div v-else-if="page === 'chi-tiet'" class="bi-page">
             <section class="v v-full">
-              <header class="v-h"><h4>Chi tiết case · {{ full(tableRows.length) }}</h4><label class="v-search"><Search :size="14" /><input v-model="tableSearch" placeholder="Tìm mã đơn, đối tác, sale" /></label></header>
+              <header class="v-h"><h4>Chi tiết case · {{ full(tableRows.length) }}</h4><span style="display: flex; align-items: center; gap: 8px"><label class="v-search"><Search :size="14" /><input v-model="tableSearch" placeholder="Tìm mã đơn, đối tác, sale" /></label><BiColumns :cols="casesCols" /></span></header>
               <div class="v-scroll v-scroll--tall">
                 <table class="v-table v-table--sticky">
-                  <thead><tr><th v-for="c in cols" :key="c.key" :class="{ n: c.num }" @click="sortOn(c.key)">{{ c.label }}<span v-if="sortBy === c.key">{{ sortDesc ? " ▼" : " ▲" }}</span></th></tr></thead>
+                  <thead><tr><th v-for="c in shownCaseCols" :key="c.key" :class="{ n: c.num }" @click="sortOn(c.key)">{{ c.label }}<span v-if="sortBy === c.key">{{ sortDesc ? " ▼" : " ▲" }}</span></th></tr></thead>
                   <tbody>
                     <tr v-for="r in tableRows" :key="r.id" class="row-click" :class="{ 'is-picked': detailId === r.id }" tabindex="0" @click="detailId = r.id" @keydown.enter="detailId = r.id">
-                      <td v-for="c in cols" :key="c.key" :class="{ n: c.num, ['st-' + stateOf(r)]: c.key === 'state' }"><span v-if="c.key==='lead_status'" class="bi-lead-status" :style="{color:statusColorHex[r.status_color||'green'],background:(statusColorHex[r.status_color||'green']||'#107c41')+'20'}">{{cell(c,r)}}</span><template v-else>{{cell(c,r)}}</template></td>
+                      <td v-for="c in shownCaseCols" :key="c.key" :class="{ n: c.num, ['st-' + stateOf(r)]: c.key === 'state' }"><span v-if="c.key==='lead_status'" class="bi-lead-status" :style="{color:statusColorHex[r.status_color||'green'],background:(statusColorHex[r.status_color||'green']||'#107c41')+'20'}">{{cell(c,r)}}</span><template v-else>{{cell(c,r)}}</template></td>
                     </tr>
                   </tbody>
-                  <tfoot><tr><td v-for="(c, i) in cols" :key="c.key" :class="{ n: c.num }">{{ i === 0 ? "Tổng" : colTotal(c) }}</td></tr></tfoot>
+                  <tfoot><tr><td v-for="c in shownCaseCols" :key="c.key" :class="{ n: c.num }">{{ c.key === "order" ? "Tổng" : colTotal(c) }}</td></tr></tfoot>
                 </table>
               </div>
             </section>
@@ -520,17 +602,25 @@ async function removePayment(p: Payment) {
           <!-- Lịch sử thanh toán -->
           <div v-else-if="page === 'lich-su'" class="bi-page">
             <section class="v v-full">
-              <header class="v-h"><h4>Lịch sử phân bổ · {{ full(historyRows.length) }} khoản · {{ full(historyRows.reduce((n, p) => n + p.amount, 0)) }} đ</h4><label class="v-search"><Search :size="14" /><input v-model="historySearch" placeholder="Tìm mã đơn, đối tác, ghi chú" /></label></header>
+              <header class="v-h"><h4>Lịch sử phân bổ · {{ full(historyRows.length) }} khoản · {{ full(historyRows.reduce((n, p) => n + p.amount, 0)) }} đ</h4><span style="display: flex; align-items: center; gap: 8px"><label class="v-search"><Search :size="14" /><input v-model="historySearch" placeholder="Tìm mã đơn, đối tác, ghi chú" /></label><BiColumns :cols="historyCols" /></span></header>
               <div class="v-scroll v-scroll--tall">
                 <table class="v-table v-table--sticky">
-                  <thead><tr><th>Ngày</th><th>Mã đơn</th><th>Đối tác</th><th>Chiến dịch</th><th class="n">Số tiền</th><th>Ghi chú</th><th>Người nhập</th><th>Lúc nhập</th><th /></tr></thead>
+                  <thead><tr><th v-for="k in historyCols.shown" :key="k.key" :class="k.cls">{{ k.label }}</th><th /></tr></thead>
                   <tbody>
                     <tr v-for="p in historyRows" :key="p.id">
-                      <td>{{ day(p.paid_on) }}</td><td>{{ p.order }}</td><td>{{ p.partner }}</td><td>{{ p.campaign_code }}</td><td class="n">{{ full(p.amount) }}</td><td class="note">{{ p.note }}</td><td>{{ p.by }}</td>
-                      <td>{{ new Date(p.created_at).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" }) }}</td>
+                      <template v-for="k in historyCols.shown" :key="k.key">
+                        <td v-if="k.key === 'paid_on'">{{ day(p.paid_on) }}</td>
+                        <td v-else-if="k.key === 'order'">{{ p.order }}</td>
+                        <td v-else-if="k.key === 'partner'">{{ p.partner }}</td>
+                        <td v-else-if="k.key === 'campaign'">{{ p.campaign_code }}</td>
+                        <td v-else-if="k.key === 'amount'" class="n">{{ full(p.amount) }}</td>
+                        <td v-else-if="k.key === 'note'" class="note">{{ p.note }}</td>
+                        <td v-else-if="k.key === 'by'">{{ p.by }}</td>
+                        <td v-else-if="k.key === 'created_at'">{{ new Date(p.created_at).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" }) }}</td>
+                      </template>
                       <td><button type="button" class="del" :aria-label="`Xóa khoản ${p.order}`" @click="removePayment(p)"><Trash2 :size="14" /></button></td>
                     </tr>
-                    <tr v-if="!historyRows.length"><td colspan="9" class="v-empty">Chưa có khoản thanh toán nào.</td></tr>
+                    <tr v-if="!historyRows.length"><td :colspan="historyCols.colspan(1)" class="v-empty">Chưa có khoản thanh toán nào.</td></tr>
                   </tbody>
                 </table>
               </div>
@@ -596,6 +686,9 @@ async function removePayment(p: Payment) {
   .v { position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px 14px; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .08); border-radius: 2px; }
   .v-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .v-h h4 { margin: 0; font-size: 14px; font-weight: 600; color: var(--bi-ink) !important; }
+  /* owner, 2026-11-07 (chọn cột): the Cột button sits on the right of a header even between h4 and other buttons; .bi-cols-bar = small right-aligned bar above a table. */
+  .v-h > .bi-cols__btn { margin-left: auto; }
+  .bi-cols-bar { display: flex; justify-content: flex-end; margin: 4px 0; }
   .v-tools { display: flex; gap: 8px; color: var(--bi-sub); opacity: 0; transition: opacity .1s; }
   .v:hover .v-tools { opacity: 1; }
   .v-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--bi-sub); }

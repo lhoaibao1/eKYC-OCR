@@ -5,6 +5,8 @@ import { useQuery, useQueryClient } from "@tanstack/vue-query"
 import { Paperclip, Plus, Trash2, Wand2 } from "lucide-vue-next"
 import BiSelect from "./BiSelect.vue"
 import BiPager from "./BiPager.vue"
+import BiColumns from './BiColumns.vue'
+import { useMyColumns } from '~/composables/useMyColumns'
 import { biMoney, vMoney } from "~/lib/biMoney"
 import { api } from "~/lib/api/client"
 import { errorMessage } from "~/lib/feedback"
@@ -147,49 +149,77 @@ watch([selected,allocationSearch,allocationSize],()=>allocationPage.value=1)
 watch(filteredAllocations,rows=>allocationPage.value=Math.min(allocationPage.value,Math.max(1,Math.ceil(rows.length/allocationSize.value))))
 async function exportAllocations(){try{await saveXlsx(`phan-bo-${receipt.value?.received_on||''}`,['Mã đơn','Chiến dịch','Publisher','Ngày phân bổ','Số tiền','Ghi chú'],filteredAllocations.value.map(a=>[a.order,a.campaign_code,a.publisher,a.paid_on,a.amount,a.note]))}catch(e){toast({tone:'error',title:(e as Error).message})}}
 const totals = computed(() => filtered.value.reduce((t, r) => ({ amount: t.amount + r.amount, left: t.left + r.unallocated }), { amount: 0, left: 0 }))
+// Columns each person picks for themselves (owner, 2026-11-07: "làm tất cả các modules"). Excel export stays full.
+const receiptCols=useMyColumns('ds.receipts',[{key:'received_on',label:'Ngày'},{key:'partner',label:'Đối tác',required:true},{key:'amount',label:'Số tiền',cls:'n'},{key:'vat_amount',label:'VAT',cls:'n'},{key:'net_amount',label:'Chưa VAT',cls:'n'},{key:'allocated',label:'Đã phân bổ',cls:'n'},{key:'unallocated',label:'Chưa phân bổ',cls:'n'},{key:'cases',label:'Số case',cls:'n'},{key:'bank_ref',label:'Tham chiếu'},{key:'note',label:'Ghi chú'},{key:'files',label:'Chứng từ'}])
+const allocCols=useMyColumns('ds.receipts.allocations',[{key:'order',label:'Mã đơn',required:true},{key:'campaign',label:'Chiến dịch'},{key:'publisher',label:'Publisher'},{key:'paid_on',label:'Ngày'},{key:'amount',label:'Số tiền',cls:'n'},{key:'note',label:'Ghi chú'}])
+const pickCols=useMyColumns('ds.receipts.pick',[{key:'order',label:'Mã đơn',required:true},{key:'campaign',label:'Chiến dịch'},{key:'sale',label:'Sale'},{key:'approved_at',label:'Ngày duyệt'},{key:'owed',label:'Phải trả',cls:'n'},{key:'got',label:'Đã trả',cls:'n'},{key:'left',label:'Còn lại',cls:'n'},{key:'spread',label:'Phân bổ lần này',cls:'n',required:true}])
 </script>
 
 <template>
-  <div class="bi-page bi-split bi-receipts">
+  <div class="bi-page bi-receipts">
 
 
     <section class="v">
-      <header class="v-h"><h4>Các khoản tiền về · {{ filtered.length }} khoản · {{ full(totals.amount) }} đ<template v-if="totals.left"> · chưa phân bổ {{ full(totals.left) }} đ</template></h4><button type="button" class="pay-btn" @click="showForm=true"><Plus :size="14"/> Ghi nhận tiền về</button></header>
+      <header class="v-h"><h4>Các khoản tiền về · {{ filtered.length }} khoản · {{ full(totals.amount) }} đ<template v-if="totals.left"> · chưa phân bổ {{ full(totals.left) }} đ</template></h4><BiColumns :cols="receiptCols"/><button type="button" class="pay-btn" @click="showForm=true"><Plus :size="14"/> Ghi nhận tiền về</button></header>
       <div class="bi-document-filters"><input v-model="search" type="search" aria-label="Tìm khoản tiền về" placeholder="Tìm đối tác, tham chiếu, ghi chú"/><BiSelect v-model="state" label="Phân bổ tiền về" placeholder="Mọi khoản tiền" clearable :options="[{value:'open',label:'Còn chưa phân bổ'},{value:'done',label:'Đã phân bổ hết'}]"/></div>
       <BiSkeleton v-if="receipts.isPending.value" /><p v-else-if="receipts.isError.value" role="alert" class="bi-notice is-error">{{(receipts.error.value as Error).message}}</p>
       <div v-else class="v-scroll" style="max-height: 420px">
         <table class="v-table v-table--sticky">
-          <thead><tr><th>Ngày</th><th>Đối tác</th><th class="n">Số tiền</th><th class="n">VAT</th><th class="n">Chưa VAT</th><th class="n">Đã phân bổ</th><th class="n">Chưa phân bổ</th><th class="n">Số case</th><th>Tham chiếu</th><th>Ghi chú</th><th>Chứng từ</th><th /></tr></thead>
+          <thead><tr><th v-for="c in receiptCols.shown" :key="c.key" :class="c.cls">{{c.label}}</th><th /></tr></thead>
           <tbody>
             <tr v-for="r in shown" :key="r.id" class="row-click" :class="{picked:selected===r.id}" tabindex="0" @click="selected=r.id" @keydown.enter="selected=r.id">
-              <td>{{ day(r.received_on) }}</td><td>{{ r.partner }}</td><td class="n">{{ full(r.amount) }}</td><td class="n">{{full(r.vat_amount||0)}}</td><td class="n">{{full(r.net_amount??r.amount)}}</td><td class="n">{{ full(r.allocated) }}</td>
-              <td class="n" :class="{ left: r.unallocated > 0 }">{{ full(r.unallocated) }}</td><td class="n">{{ r.cases }}</td><td>{{ r.bank_ref }}</td><td class="note">{{ r.note }}</td>
-              <td class="files" @click.stop>
+              <template v-for="c in receiptCols.shown" :key="c.key">
+              <td v-if="c.key==='received_on'">{{ day(r.received_on) }}</td>
+              <td v-else-if="c.key==='partner'">{{ r.partner }}</td>
+              <td v-else-if="c.key==='amount'" class="n">{{ full(r.amount) }}</td>
+              <td v-else-if="c.key==='vat_amount'" class="n">{{full(r.vat_amount||0)}}</td>
+              <td v-else-if="c.key==='net_amount'" class="n">{{full(r.net_amount??r.amount)}}</td>
+              <td v-else-if="c.key==='allocated'" class="n">{{ full(r.allocated) }}</td>
+              <td v-else-if="c.key==='unallocated'" class="n" :class="{ left: r.unallocated > 0 }">{{ full(r.unallocated) }}</td>
+              <td v-else-if="c.key==='cases'" class="n">{{ r.cases }}</td>
+              <td v-else-if="c.key==='bank_ref'">{{ r.bank_ref }}</td>
+              <td v-else-if="c.key==='note'" class="note">{{ r.note }}</td>
+              <td v-else-if="c.key==='files'" class="files" @click.stop>
                 <a v-for="f in r.files ?? []" :key="f.id" :href="fileUrl(f.id)" target="_blank" rel="noopener" :title="f.name"><Paperclip :size="13" />{{ f.name }}</a>
                 <label class="add" title="Thêm chứng từ">+<input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.docx" @change="attach(r, $event)" /></label>
               </td>
+              </template>
               <td class="acts" @click.stop><button type="button" class="link-btn" :aria-label="`Xem chi tiết ${r.bank_ref||r.partner}`" @click="selected=r.id">Chi tiết</button>
                 <button v-if="r.unallocated > 0" type="button" title="Phân bổ phần còn lại vào case cũ nhất" @click="spreadRest(r)"><Wand2 :size="14" /></button>
                 <button type="button" class="del" :aria-label="`Xóa khoản ${r.partner}`" @click="remove(r)"><Trash2 :size="14" /></button>
               </td>
             </tr>
-            <tr v-if="!filtered.length"><td colspan="12" class="v-empty">Không có khoản tiền về khớp bộ lọc.</td></tr>
+            <tr v-if="!filtered.length"><td :colspan="receiptCols.colspan(1)" class="v-empty">Không có khoản tiền về khớp bộ lọc.</td></tr>
           </tbody>
         </table>
       </div>
       <BiPager v-if="!receipts.isPending.value&&!receipts.isError.value" v-model:page="page" v-model:size="size" :total="filtered.length" label="khoản tiền"/>
     </section>
-    <section v-if="receipt" class="v bi-receipt-detail">
-      <header class="v-h"><h4>Chi tiết tiền về · {{receipt.partner}} · {{day(receipt.received_on)}} · {{receipt.bank_ref||'Chưa có tham chiếu'}}</h4><button type="button" class="link-btn" @click="selected=''">Đóng chi tiết</button></header>
+    <!-- Chi tiết tiền về: popup rộng (owner, 2026-11-03) -->
+    <BiDialog v-if="receipt" wide :title="`Chi tiết tiền về · ${receipt.partner} · ${day(receipt.received_on)}`" :sub="receipt.bank_ref||'Chưa có tham chiếu'" @close="selected=''">
+    <div class="bi-receipt-detail">
       <p class="bi-muted">Tiền về {{full(receipt.amount)}} đ · VAT {{full(receipt.vat_amount||0)}} đ · đã phân bổ {{full(receipt.allocated)}} đ · chưa phân bổ {{full(receipt.unallocated)}} đ</p>
-      <div class="bi-document-filters"><input v-model="allocationSearch" type="search" aria-label="Tìm case đã phân bổ" placeholder="Tìm đơn, chiến dịch, Publisher"/><button type="button" class="link-btn" :disabled="allocations.isFetching.value||allocations.isError.value" @click="exportAllocations">Xuất các case đã lọc</button></div>
+      <div class="bi-document-filters"><input v-model="allocationSearch" type="search" aria-label="Tìm case đã phân bổ" placeholder="Tìm đơn, chiến dịch, Publisher"/><button type="button" class="link-btn" :disabled="allocations.isFetching.value||allocations.isError.value" @click="exportAllocations">Xuất các case đã lọc</button><BiColumns :cols="allocCols"/></div>
       <BiSkeleton v-if="allocations.isPending.value" /><p v-else-if="allocations.isError.value" class="bi-notice is-error" role="alert">{{(allocations.error.value as Error).message}}</p>
-      <template v-else><div class="v-scroll"><table class="v-table"><thead><tr><th>Mã đơn</th><th>Chiến dịch</th><th>Publisher</th><th>Ngày</th><th class="n">Số tiền</th><th>Ghi chú</th></tr></thead><tbody><tr v-for="a in shownAllocations" :key="a.id"><td>{{a.order||a.conversion_id}}</td><td>{{a.campaign_code}}</td><td>{{a.publisher||'Chưa gán Publisher'}}</td><td>{{day(a.paid_on)}}</td><td class="n">{{full(a.amount)}}</td><td>{{a.note}}</td></tr><tr v-if="!shownAllocations.length"><td colspan="6" class="v-empty">Không có phân bổ khớp bộ lọc.</td></tr></tbody></table></div><BiPager v-model:page="allocationPage" v-model:size="allocationSize" :total="filteredAllocations.length" label="phân bổ"/></template>
+      <template v-else><div class="v-scroll"><table class="v-table">
+<thead><tr><th v-for="c in allocCols.shown" :key="c.key" :class="c.cls">{{c.label}}</th></tr></thead>
+<tbody>
+<tr v-for="a in shownAllocations" :key="a.id"><template v-for="c in allocCols.shown" :key="c.key">
+<td v-if="c.key==='order'">{{a.order||a.conversion_id}}</td>
+<td v-else-if="c.key==='campaign'">{{a.campaign_code}}</td>
+<td v-else-if="c.key==='publisher'">{{a.publisher||'Chưa gán Publisher'}}</td>
+<td v-else-if="c.key==='paid_on'">{{day(a.paid_on)}}</td>
+<td v-else-if="c.key==='amount'" class="n">{{full(a.amount)}}</td>
+<td v-else-if="c.key==='note'">{{a.note}}</td>
+</template></tr>
+<tr v-if="!shownAllocations.length"><td :colspan="allocCols.colspan()" class="v-empty">Không có phân bổ khớp bộ lọc.</td></tr>
+</tbody></table></div><BiPager v-model:page="allocationPage" v-model:size="allocationSize" :total="filteredAllocations.length" label="phân bổ"/></template>
           <h4 class="rh-title">Lịch sử xử lý</h4>
       <p v-if="receiptHistory.isError.value" class="bi-notice is-error" role="alert">{{(receiptHistory.error.value as Error).message}}</p>
       <p v-else-if="receiptHistory.data.value&&!receiptHistory.data.value.data.length" class="bi-muted">Khoản này ghi nhận trước khi có lịch sử; chưa có bước nào được ghi.</p>
       <ol v-else class="rh"><li v-for="(h,i) in receiptHistory.data.value?.data??[]" :key="i"><b>{{h.label}}</b><span class="bi-muted">{{stepWhen(h.at)}}<template v-if="h.by"> · {{h.by}}</template><template v-if="h.detail"> · {{h.detail}}</template></span></li></ol>
-    </section>
+    </div>
+    </BiDialog>
     <BiDialog v-if="showForm" wide title="Ghi nhận tiền về (báo có)" sub="Khoản đối tác chuyển vào tài khoản công ty, không qua biên bản: chọn đối tác, số tiền, ngày, mã giao dịch rồi phân bổ vào case." :busy="saving" @close="showForm=false">
      <div class="bi-receipt-form">
       <div class="frm">
@@ -205,21 +235,29 @@ const totals = computed(() => filtered.value.reduce((t, r) => ({ amount: t.amoun
         <label><input v-model="form.mode" type="radio" value="auto" /> Tự phân bổ vào case cũ nhất</label>
         <label><input v-model="form.mode" type="radio" value="pick" /> Tự chọn case và số tiền</label>
         <span class="frm-sum">Đối tác đang nợ <b>{{ full(owing) }} đ</b> ({{ cases.length }} case) · phân bổ <b>{{ full(spread) }} đ</b> · chưa phân bổ <b :class="{ warn: budget - spread > 0 }">{{ full(Math.max(budget - spread, 0)) }} đ</b></span>
+        <BiColumns :cols="pickCols"/>
       </div>
       <BiSkeleton v-if="form.partner&&open.isPending.value" /><p v-if="form.partner&&open.isError.value" class="bi-notice is-error" role="alert">Không tải được case còn nợ. Vui lòng làm mới trước khi ghi nhận.</p><div v-if="form.partner&&!open.isPending.value&&!open.isError.value" class="v-scroll" style="max-height: 360px">
         <table class="v-table v-table--sticky">
-          <thead><tr><th v-if="form.mode === 'pick'" class="chk" /><th>Mã đơn</th><th>Chiến dịch</th><th>Sale</th><th>Ngày duyệt</th><th class="n">Phải trả</th><th class="n">Đã trả</th><th class="n">Còn lại</th><th class="n">Phân bổ lần này</th></tr></thead>
+          <thead><tr><th v-if="form.mode === 'pick'" class="chk" /><th v-for="c in pickCols.shown" :key="c.key" :class="c.cls">{{c.label}}</th></tr></thead>
           <tbody>
             <tr v-for="r in cases" :key="r.id" :class="{ picked: form.mode === 'pick' ? picked.has(r.id) : preview.has(r.id) }">
               <td v-if="form.mode === 'pick'" class="chk"><input type="checkbox" :checked="picked.has(r.id)" :aria-label="`Chọn ${r.order}`" @change="toggle(r)" /></td>
-              <td>{{ r.order || r.id.slice(0, 8) }}</td><td>{{ r.campaign_code }}</td><td>{{ r.sale_name }}</td><td>{{ day(r.approved_at) }}</td>
-              <td class="n">{{ full(r.partner_owed ?? 0) }}</td><td class="n">{{ full(r.partner_got ?? 0) }}</td><td class="n left">{{ full(r.partner_left ?? 0) }}</td>
-              <td class="n">
+              <template v-for="c in pickCols.shown" :key="c.key">
+              <td v-if="c.key==='order'">{{ r.order || r.id.slice(0, 8) }}</td>
+              <td v-else-if="c.key==='campaign'">{{ r.campaign_code }}</td>
+              <td v-else-if="c.key==='sale'">{{ r.sale_name }}</td>
+              <td v-else-if="c.key==='approved_at'">{{ day(r.approved_at) }}</td>
+              <td v-else-if="c.key==='owed'" class="n">{{ full(r.partner_owed ?? 0) }}</td>
+              <td v-else-if="c.key==='got'" class="n">{{ full(r.partner_got ?? 0) }}</td>
+              <td v-else-if="c.key==='left'" class="n left">{{ full(r.partner_left ?? 0) }}</td>
+              <td v-else-if="c.key==='spread'" class="n">
                 <input v-if="form.mode === 'pick' && picked.has(r.id)" v-money class="pay-amt" inputmode="numeric" :value="full(picked.get(r.id) || 0)" @change="setPick(r, ($event.target as HTMLInputElement).value)" />
                 <template v-else-if="form.mode === 'auto' && preview.has(r.id)">{{ full(preview.get(r.id) || 0) }}</template>
               </td>
+              </template>
             </tr>
-            <tr v-if="!cases.length"><td colspan="9" class="v-empty">Đối tác này không còn case nào nợ trong dữ liệu đối soát.</td></tr>
+            <tr v-if="!cases.length"><td :colspan="pickCols.colspan(form.mode === 'pick' ? 1 : 0)" class="v-empty">Đối tác này không còn case nào nợ trong dữ liệu đối soát.</td></tr>
           </tbody>
         </table>
       </div>

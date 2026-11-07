@@ -114,8 +114,7 @@ export default defineNuxtConfig({
         },
       },
       "/api/**": { proxy: "http://127.0.0.1:3410/api/**" },
-      // Short tracking links (https://<link domain>/t/<code>) — the API records the click and redirects.
-      "/t/**": { proxy: "http://127.0.0.1:3410/api/v1/track/**" },
+      // Short tracking links (/t/<code>) are proxied by server/routes/t/[...path].ts, which picks the API at run time.
       // Versioned (?v=) static files: browsers and the Cloudflare edge keep them for a year.
       "/mascot/**": { headers: { "Cache-Control": "public, max-age=31536000, immutable" } },
       "/astra/**": { headers: { "Cache-Control": "public, max-age=31536000, immutable" } },

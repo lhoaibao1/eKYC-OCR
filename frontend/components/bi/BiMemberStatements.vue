@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { useQuery, useQueryClient } from "@tanstack/vue-query"
-import { ArrowLeft, Eye, Lock, LockOpen, Mail, Pencil, Plus, RefreshCw } from "lucide-vue-next"
+import { Eye, Lock, LockOpen, Mail, Pencil, Plus, RefreshCw } from "lucide-vue-next"
 import BiSelect from "./BiSelect.vue"
 import BiPager from "./BiPager.vue"
 import BiSkeleton from "./BiSkeleton.vue"
 import BiDialog from "./BiDialog.vue"
+import BiColumns from "./BiColumns.vue"
+import { useMyColumns } from "~/composables/useMyColumns"
 import { api } from "~/lib/api/client"
 import { errorMessage } from "~/lib/feedback"
 import { toast } from "~/stores/toast"
@@ -14,8 +16,8 @@ import { day, full, monthLabel } from "~/lib/bi"
 // đối tác"): a list of statements (one per person and month), + Tạo đối soát in a dialog (month, then who), a
 // statement opens as a document with figures, tabs and the actions at the bottom: Chốt, Mở chốt, Gửi mail — mail goes
 // only when pressed. Backend member_statements.go.
-type Row = { id: string | null; publisher_id: string; name: string; code: string; email: string; no_tax: boolean; status: "none" | "draft" | "locked"; cases: number; gross: number; tax_bps: number; tax: number; net: number; note: string; locked_at: string | null; sent_at: string | null; sent_to: string; send_count: number; changed?: boolean; period?: string }
-type Case = { conversion_id: string; order: string; campaign_code: string; approved_at: string | null; sale_amount: number; kind: "own" | "share"; amount: number; part1: number; part2: number; due1: string | null; due2: string | null; settled: boolean; rate_mode?: string; rate_value?: number; rate_note?: string }
+type Row = { id: string | null; publisher_id: string; name: string; code: string; email: string; no_tax: boolean; status: "none" | "draft" | "locked"; cases: number; gross: number; tax_bps: number; tax: number; net: number; note: string; locked_at: string | null; sent_at: string | null; sent_to: string; send_count: number; paid_at?: string | null; on_order?: boolean; changed?: boolean; period?: string }
+type Case = { conversion_id: string; order: string; campaign_code: string; approved_at: string | null; sale_amount: number; kind: "own" | "share"; amount: number; part1: number; part2: number; due1: string | null; due2: string | null; settled: boolean; rate_mode?: string; rate_value?: number; rate_note?: string; pay?: string; first_bps?: number }
 type Step = { at: string; label: string; by: string; detail: string }
 const KEY = "/api/v1/tenant/finance/member-statements"
 const client = useQueryClient()
@@ -30,9 +32,9 @@ const docs = useQuery({ queryKey: [KEY, "docs"], queryFn: () => api<{ data: { it
 const all = computed(() => docs.data.value?.data.items ?? [])
 const uat = computed(() => docs.data.value?.data.uat === true)
 const search = ref(""), fPeriod = ref(""), fState = ref("")
-const STATES = [{ value: "draft", label: "Nháp" }, { value: "locked", label: "Đã chốt" }, { value: "unsent", label: "Đã chốt, chưa gửi mail" }, { value: "sent", label: "Đã gửi mail" }]
+const STATES = [{ value: "draft", label: "Nháp" }, { value: "locked", label: "Đã chốt" }, { value: "unsent", label: "Đã chốt, chưa gửi mail" }, { value: "sent", label: "Đã gửi mail" }, { value: "paid", label: "Đã chi" }]
 const periods = computed(() => [...new Set(all.value.map((r) => r.period!))])
-const shown = computed(() => all.value.filter((r) => (!fPeriod.value || r.period === fPeriod.value) && (!fState.value || (fState.value === "unsent" ? r.status === "locked" && !r.sent_at : fState.value === "sent" ? !!r.sent_at : r.status === fState.value)) && `${r.name} ${r.code} ${r.email}`.toLocaleLowerCase("vi").includes(search.value.toLocaleLowerCase("vi"))))
+const shown = computed(() => all.value.filter((r) => (!fPeriod.value || r.period === fPeriod.value) && (!fState.value || (fState.value === "unsent" ? r.status === "locked" && !r.sent_at : fState.value === "sent" ? !!r.sent_at : fState.value === "paid" ? !!r.paid_at : r.status === fState.value)) && `${r.name} ${r.code} ${r.email}`.toLocaleLowerCase("vi").includes(search.value.toLocaleLowerCase("vi"))))
 const page = ref(1), size = ref(50), picked = ref<string[]>([])
 watch([search, fPeriod, fState, size], () => { page.value = 1; picked.value = [] })
 const pageRows = computed(() => shown.value.slice((page.value - 1) * size.value, page.value * size.value))
@@ -138,15 +140,46 @@ async function saveTax() {
   if (!(bps >= 0 && bps <= 10000)) return toast({ tone: "error", title: "Thuế TNCN từ 0 đến 100%" })
   await run(async () => { await api(`${KEY}/${openId.value}`, { method: "PUT", body: { tax_bps: bps, note: edit.note } }); mailHtml.value = ""; await reload(); toast({ tone: "success", title: "Đã lưu thuế và ghi chú" }) })
 }
+// Columns each person picks for themselves (owner, 2026-11-07: "làm tất cả các modules"); checkbox and Sửa cells
+// stay fixed outside the chooser.
+const listCols = useMyColumns("ds.member_statements", [
+  { key: "period", label: "Kỳ" },
+  { key: "name", label: "Nhân sự", required: true },
+  { key: "cases", label: "Case", cls: "n" },
+  { key: "gross", label: "Hoa hồng", cls: "n" },
+  { key: "tax", label: "Thuế TNCN", cls: "n" },
+  { key: "net", label: "Thực nhận", cls: "n" },
+  { key: "status", label: "Trạng thái" },
+  { key: "sent", label: "Gửi mail" },
+])
+const caseCols = useMyColumns("ds.member_statements.cases", [
+  { key: "order", label: "Mã đơn", required: true },
+  { key: "campaign", label: "Chiến dịch" },
+  { key: "approved", label: "Ngày duyệt" },
+  { key: "kind", label: "Loại" },
+  { key: "sale", label: "Giá trị đơn", cls: "n" },
+  { key: "rate", label: "Tỷ lệ nhận", cls: "n" },
+  { key: "part1", label: "Kỳ 1 (tuần)", cls: "n" },
+  { key: "part2", label: "Kỳ 2 (sau đối soát)", cls: "n" },
+  { key: "amount", label: "Hoa hồng", cls: "n", required: true },
+])
+const candCols = useMyColumns("ds.member_statements.candidates", [
+  { key: "name", label: "Nhân sự", required: true },
+  { key: "cases", label: "Case", cls: "n" },
+  { key: "gross", label: "Hoa hồng", cls: "n" },
+  { key: "tax", label: "Thuế", cls: "n" },
+  { key: "net", label: "Thực nhận", cls: "n" },
+  { key: "state", label: "Hiện tại" },
+])
 </script>
 
 <template>
   <div class="bi-page">
     <!-- list -->
-    <section v-if="!openId" class="v v-full">
+    <section class="v v-full">
       <header class="v-h">
-        <div><h4>Đối soát nhân sự</h4><p class="bi-muted">Mỗi người một bản đối soát mỗi tháng: hoa hồng của mình và phần quản lý, Thuế TNCN, Thực nhận. Tạo → Chốt → bấm Gửi mail mới gửi cho nhân sự.</p></div>
-        <button type="button" class="pay-btn" @click="startCreate"><Plus :size="14" /> Tạo đối soát</button>
+        <div><h4>Đối soát nhân sự</h4><p class="bi-muted">Mỗi người một bản đối soát mỗi tháng: hoa hồng của mình và phần quản lý, Thuế TNCN, Thực nhận. Tạo → Chốt → đưa vào Lệnh chi để chi tiền. Gửi mail là tuỳ chọn, chỉ gửi khi bấm Gửi mail.</p></div>
+        <div class="frm-inline"><BiColumns :cols="listCols" /><button type="button" class="pay-btn" @click="startCreate"><Plus :size="14" /> Tạo đối soát</button></div>
       </header>
       <p v-if="uat" class="bi-notice is-warning">UAT: bấm Gửi mail chỉ ghi nhận để thử, không gửi email thật cho nhân sự.</p>
       <div class="bi-document-filters">
@@ -158,7 +191,7 @@ async function saveTax() {
       <div v-if="picked.length" class="bi-assign">
         <span><b>{{ picked.length }}</b> đối soát được chọn</span>
         <button type="button" class="ghost-btn" :disabled="busy" @click="lock(pickedRows.filter((r) => r.status === 'draft').map((r) => r.id!))"><Lock :size="14" /> Chốt</button>
-        <button type="button" class="ghost-btn" :disabled="busy" @click="unlock(pickedRows.filter((r) => r.status === 'locked').map((r) => r.id!))"><LockOpen :size="14" /> Mở chốt</button>
+        <button type="button" class="ghost-btn" :disabled="busy" @click="unlock(pickedRows.filter((r) => r.status === 'locked' && !r.paid_at && !r.on_order).map((r) => r.id!))"><LockOpen :size="14" /> Mở chốt</button>
         <button type="button" class="pay-btn" :disabled="busy" @click="startSend(pickedRows)"><Mail :size="14" /> Gửi mail</button>
       </div>
       <BiSkeleton v-if="docs.isPending.value" kind="table" />
@@ -166,17 +199,22 @@ async function saveTax() {
       <template v-else>
         <div class="v-scroll v-scroll--tall">
           <table class="v-table v-table--sticky">
-            <thead><tr><th><input type="checkbox" aria-label="Chọn cả trang" :checked="allPicked" @change="togglePage" /></th><th>Kỳ</th><th>Nhân sự</th><th class="n">Case</th><th class="n">Hoa hồng</th><th class="n">Thuế TNCN</th><th class="n">Thực nhận</th><th>Trạng thái</th><th>Gửi mail</th></tr></thead>
+            <thead><tr><th><input type="checkbox" aria-label="Chọn cả trang" :checked="allPicked" @change="togglePage" /></th><th v-for="c in listCols.shown" :key="c.key" :class="c.cls">{{ c.label }}</th></tr></thead>
             <tbody>
               <tr v-for="r in pageRows" :key="r.id!" class="row-click" tabindex="0" @click="openId = r.id!" @keydown.enter="openId = r.id!">
                 <td @click.stop><input v-model="picked" type="checkbox" :value="r.id" :aria-label="`Chọn ${r.name}`" /></td>
-                <td>{{ monthLabel(r.period!) }}</td>
-                <td><b>{{ r.name }}</b> <small class="bi-muted">{{ r.code }}</small><small class="ms-mail">{{ r.email }}</small></td>
-                <td class="n">{{ r.cases }}</td><td class="n">{{ full(r.gross) }}</td><td class="n">{{ full(r.tax) }} <small class="bi-muted">({{ pct(r.tax_bps) }}%)</small></td><td class="n"><b>{{ full(r.net) }}</b></td>
-                <td><span class="st" :class="STATUS[r.status][1]">{{ STATUS[r.status][0] }}</span></td>
-                <td><template v-if="r.sent_at">{{ day(r.sent_at) }}<small v-if="r.send_count > 1" class="bi-muted"> · {{ r.send_count }} lần</small></template><span v-else class="bi-muted">Chưa gửi</span></td>
+                <template v-for="c in listCols.shown" :key="c.key">
+                  <td v-if="c.key === 'period'">{{ monthLabel(r.period!) }}</td>
+                  <td v-else-if="c.key === 'name'"><b>{{ r.name }}</b> <small class="bi-muted">{{ r.code }}</small><small class="ms-mail">{{ r.email }}</small></td>
+                  <td v-else-if="c.key === 'cases'" class="n">{{ r.cases }}</td>
+                  <td v-else-if="c.key === 'gross'" class="n">{{ full(r.gross) }}</td>
+                  <td v-else-if="c.key === 'tax'" class="n">{{ full(r.tax) }} <small class="bi-muted">({{ pct(r.tax_bps) }}%)</small></td>
+                  <td v-else-if="c.key === 'net'" class="n"><b>{{ full(r.net) }}</b></td>
+                  <td v-else-if="c.key === 'status'"><span class="st" :class="STATUS[r.status][1]">{{ STATUS[r.status][0] }}</span><span v-if="r.paid_at" class="st s-ok" style="margin-left: 4px">Đã chi</span><span v-else-if="r.on_order" class="st s-sent" style="margin-left: 4px">Trong lệnh chi</span></td>
+                  <td v-else-if="c.key === 'sent'"><template v-if="r.sent_at">{{ day(r.sent_at) }}<small v-if="r.send_count > 1" class="bi-muted"> · {{ r.send_count }} lần</small></template><span v-else class="bi-muted">Chưa gửi</span></td>
+                </template>
               </tr>
-              <tr v-if="!pageRows.length"><td colspan="9" class="v-empty">Chưa có đối soát nào. Bấm “Tạo đối soát”.</td></tr>
+              <tr v-if="!pageRows.length"><td :colspan="listCols.colspan(1)" class="v-empty">Chưa có đối soát nào. Bấm “Tạo đối soát”.</td></tr>
             </tbody>
           </table>
         </div>
@@ -184,14 +222,10 @@ async function saveTax() {
       </template>
     </section>
 
-    <!-- document -->
-    <section v-else class="v v-full">
-      <header class="bi-doc-head">
-        <div><button type="button" class="link-btn" @click="openId = ''"><ArrowLeft :size="14" /> Danh sách đối soát</button>
-          <h2 class="ms-h2">{{ doc?.name || "…" }} <span class="bi-muted">/ {{ doc ? monthLabel(doc.period!) : "" }}</span></h2>
-          <span v-if="doc" class="st" :class="STATUS[doc.status][1]">{{ STATUS[doc.status][0] }}</span> <small v-if="doc" class="bi-muted">{{ doc.code }} · {{ doc.email || "chưa có email" }}</small></div>
-        <div class="frm-inline"><button v-if="doc?.status === 'draft'" type="button" class="ghost-btn" :disabled="busy" @click="refreshDraft(doc!)"><RefreshCw :size="14" /> Cập nhật case trong kỳ</button><button v-if="doc?.status === 'draft'" type="button" class="pay-btn" :disabled="busy" @click="startRate()"><Pencil :size="14" /> Sửa hoa hồng{{ casePick.length ? ` (${casePick.length} case)` : "" }}</button><button type="button" class="link-btn" @click="tab = 'mail'"><Eye :size="14" /> Xem mail</button></div>
-      </header>
+    <!-- document: popup (owner, 2026-11-03: bấm xem thì hiện popup cho gọn, danh sách vẫn ở nền) -->
+    <BiDialog v-if="openId" wide :title="`${doc?.name || '…'} / ${doc ? monthLabel(doc.period!) : ''}`" :sub="doc ? `${doc.code} · ${doc.email || 'chưa có email'}` : ''" @close="openId = ''">
+      <p v-if="doc" style="margin: 0 0 8px"><span class="st" :class="STATUS[doc.status][1]">{{ STATUS[doc.status][0] }}</span><span v-if="doc.paid_at" class="st s-ok" style="margin-left: 4px">Đã chi {{ day(doc.paid_at) }}</span><span v-else-if="doc.on_order" class="st s-sent" style="margin-left: 4px">Đang trong lệnh chi</span></p>
+      <div class="frm-inline" style="margin-bottom: 8px"><button v-if="doc?.status === 'draft'" type="button" class="ghost-btn" :disabled="busy" @click="refreshDraft(doc!)"><RefreshCw :size="14" /> Cập nhật case trong kỳ</button><button v-if="doc?.status === 'draft'" type="button" class="pay-btn" :disabled="busy" @click="startRate()"><Pencil :size="14" /> Sửa hoa hồng{{ casePick.length ? ` (${casePick.length} case)` : "" }}</button><button type="button" class="link-btn" @click="tab = 'mail'"><Eye :size="14" /> Xem mail</button></div>
       <BiSkeleton v-if="detail.isPending.value" kind="report" />
       <template v-else-if="cur && doc">
         <div class="ms-totals">
@@ -202,12 +236,41 @@ async function saveTax() {
           <article><span>Gửi mail</span><b>{{ doc.sent_at ? day(doc.sent_at) : "Chưa gửi" }}</b><small v-if="doc.sent_at">tới {{ doc.sent_to }}<template v-if="doc.send_count > 1"> · {{ doc.send_count }} lần</template></small></article>
         </div>
         <nav class="bi-document-tabs"><button type="button" :class="{ 'is-on': tab === 'cases' }" @click="tab = 'cases'">Danh sách case <small>{{ cur.cases.length }}</small></button><button type="button" :class="{ 'is-on': tab === 'tax' }" @click="tab = 'tax'">Thuế & ghi chú</button><button type="button" :class="{ 'is-on': tab === 'mail' }" @click="tab = 'mail'">Mail gửi nhân sự</button><button type="button" :class="{ 'is-on': tab === 'history' }" @click="tab = 'history'">Lịch sử xử lý</button></nav>
-        <div v-if="tab === 'cases'" class="v-scroll v-scroll--tall">
-          <table class="v-table v-table--sticky"><thead><tr><th v-if="doc.status === 'draft'" /><th>Mã đơn</th><th>Chiến dịch</th><th>Ngày duyệt</th><th>Loại</th><th class="n">Giá trị đơn</th><th class="n">Tỷ lệ nhận</th><th class="n">Kỳ 1 (tuần)</th><th class="n">Kỳ 2 (sau đối soát)</th><th class="n">Hoa hồng</th><th v-if="doc.status === 'draft'" /></tr></thead>
-            <tbody><tr v-for="c in cur.cases" :key="c.conversion_id + c.kind"><td v-if="doc.status === 'draft'"><input v-model="casePick" type="checkbox" :value="c.conversion_id + c.kind" :aria-label="`Chọn ${c.order}`" /></td><td>{{ c.order || c.conversion_id.slice(0, 8) }}<span v-if="c.rate_mode" class="ms-hand" :title="c.rate_note || ''">Sửa tay{{ c.pay === "full" ? " · chi đủ" : c.pay === "split" ? ` · kỳ 1 ${(c.first_bps || 0) / 100}%` : "" }}</span><span v-else-if="c.settled" class="ms-paid">Đã chi</span></td><td>{{ c.campaign_code }}</td><td>{{ c.approved_at ? day(c.approved_at) : "—" }}</td><td>{{ c.kind === "share" ? "Quản lý" : "Của mình" }}</td><td class="n">{{ full(c.sale_amount) }}</td><td class="n">{{ rate(c.amount, c.sale_amount) }}</td><td class="n">{{ c.part1 ? full(c.part1) : "—" }}<small v-if="c.due1" class="ms-due">{{ due(c.due1) }}</small></td><td class="n">{{ c.part2 ? full(c.part2) : "—" }}<small v-if="c.part2 && c.due2" class="ms-due">{{ due(c.due2) }}</small></td><td class="n"><b>{{ full(c.amount) }}</b></td><td v-if="doc.status === 'draft'"><button type="button" class="link-btn" @click="startRate(c)">Sửa</button></td></tr>
-              <tr v-if="!cur.cases.length"><td colspan="11" class="v-empty">Không có case.</td></tr></tbody>
-            <tfoot><tr><td :colspan="doc.status === 'draft' ? 9 : 8">Tổng</td><td class="n">{{ full(doc.gross) }}</td><td v-if="doc.status === 'draft'" /></tr></tfoot></table>
+        <template v-if="tab === 'cases'">
+        <div class="ms-colbar"><BiColumns :cols="caseCols" /></div>
+        <div class="v-scroll v-scroll--tall">
+          <table class="v-table v-table--sticky">
+            <thead><tr><th v-if="doc.status === 'draft'" /><th v-for="k in caseCols.shown" :key="k.key" :class="k.cls">{{ k.label }}</th><th v-if="doc.status === 'draft'" /></tr></thead>
+            <tbody>
+              <tr v-for="c in cur.cases" :key="c.conversion_id + c.kind">
+                <td v-if="doc.status === 'draft'"><input v-model="casePick" type="checkbox" :value="c.conversion_id + c.kind" :aria-label="`Chọn ${c.order}`" /></td>
+                <template v-for="k in caseCols.shown" :key="k.key">
+                  <td v-if="k.key === 'order'">{{ c.order || c.conversion_id.slice(0, 8) }}<span v-if="c.rate_mode" class="ms-hand" :title="c.rate_note || ''">Sửa tay{{ c.pay === "full" ? " · chi đủ" : c.pay === "split" ? ` · kỳ 1 ${(c.first_bps || 0) / 100}%` : "" }}</span><span v-else-if="c.settled" class="ms-paid">Đã chi</span></td>
+                  <td v-else-if="k.key === 'campaign'">{{ c.campaign_code }}</td>
+                  <td v-else-if="k.key === 'approved'">{{ c.approved_at ? day(c.approved_at) : "—" }}</td>
+                  <td v-else-if="k.key === 'kind'">{{ c.kind === "share" ? "Quản lý" : "Của mình" }}</td>
+                  <td v-else-if="k.key === 'sale'" class="n">{{ full(c.sale_amount) }}</td>
+                  <td v-else-if="k.key === 'rate'" class="n">{{ rate(c.amount, c.sale_amount) }}</td>
+                  <td v-else-if="k.key === 'part1'" class="n">{{ c.part1 ? full(c.part1) : "—" }}<small v-if="c.due1" class="ms-due">{{ due(c.due1) }}</small></td>
+                  <td v-else-if="k.key === 'part2'" class="n">{{ c.part2 ? full(c.part2) : "—" }}<small v-if="c.part2 && c.due2" class="ms-due">{{ due(c.due2) }}</small></td>
+                  <td v-else-if="k.key === 'amount'" class="n"><b>{{ full(c.amount) }}</b></td>
+                </template>
+                <td v-if="doc.status === 'draft'"><button type="button" class="link-btn" @click="startRate(c)">Sửa</button></td>
+              </tr>
+              <tr v-if="!cur.cases.length"><td :colspan="caseCols.colspan(doc.status === 'draft' ? 2 : 0)" class="v-empty">Không có case.</td></tr>
+            </tbody>
+            <tfoot><tr>
+              <td v-if="doc.status === 'draft'" />
+              <template v-for="k in caseCols.shown" :key="k.key">
+                <td v-if="k.key === 'amount'" class="n">{{ full(doc.gross) }}</td>
+                <td v-else-if="k.key === caseCols.shown.find((x) => x.key !== 'amount')?.key">Tổng</td>
+                <td v-else :class="k.cls" />
+              </template>
+              <td v-if="doc.status === 'draft'" />
+            </tr></tfoot>
+          </table>
         </div>
+        </template>
         <div v-else-if="tab === 'tax'" class="ms-tax">
           <fieldset :disabled="busy || doc.status !== 'draft'" class="frm"><label>Thuế TNCN (%)<input v-model="edit.tax" inputmode="decimal" /></label><label class="wide2">Ghi chú gửi kèm mail<input v-model="edit.note" maxlength="1000" placeholder="Hiện trong mail gửi nhân sự" /></label></fieldset>
           <p class="bi-muted">Mặc định 10%; người được đánh dấu “Không trừ thuế TNCN” là 0%. {{ doc.status !== "draft" ? "Đã chốt: mở chốt để sửa." : "" }}</p>
@@ -219,11 +282,11 @@ async function saveTax() {
           <div>
             <button v-if="tab === 'tax' && doc.status === 'draft'" type="button" class="ghost-btn" :disabled="busy" @click="saveTax">Lưu thuế & ghi chú</button>
             <button v-if="doc.status === 'draft'" type="button" class="pay-btn" :disabled="busy || !doc.cases" @click="lock([doc.id!])"><Lock :size="14" /> Chốt đối soát</button>
-            <template v-else><button type="button" class="ghost-btn" :disabled="busy" @click="unlock([doc.id!])"><LockOpen :size="14" /> Mở chốt</button><button type="button" class="pay-btn" :disabled="busy" @click="startSend([doc])"><Mail :size="14" /> {{ doc.sent_at ? "Gửi lại mail" : "Gửi mail" }}</button></template>
+            <template v-else><button v-if="!doc.paid_at && !doc.on_order" type="button" class="ghost-btn" :disabled="busy" @click="unlock([doc.id!])"><LockOpen :size="14" /> Mở chốt</button><button type="button" class="pay-btn" :disabled="busy" @click="startSend([doc])"><Mail :size="14" /> {{ doc.sent_at ? "Gửi lại mail" : "Gửi mail" }}</button></template>
           </div>
         </footer>
       </template>
-    </section>
+    </BiDialog>
 
     <BiDialog v-if="rating && doc" :title="`Sửa hoa hồng: ${doc.name} · ${monthLabel(doc.period!)}`" sub="Đặt lại mức hoa hồng ngay trong đối soát này (không phụ thuộc HUB hay trạng thái đã chi). Giữ nguyên khi bấm Cập nhật case trong kỳ; ghi vào Lịch sử xử lý." :busy="busy" @close="rating = false">
       <div class="frm ms-rate">
@@ -250,10 +313,23 @@ async function saveTax() {
       <BiSkeleton v-if="candidates.isPending.value" kind="table" />
       <template v-else>
         <p class="bi-muted">{{ cands.length }} người có hoa hồng trong kỳ · đã chọn {{ chosenSum.n }} · hoa hồng {{ full(chosenSum.gross) }} đ · thực nhận {{ full(chosenSum.net) }} đ</p>
+        <div class="ms-colbar"><BiColumns :cols="candCols" /></div>
         <div class="ms-cands">
-          <table class="v-table v-table--sticky"><thead><tr><th><input type="checkbox" aria-label="Chọn tất cả" :checked="!!makeable.length && makeable.every((r) => chosen.includes(r.publisher_id))" @change="chosen = makeable.every((r) => chosen.includes(r.publisher_id)) ? [] : makeable.map((r) => r.publisher_id)" /></th><th>Nhân sự</th><th class="n">Case</th><th class="n">Hoa hồng</th><th class="n">Thuế</th><th class="n">Thực nhận</th><th>Hiện tại</th></tr></thead>
-            <tbody><tr v-for="r in cands" :key="r.publisher_id" :class="{ dim: r.status === 'locked' }"><td><input v-if="r.status !== 'locked'" v-model="chosen" type="checkbox" :value="r.publisher_id" :aria-label="`Chọn ${r.name}`" /></td><td><b>{{ r.name }}</b> <small class="bi-muted">{{ r.code }}</small></td><td class="n">{{ r.cases }}</td><td class="n">{{ full(r.gross) }}</td><td class="n">{{ r.no_tax ? "Không trừ" : pct(r.tax_bps) + "%" }}</td><td class="n">{{ full(r.net) }}</td><td><span class="st" :class="STATUS[r.status][1]">{{ r.status === "draft" ? "Nháp (cập nhật)" : r.status === "locked" ? "Đã chốt (giữ nguyên)" : "Chưa lập" }}</span></td></tr>
-              <tr v-if="!cands.length"><td colspan="7" class="v-empty">Không ai có hoa hồng trong kỳ này.</td></tr></tbody></table>
+          <table class="v-table v-table--sticky">
+            <thead><tr><th><input type="checkbox" aria-label="Chọn tất cả" :checked="!!makeable.length && makeable.every((r) => chosen.includes(r.publisher_id))" @change="chosen = makeable.every((r) => chosen.includes(r.publisher_id)) ? [] : makeable.map((r) => r.publisher_id)" /></th><th v-for="k in candCols.shown" :key="k.key" :class="k.cls">{{ k.label }}</th></tr></thead>
+            <tbody>
+              <tr v-for="r in cands" :key="r.publisher_id" :class="{ dim: r.status === 'locked' }">
+                <td><input v-if="r.status !== 'locked'" v-model="chosen" type="checkbox" :value="r.publisher_id" :aria-label="`Chọn ${r.name}`" /></td>
+                <template v-for="k in candCols.shown" :key="k.key">
+                  <td v-if="k.key === 'name'"><b>{{ r.name }}</b> <small class="bi-muted">{{ r.code }}</small></td>
+                  <td v-else-if="k.key === 'cases'" class="n">{{ r.cases }}</td>
+                  <td v-else-if="k.key === 'gross'" class="n">{{ full(r.gross) }}</td>
+                  <td v-else-if="k.key === 'tax'" class="n">{{ r.no_tax ? "Không trừ" : pct(r.tax_bps) + "%" }}</td>
+                  <td v-else-if="k.key === 'net'" class="n">{{ full(r.net) }}</td>
+                  <td v-else-if="k.key === 'state'"><span class="st" :class="STATUS[r.status][1]">{{ r.status === "draft" ? "Nháp (cập nhật)" : r.status === "locked" ? "Đã chốt (giữ nguyên)" : "Chưa lập" }}</span></td>
+                </template>
+              </tr>
+              <tr v-if="!cands.length"><td :colspan="candCols.colspan(1)" class="v-empty">Không ai có hoa hồng trong kỳ này.</td></tr></tbody></table>
         </div>
       </template>
       <template #actions><button type="button" class="ghost-btn" :disabled="busy" @click="creating = false">Hủy</button><button type="button" class="pay-btn" :disabled="busy || !chosen.length" @click="create">Tạo {{ chosen.length }} đối soát {{ monthLabel(newPeriod) }}</button></template>
@@ -275,6 +351,7 @@ async function saveTax() {
 .ms-due { display: block; color: #605e5c; font-size: 11px; }
 .ms-hand { margin-left: 6px; padding: 0 5px; border-radius: 2px; background: #FFF4CE; color: #8A6100; font-size: 11px; }
 .ms-rate-prev { margin-top: 12px; }
+.ms-colbar { display: flex; justify-content: flex-end; margin: 4px 0; }
 .ms-rate { grid-template-columns: 1fr 1fr !important; } .ms-rate label.wide { grid-column: 1 / -1; }
 .ms-prev { list-style: none; margin: 12px 0 0; padding: 0; border: 1px solid #e1dfdd; } .ms-prev li { display: flex; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid #f3f2f1; font-size: 13px; } .ms-prev li:last-child { border-bottom: 0; }
 .ms-paid { margin-left: 6px; padding: 0 5px; border-radius: 2px; background: #DFF6DD; color: #107C10; font-size: 11px; }

@@ -1,0 +1,129 @@
+{
+  "code": "VPBANK-UPL",
+  "name": "VPBank - Vay tín chấp",
+  "partner": "permate",
+  "document": "Permate — macro postback Permate (backend/server/templates/permate-postback.json), giống VPBANK-FINEX",
+  "note": "Postback theo đúng macro Permate như VPBANK-FINEX (owner, 2026-11-04): mã click = {unique_id}. Link pmrevo pm_cid=1ca734a1555549dfba50 phải gắn như FINEX: aff_sub={click_id} (Permate trả lại ở {unique_id}), var2={click_id}, var3={member_code}; var1=3RDHubVietnam cố định nên mã NV nằm ở var3. Offer id chưa biết nên đồng bộ API tắt (sync.enabled=false, offer_ids rỗng) — điền offer id thật trước khi bật. Trạng thái API: 0 = chờ, 1 = duyệt, 2 = từ chối.",
+  "report": "orders",
+  "postback": {
+    "fields": {
+      "click_id": "unique_id",
+      "sale_amount": "sale_value",
+      "advertiser_payout": "payout"
+    },
+    "parameters": [
+      {
+        "name": "external_order_id",
+        "macro": "{click_uuid}_{event_id}"
+      },
+      {
+        "name": "status",
+        "macro": "pending"
+      },
+      {
+        "name": "unique_id",
+        "macro": "{unique_id}"
+      },
+      {
+        "name": "click_uuid",
+        "macro": "{click_uuid}"
+      },
+      {
+        "name": "event_id",
+        "macro": "{event_id}"
+      },
+      {
+        "name": "offer_id",
+        "macro": "{offer_id}"
+      },
+      {
+        "name": "campaign_id",
+        "macro": "{campaign_id}"
+      },
+      {
+        "name": "payout",
+        "macro": "{payout}"
+      },
+      {
+        "name": "sale_value",
+        "macro": "{sale_value}"
+      },
+      {
+        "name": "postback_time",
+        "macro": "{postback_time}"
+      },
+      {
+        "name": "var1",
+        "macro": "{var1}"
+      },
+      {
+        "name": "var2",
+        "macro": "{var2}"
+      },
+      {
+        "name": "var3",
+        "macro": "{var3}"
+      },
+      {
+        "name": "var4",
+        "macro": "{var4}"
+      }
+    ]
+  },
+  "sync": {
+    "enabled": false,
+    "source": "json",
+    "since": "2026-11-04",
+    "member_sub": "var3",
+    "click_sub": "var2",
+    "api": {
+      "endpoint": "/v1/report/external/partner/conversions",
+      "method": "POST",
+      "rows_path": "data",
+      "total_path": "pagination.total",
+      "page_param": "page",
+      "limit_param": "limit",
+      "page_size": 100,
+      "query_date_format": "ymd_hm",
+      "body": {
+        "start_date": "{since}",
+        "end_date": "{until}",
+        "timezone": "UTC+07:00",
+        "offer_ids": []
+      },
+      "order_field": "conversion_id",
+      "status_field": "status",
+      "payout_field": "total_revenue",
+      "sale_missing_zero": true,
+      "time_field": "postback_time",
+      "time_format": "local_vn",
+      "max_days": 29
+    }
+  },
+  "statuses": {
+    "values": [
+      {
+        "value": "0",
+        "label": "Pending (Permate status 0)"
+      },
+      {
+        "value": "1",
+        "label": "Approved (Permate status 1)"
+      },
+      {
+        "value": "2",
+        "label": "Rejected (Permate status 2)"
+      },
+      {
+        "value": "pending",
+        "label": "Postback Permate (chưa có trạng thái thật)"
+      }
+    ]
+  },
+  "lead_fields": {
+    "sub_id": "var3",
+    "partner_status": "status",
+    "lead_time": "postback_time",
+    "reason": "postback_message"
+  }
+}

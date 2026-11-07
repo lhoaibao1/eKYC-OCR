@@ -2,6 +2,8 @@
 import { useQuery, useQueryClient } from "@tanstack/vue-query"
 import BiSelect from "./BiSelect.vue"
 import BiDialog from "./BiDialog.vue"
+import BiColumns from "./BiColumns.vue"
+import { useMyColumns } from "~/composables/useMyColumns"
 import { api } from "~/lib/api/client"
 import { errorMessage } from "~/lib/feedback"
 import { toast } from "~/stores/toast"
@@ -63,33 +65,53 @@ async function save(label: string, url: string, payload: () => object) {
 }
 const saveProject = (r: Row) => save(r.project, `/api/v1/tenant/finance/payout-plans/${r.project_id}`, body)
 const saveCampaign = (c: Item) => save(c.code, `/api/v1/tenant/finance/payout-plans/campaign/${c.campaign_id}`, body)
+// The dialog's "Lưu lịch chi" button called a saveEditing that was never written, so pressing it did nothing:
+// save whatever the dialog is editing — the project, or one campaign of it.
+function saveEditing() {
+  const t = editTarget.value
+  if (t.kind === "p") { const r = rows.value.find((x) => x.project_id === t.id); if (r) return saveProject(r) }
+  else { const c = rows.value.flatMap((x) => x.items).find((x) => x.campaign_id === t.id); if (c) return saveCampaign(c) }
+  toast({ tone: "error", title: "Không tìm thấy dự án / chiến dịch đang sửa" })
+}
 const inherit = (c: Item) => save(c.code, `/api/v1/tenant/finance/payout-plans/campaign/${c.campaign_id}`, () => ({ inherit: true }))
+// Columns each person picks for themselves (owner, 2026-11-07: "làm tất cả các modules"); the Sửa cell stays fixed.
+const planCols = useMyColumns("ds.payout_plans", [
+  { key: "project", label: "Đối tác / Dự án", required: true },
+  { key: "campaign", label: "Chiến dịch" },
+  { key: "plan", label: "Lịch chi", required: true },
+])
 </script>
 
 <template>
   <div class="bi-page">
     <section class="v v-full">
-      <header class="v-h"><div><h4>Lịch chi hoa hồng</h4><p class="bi-muted">% của từng người (AM → TeamLead → thành viên) đặt ở HUB, mục Khoán / Chia hoa hồng. Ở đây chọn dự án — hoặc riêng từng chiến dịch — chi khi nào: một lần, hoặc chi tuần một phần rồi phần còn lại sau khi chốt đối soát tháng. Chi tuần theo % hoa hồng: mọi người trong nhánh (sale, TL, AM) nhận cùng % hoa hồng của mình.</p></div></header>
+      <header class="v-h"><div><h4>Lịch chi hoa hồng</h4><p class="bi-muted">% của từng người (AM → TeamLead → thành viên) đặt ở HUB, mục Khoán / Chia hoa hồng. Ở đây chọn dự án — hoặc riêng từng chiến dịch — chi khi nào: một lần, hoặc chi tuần một phần rồi phần còn lại sau khi chốt đối soát tháng. Chi tuần theo % hoa hồng: mọi người trong nhánh (sale, TL, AM) nhận cùng % hoa hồng của mình.</p></div><BiColumns :cols="planCols" /></header>
       <p v-if="q.isError.value" class="bi-notice is-error" role="alert">{{ (q.error.value as Error).message }}</p>
       <div class="v-scroll">
         <table class="v-table">
-          <thead><tr><th>Đối tác / Dự án</th><th>Chiến dịch</th><th>Lịch chi</th><th /></tr></thead>
+          <thead><tr><th v-for="k in planCols.shown" :key="k.key" :class="k.cls">{{ k.label }}</th><th /></tr></thead>
           <tbody>
             <template v-for="r in rows" :key="r.project_id">
               <tr class="pp-proj">
-                <td><small class="bi-muted">{{ r.partner || "—" }}</small><br /><b>{{ r.project }}</b></td><td class="bi-muted">Cả dự án</td>
-                <td>{{ describe(r.plan) }}<small v-if="r.source === 'config'" class="bi-muted"> · theo file cấu hình</small></td>
+                <template v-for="k in planCols.shown" :key="k.key">
+                  <td v-if="k.key === 'project'"><small class="bi-muted">{{ r.partner || "—" }}</small><br /><b>{{ r.project }}</b></td>
+                  <td v-else-if="k.key === 'campaign'" class="bi-muted">Cả dự án</td>
+                  <td v-else-if="k.key === 'plan'">{{ describe(r.plan) }}<small v-if="r.source === 'config'" class="bi-muted"> · theo file cấu hình</small></td>
+                </template>
                 <td class="n"><button v-if="canEdit" type="button" class="ghost-btn" @click="edit('p:' + r.project_id, r.plan, r.project)">Sửa</button></td>
               </tr>
               <template v-for="c in r.items" :key="c.campaign_id">
                 <tr class="pp-camp">
-                  <td /><td><b>{{ c.code }}</b> <small class="bi-muted">{{ c.name }}</small></td>
-                  <td><span v-if="!c.own" class="bi-muted">Theo dự án</span><template v-else>{{ describe(c.plan) }} <span class="pp-own">Riêng</span></template></td>
+                  <template v-for="k in planCols.shown" :key="k.key">
+                    <td v-if="k.key === 'project'"><small v-if="!planCols.isShown('campaign')"><b>{{ c.code }}</b> {{ c.name }}</small></td>
+                    <td v-else-if="k.key === 'campaign'"><b>{{ c.code }}</b> <small class="bi-muted">{{ c.name }}</small></td>
+                    <td v-else-if="k.key === 'plan'"><span v-if="!c.own" class="bi-muted">Theo dự án</span><template v-else>{{ describe(c.plan) }} <span class="pp-own">Riêng</span></template></td>
+                  </template>
                   <td class="n"><template v-if="canEdit"><button type="button" class="ghost-btn" @click="edit('c:' + c.campaign_id, c.own ? c.plan : r.plan, c.code)">Đặt riêng</button><button v-if="c.own" type="button" class="link-btn" :disabled="busy" @click="inherit(c)">Theo dự án</button></template></td>
                 </tr>
               </template>
             </template>
-            <tr v-if="q.data.value && !rows.length"><td colspan="4" class="v-empty">Chưa có dự án.</td></tr>
+            <tr v-if="q.data.value && !rows.length"><td :colspan="planCols.colspan(1)" class="v-empty">Chưa có dự án.</td></tr>
           </tbody>
         </table>
       </div>

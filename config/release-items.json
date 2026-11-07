@@ -10,5 +10,11 @@
     "title": "Đối soát trong HUB (chỉ xem)",
     "desktop": "Đối soát trong HUB: báo cáo chỉ xem case đã duyệt, giải ngân; xử lý thanh toán ở app Đối soát (doisoat.3rdvn.io.vn).",
     "mobile": ""
+  },
+  {
+    "key": "doi_soat_cot",
+    "title": "Đối soát: chọn cột hiển thị riêng từng người",
+    "desktop": "Trang Đối soát trong HUB: nút Cột để mỗi người tự bật, tắt và sắp xếp cột của bảng dự án và bảng lead; chỉ áp dụng cho tài khoản của người đó.",
+    "mobile": ""
   }
 ]

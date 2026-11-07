@@ -3,6 +3,8 @@ import { useQuery } from "@tanstack/vue-query"
 import { ChevronDown, ChevronRight } from "lucide-vue-next"
 import BiSelect from "./BiSelect.vue"
 import BiSkeleton from "./BiSkeleton.vue"
+import BiColumns from "./BiColumns.vue"
+import { useMyColumns } from "~/composables/useMyColumns"
 import { api } from "~/lib/api/client"
 import { full } from "~/lib/bi"
 
@@ -34,6 +36,40 @@ const fmt = (r: Rate | null | undefined) => (!r ? "—" : r.kind === "percent" ?
 const first = (r: Rate) => (r.first == null ? "—" : r.kind === "percent" ? `${(r.first / 100).toLocaleString("vi-VN")}%` : `${full(r.first)} đ`)
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" }) : "—")
 const STATUS: Record<string, string> = { active: "Đang chạy", paused: "Tạm dừng", ended: "Kết thúc" }
+// Columns each person picks for themselves (owner, 2026-11-07: "làm tất cả các modules"); parent table and the
+// table that opens under a row are chosen in one dialog (two groups).
+const peopleCols = useMyColumns("ds.commission.people", [
+  { key: "name", label: "Người", required: true },
+  { key: "role", label: "Vai trò" },
+  { key: "manager", label: "Quản lý trực tiếp" },
+  { key: "items", label: "Chiến dịch được khoán", cls: "n" },
+  { key: "updated", label: "Cập nhật gần nhất" },
+])
+const itemCols = useMyColumns("ds.commission.people.items", [
+  { key: "campaign", label: "Chiến dịch", required: true },
+  { key: "level", label: "Cấp" },
+  { key: "effective", label: "Mức nhận", cls: "n" },
+  { key: "first", label: "Kỳ 1 (tuần)", cls: "n" },
+  { key: "source", label: "Khoán bởi" },
+  { key: "manager_rate", label: "Mức của quản lý", cls: "n" },
+  { key: "updated", label: "Cập nhật" },
+])
+const campCols = useMyColumns("ds.commission.campaigns", [
+  { key: "campaign", label: "Chiến dịch", required: true },
+  { key: "partner", label: "Đối tác / Dự án" },
+  { key: "partner_rate", label: "Đối tác trả", cls: "n" },
+  { key: "member_rate", label: "Mặc định thành viên", cls: "n" },
+  { key: "own", label: "Mức riêng", cls: "n" },
+  { key: "updated", label: "Cập nhật gần nhất" },
+])
+const campPeopleCols = useMyColumns("ds.commission.campaigns.people", [
+  { key: "name", label: "Người", required: true },
+  { key: "source", label: "Đặt ở" },
+  { key: "level", label: "Cấp" },
+  { key: "rate", label: "Mức", cls: "n" },
+  { key: "first", label: "Kỳ 1 (tuần)", cls: "n" },
+  { key: "updated", label: "Cập nhật" },
+])
 </script>
 
 <template>
@@ -46,6 +82,8 @@ const STATUS: Record<string, string> = { active: "Đang chạy", paused: "Tạm 
           <BiSelect v-if="view === 'people'" v-model="pRole" label="Vai trò" clearable placeholder="Mọi vai trò" :options="Object.entries(ROLES).map(([value, label]) => ({ value, label }))" />
           <label v-if="view === 'people'" class="ct-only"><input v-model="pOnly" type="checkbox" /> Chỉ người đã được khoán</label>
           <BiSelect v-if="view === 'campaigns'" v-model="status" label="Trạng thái" clearable placeholder="Mọi trạng thái" :options="[{ value: 'active', label: 'Đang chạy' }, { value: 'paused', label: 'Tạm dừng' }]" />
+          <BiColumns v-if="view === 'people'" :groups="[{ title: 'Bảng người', cols: peopleCols }, { title: 'Chiến dịch của người (mở dưới dòng)', cols: itemCols }]" />
+          <BiColumns v-else :groups="[{ title: 'Bảng chiến dịch', cols: campCols }, { title: 'Người có mức riêng (mở dưới dòng)', cols: campPeopleCols }]" />
         </div>
       </header>
       <nav class="bi-document-tabs"><button type="button" :class="{ 'is-on': view === 'people' }" @click="view = 'people'">Theo người</button><button type="button" :class="{ 'is-on': view === 'campaigns' }" @click="view = 'campaigns'">Theo chiến dịch</button></nav>
@@ -54,21 +92,34 @@ const STATUS: Record<string, string> = { active: "Đang chạy", paused: "Tạm 
       <p v-else-if="pq.isError.value" class="bi-notice is-error" role="alert">{{ (pq.error.value as Error).message }}</p>
       <div v-else class="v-scroll v-scroll--tall">
         <table class="v-table v-table--sticky">
-          <thead><tr><th>Người</th><th>Vai trò</th><th>Quản lý trực tiếp</th><th class="n">Chiến dịch được khoán</th><th>Cập nhật gần nhất</th></tr></thead>
+          <thead><tr><th v-for="c in peopleCols.shown" :key="c.key" :class="c.cls">{{ c.label }}</th></tr></thead>
           <tbody>
             <template v-for="p in people" :key="p.id">
               <tr class="row-click" @click="toggle(p.id)">
-                <td><component :is="open.has(p.id) ? ChevronDown : ChevronRight" :size="14" class="ct-chev" /><b>{{ p.name }}</b> <small class="bi-muted">{{ p.code }}</small></td>
-                <td>{{ ROLES[p.role] || p.role }}</td><td>{{ p.manager || "—" }}</td><td class="n">{{ p.items.length || "—" }}</td><td>{{ when(lastOf(p)) }}</td>
+                <template v-for="c in peopleCols.shown" :key="c.key">
+                  <td v-if="c.key === 'name'"><component :is="open.has(p.id) ? ChevronDown : ChevronRight" :size="14" class="ct-chev" /><b>{{ p.name }}</b> <small class="bi-muted">{{ p.code }}</small></td>
+                  <td v-else-if="c.key === 'role'">{{ ROLES[p.role] || p.role }}</td>
+                  <td v-else-if="c.key === 'manager'">{{ p.manager || "—" }}</td>
+                  <td v-else-if="c.key === 'items'" class="n">{{ p.items.length || "—" }}</td>
+                  <td v-else-if="c.key === 'updated'">{{ when(lastOf(p)) }}</td>
+                </template>
               </tr>
-              <tr v-if="open.has(p.id)" class="ct-sub"><td colspan="5">
+              <tr v-if="open.has(p.id)" class="ct-sub"><td :colspan="peopleCols.colspan()">
                 <p v-if="!p.items.length" class="bi-muted">Chưa được khoán riêng: nhận mức mặc định của chiến dịch.</p>
-                <table v-else class="v-table"><thead><tr><th>Chiến dịch</th><th>Cấp</th><th class="n">Mức nhận</th><th class="n">Kỳ 1 (tuần)</th><th>Khoán bởi</th><th class="n">Mức của quản lý</th><th>Cập nhật</th></tr></thead>
-                  <tbody><tr v-for="(i, k) in p.items" :key="k"><td><b>{{ i.campaign_code }}</b> <small class="bi-muted">{{ i.campaign_name }}</small></td><td>{{ i.level || "—" }}</td><td class="n"><b>{{ fmt(i.effective) }}</b></td><td class="n">{{ i.effective ? first(i.effective) : "—" }}</td><td>{{ srcLabel(i) }}</td><td class="n">{{ fmt(i.manager_rate) }}</td><td>{{ when(i.updated_at) }}</td></tr></tbody>
+                <table v-else class="v-table"><thead><tr><th v-for="c in itemCols.shown" :key="c.key" :class="c.cls">{{ c.label }}</th></tr></thead>
+                  <tbody><tr v-for="(i, k) in p.items" :key="k"><template v-for="c in itemCols.shown" :key="c.key">
+                    <td v-if="c.key === 'campaign'"><b>{{ i.campaign_code }}</b> <small class="bi-muted">{{ i.campaign_name }}</small></td>
+                    <td v-else-if="c.key === 'level'">{{ i.level || "—" }}</td>
+                    <td v-else-if="c.key === 'effective'" class="n"><b>{{ fmt(i.effective) }}</b></td>
+                    <td v-else-if="c.key === 'first'" class="n">{{ i.effective ? first(i.effective) : "—" }}</td>
+                    <td v-else-if="c.key === 'source'">{{ srcLabel(i) }}</td>
+                    <td v-else-if="c.key === 'manager_rate'" class="n">{{ fmt(i.manager_rate) }}</td>
+                    <td v-else-if="c.key === 'updated'">{{ when(i.updated_at) }}</td>
+                  </template></tr></tbody>
                 </table>
               </td></tr>
             </template>
-            <tr v-if="!people.length"><td colspan="5" class="v-empty">Không có người khớp bộ lọc.</td></tr>
+            <tr v-if="!people.length"><td :colspan="peopleCols.colspan()" class="v-empty">Không có người khớp bộ lọc.</td></tr>
           </tbody>
         </table>
       </div>
@@ -78,23 +129,34 @@ const STATUS: Record<string, string> = { active: "Đang chạy", paused: "Tạm 
       <p v-else-if="q.isError.value" class="bi-notice is-error" role="alert">{{ (q.error.value as Error).message }}</p>
       <div v-else class="v-scroll v-scroll--tall">
         <table class="v-table v-table--sticky">
-          <thead><tr><th>Chiến dịch</th><th>Đối tác / Dự án</th><th class="n">Đối tác trả</th><th class="n">Mặc định thành viên</th><th class="n">Mức riêng</th><th>Cập nhật gần nhất</th></tr></thead>
+          <thead><tr><th v-for="k in campCols.shown" :key="k.key" :class="k.cls">{{ k.label }}</th></tr></thead>
           <tbody>
             <template v-for="c in list" :key="c.id">
               <tr class="row-click" @click="toggle(c.id)">
-                <td><component :is="open.has(c.id) ? ChevronDown : ChevronRight" :size="14" class="ct-chev" /><b>{{ c.code }}</b> <small class="bi-muted">{{ c.name }}</small><span v-if="c.status !== 'active'" class="ct-st">{{ STATUS[c.status] || c.status }}</span></td>
-                <td>{{ c.partner || "—" }} <small class="bi-muted">{{ c.project }}</small></td>
-                <td class="n"><b>{{ fmt(c.partner_rate) }}</b></td><td class="n">{{ fmt(c.member_rate) }}</td>
-                <td class="n">{{ c.people.length ? `${c.people.length} người` : "—" }}</td><td>{{ when(c.updated_at) }}</td>
+                <template v-for="k in campCols.shown" :key="k.key">
+                  <td v-if="k.key === 'campaign'"><component :is="open.has(c.id) ? ChevronDown : ChevronRight" :size="14" class="ct-chev" /><b>{{ c.code }}</b> <small class="bi-muted">{{ c.name }}</small><span v-if="c.status !== 'active'" class="ct-st">{{ STATUS[c.status] || c.status }}</span></td>
+                  <td v-else-if="k.key === 'partner'">{{ c.partner || "—" }} <small class="bi-muted">{{ c.project }}</small></td>
+                  <td v-else-if="k.key === 'partner_rate'" class="n"><b>{{ fmt(c.partner_rate) }}</b></td>
+                  <td v-else-if="k.key === 'member_rate'" class="n">{{ fmt(c.member_rate) }}</td>
+                  <td v-else-if="k.key === 'own'" class="n">{{ c.people.length ? `${c.people.length} người` : "—" }}</td>
+                  <td v-else-if="k.key === 'updated'">{{ when(c.updated_at) }}</td>
+                </template>
               </tr>
-              <tr v-if="open.has(c.id)" class="ct-sub"><td colspan="6">
+              <tr v-if="open.has(c.id)" class="ct-sub"><td :colspan="campCols.colspan()">
                 <p v-if="!c.people.length" class="bi-muted">Chưa ai có mức riêng: mọi người nhận mức mặc định {{ fmt(c.member_rate) }}.</p>
-                <table v-else class="v-table"><thead><tr><th>Người</th><th>Đặt ở</th><th>Cấp</th><th class="n">Mức</th><th class="n">Kỳ 1 (tuần)</th><th>Cập nhật</th></tr></thead>
-                  <tbody><tr v-for="(p, i) in c.people" :key="i"><td>{{ p.name }} <small class="bi-muted">{{ p.email }}</small></td><td>{{ p.source === "khoan" ? "Khoán hoa hồng (admin)" : `Chia hoa hồng${p.set_by ? " · " + p.set_by : ""}` }}</td><td>{{ p.level || "—" }}</td><td class="n"><b>{{ fmt(p.rate) }}</b></td><td class="n">{{ first(p.rate) }}</td><td>{{ when(p.updated_at) }}</td></tr></tbody>
+                <table v-else class="v-table"><thead><tr><th v-for="k in campPeopleCols.shown" :key="k.key" :class="k.cls">{{ k.label }}</th></tr></thead>
+                  <tbody><tr v-for="(p, i) in c.people" :key="i"><template v-for="k in campPeopleCols.shown" :key="k.key">
+                    <td v-if="k.key === 'name'">{{ p.name }} <small class="bi-muted">{{ p.email }}</small></td>
+                    <td v-else-if="k.key === 'source'">{{ p.source === "khoan" ? "Khoán hoa hồng (admin)" : `Chia hoa hồng${p.set_by ? " · " + p.set_by : ""}` }}</td>
+                    <td v-else-if="k.key === 'level'">{{ p.level || "—" }}</td>
+                    <td v-else-if="k.key === 'rate'" class="n"><b>{{ fmt(p.rate) }}</b></td>
+                    <td v-else-if="k.key === 'first'" class="n">{{ first(p.rate) }}</td>
+                    <td v-else-if="k.key === 'updated'">{{ when(p.updated_at) }}</td>
+                  </template></tr></tbody>
                 </table>
               </td></tr>
             </template>
-            <tr v-if="!list.length"><td colspan="6" class="v-empty">Không có chiến dịch khớp bộ lọc.</td></tr>
+            <tr v-if="!list.length"><td :colspan="campCols.colspan()" class="v-empty">Không có chiến dịch khớp bộ lọc.</td></tr>
           </tbody>
         </table>
       </div>

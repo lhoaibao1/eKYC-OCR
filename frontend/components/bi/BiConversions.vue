@@ -6,6 +6,8 @@ import { Plus, Search, X } from "lucide-vue-next"
 import BiSelect from "./BiSelect.vue"
 import BiPager from "./BiPager.vue"
 import BiCaseDetail from "./BiCaseDetail.vue"
+import BiColumns from "./BiColumns.vue"
+import { useMyColumns } from "~/composables/useMyColumns"
 import { api } from "~/lib/api/client"
 import { errorMessage } from "~/lib/feedback"
 import { toast } from "~/stores/toast"
@@ -31,6 +33,22 @@ const list = useQuery({
 const res = computed(() => list.data.value?.data)
 // Only the lead fields some row on this page has, so the table does not fill with empty columns.
 const leadCols = computed(() => (res.value?.fields ?? []).filter((f) => res.value?.items.some((c) => c.lead[f.key])))
+// Columns each person picks for themselves (owner, 2026-11-07: "làm tất cả các modules"). Lead fields are keyed
+// `lead.<field>`; a field no row on this page has is `show: false` (keeps its saved place, not in the chooser).
+const convCols = useMyColumns("ds.conversions", () => {
+  const present = new Set(leadCols.value.map((f) => f.key))
+  return [
+    { key: "order", label: "Mã đơn", required: true },
+    { key: "campaign", label: "Chiến dịch" },
+    { key: "partner", label: "Đối tác" },
+    { key: "sale", label: "Sale" },
+    { key: "status", label: "Trạng thái" },
+    { key: "sale_amount", label: "Giải ngân", cls: "n" },
+    { key: "created_at", label: "Ngày tạo" },
+    { key: "approved_at", label: "Ngày giải ngân" },
+    ...(res.value?.fields ?? []).map((f) => ({ key: `lead.${f.key}`, label: f.label, show: present.has(f.key) })),
+  ]
+})
 const STATUS_OPTS = [...["pending", "hold", "approved", "paid", "rejected", "cancelled"].map((v) => ({ value: v, label: v === "paid" ? "Đã giải ngân" : baseStatusLabels[v]?.split(" (")[0] ?? v }))]
 const statusName = (c: Conv) => statuses.label(c.biz_status) || STATUS_OPTS.find((o) => o.value === c.status)?.label || c.status
 const when = (iso?: string) => (iso ? day(iso) : "—")
@@ -82,21 +100,29 @@ async function addCase() {
           <label class="v-search"><Search :size="14" /><input v-model="search" placeholder="Tìm mã đơn, sale, khách hàng…" /></label>
           <BiSelect v-model="status" label="Trạng thái" clearable placeholder="Mọi trạng thái" :options="STATUS_OPTS" />
           <BiSelect v-model="campaign" label="Chiến dịch" clearable placeholder="Mọi chiến dịch" :options="props.campaigns.map((c) => ({ value: c.code, label: `${c.code} — ${c.name}` }))" />
+          <BiColumns :cols="convCols" />
           <button v-if="res?.can_create" type="button" class="pay-btn" @click="adding = true"><Plus :size="14" /> Thêm case thủ công</button>
         </div>
       </header>
       <p v-if="list.isError.value" class="bi-notice is-error" role="alert">{{ (list.error.value as Error).message }}</p>
       <div class="v-scroll v-scroll--tall">
         <table class="v-table v-table--sticky">
-          <thead><tr><th>Mã đơn</th><th>Chiến dịch</th><th>Đối tác</th><th>Sale</th><th>Trạng thái</th><th class="n">Giải ngân</th><th>Ngày tạo</th><th>Ngày giải ngân</th><th v-for="f in leadCols" :key="f.key">{{ f.label }}</th></tr></thead>
+          <thead><tr><th v-for="c in convCols.shown" :key="c.key" :class="c.cls">{{ c.label }}</th></tr></thead>
           <tbody>
             <tr v-for="c in res?.items ?? []" :key="c.id" class="row-click" :class="{ 'is-picked': detailId === c.id }" tabindex="0" @click="detailId = c.id" @keydown.enter="detailId = c.id">
-              <td>{{ c.order || c.id.slice(0, 8) }} <span v-if="c.manual" class="cv-manual" title="Case thủ công">Thủ công</span></td>
-              <td>{{ c.campaign_code }}</td><td>{{ c.partner }}</td><td>{{ c.sale_name || "—" }}</td><td>{{ statusName(c) }}</td>
-              <td class="n">{{ full(c.sale_amount) }}</td><td>{{ when(c.created_at) }}</td><td>{{ when(c.approved_at) }}</td>
-              <td v-for="f in leadCols" :key="f.key">{{ c.lead[f.key] || "" }}</td>
+              <template v-for="k in convCols.shown" :key="k.key">
+                <td v-if="k.key === 'order'">{{ c.order || c.id.slice(0, 8) }} <span v-if="c.manual" class="cv-manual" title="Case thủ công">Thủ công</span></td>
+                <td v-else-if="k.key === 'campaign'">{{ c.campaign_code }}</td>
+                <td v-else-if="k.key === 'partner'">{{ c.partner }}</td>
+                <td v-else-if="k.key === 'sale'">{{ c.sale_name || "—" }}</td>
+                <td v-else-if="k.key === 'status'">{{ statusName(c) }}</td>
+                <td v-else-if="k.key === 'sale_amount'" class="n">{{ full(c.sale_amount) }}</td>
+                <td v-else-if="k.key === 'created_at'">{{ when(c.created_at) }}</td>
+                <td v-else-if="k.key === 'approved_at'">{{ when(c.approved_at) }}</td>
+                <td v-else>{{ c.lead[k.key.slice(5)] || "" }}</td>
+              </template>
             </tr>
-            <tr v-if="res && !res.items.length"><td :colspan="8 + leadCols.length" class="v-empty">Không có đơn khớp bộ lọc.</td></tr>
+            <tr v-if="res && !res.items.length"><td :colspan="convCols.colspan()" class="v-empty">Không có đơn khớp bộ lọc.</td></tr>
           </tbody>
         </table>
       </div>

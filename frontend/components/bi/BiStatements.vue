@@ -2,12 +2,14 @@
 import BiSkeleton from "./BiSkeleton.vue"
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { refDebounced } from '@vueuse/core'
-import { ArrowLeft, Download, Paperclip, Plus, RefreshCw, Save, Trash2 } from 'lucide-vue-next'
+import { Download, Paperclip, Plus, RefreshCw, Save, Trash2 } from 'lucide-vue-next'
 import BiSelect from './BiSelect.vue'
 import BiPager from './BiPager.vue'
 import BiAssignPublisher from './BiAssignPublisher.vue'
 import BiCaseDetail from './BiCaseDetail.vue'
 import BiDialog from './BiDialog.vue'
+import BiColumns from './BiColumns.vue'
+import { useMyColumns } from '~/composables/useMyColumns'
 import { api } from '~/lib/api/client'
 import { toast } from '~/stores/toast'
 import { errorMessage } from '~/lib/feedback'
@@ -177,11 +179,19 @@ async function exportItems(){
   if(!cur.value||draft.dirty.value||remoteChanged.value)return
   try{const query=new URLSearchParams({q:debounced.value,campaign:campaign.value,publisher:publisherFilter.value});const res=await fetch(`/api/v1/tenant/finance/statements/${cur.value.id}/export?${query}`,{credentials:'include'});if(!res.ok)throw new Error((await res.json().catch(()=>({}))).error?.message||'Không xuất được biên bản');const a=document.createElement('a');a.href=URL.createObjectURL(await res.blob());a.download=`bien-ban-${cur.value.period}.xlsx`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}catch(e){toast({tone:'error',title:(e as Error).message})}
 }
+// Columns each person picks for themselves (owner, 2026-11-07: "làm tất cả các modules"). Excel export stays full.
+const listCols=useMyColumns('ds.statements',[{key:'period',label:'Kỳ'},{key:'partner',label:'Đối tác',required:true},{key:'cases',label:'Case',cls:'n'},{key:'our_amount',label:'Hệ thống ghi nhận',cls:'n'},{key:'partner_amount',label:'Đối soát chốt',cls:'n'},{key:'diff',label:'Chênh lệch',cls:'n'},{key:'tax_base',label:'Thực nhận sau VAT',cls:'n'},{key:'received',label:'Đã nhận',cls:'n'},{key:'left',label:'Còn phải nhận',cls:'n'},{key:'status',label:'Trạng thái'}])
+const caseCols=useMyColumns('ds.statements.cases',[{key:'order',label:'Mã đơn',required:true},{key:'campaign',label:'Chiến dịch'},{key:'publisher',label:'Publisher'},{key:'approved_at',label:'Ngày đối soát'},{key:'disbursed_at',label:'Ngày giải ngân'},{key:'sale_amount',label:'Giá trị đơn',cls:'n'},{key:'rate',label:'Hệ số HH',cls:'n'},{key:'owed',label:'Hệ thống ghi nhận',cls:'n'},{key:'member_amount',label:'Chi thành viên',cls:'n'},{key:'member_rate',label:'Tỷ lệ nhận',cls:'n'},{key:'kept',label:'Công ty giữ',cls:'n'},{key:'paid',label:'Đã nhận',cls:'n'},{key:'left',label:'Còn lại',cls:'n'}])
+const caseTitles:Record<string,string>={rate:'Hoa hồng đối tác trả / giá trị đơn',member_rate:'Hoa hồng thành viên nhận / giá trị đơn (mọi người, mọi kỳ)'}
+const moveCols=useMyColumns('ds.statements.moves',[{key:'created_at',label:'Thời gian'},{key:'order',label:'Mã đơn',required:true},{key:'from_period',label:'Từ kỳ'},{key:'to_period',label:'Sang kỳ'},{key:'note',label:'Lý do'},{key:'by',label:'Người chuyển'}])
+const adjCols=useMyColumns('ds.statements.adjustments',[{key:'created_at',label:'Ngày'},{key:'order',label:'Mã đơn'},{key:'note',label:'Lý do',required:true},{key:'amount',label:'Số tiền',cls:'n',required:true}])
+// "Tổng điều chỉnh" sits in the first shown column that is not the amount (Lý do is required, so there is one).
+const adjLabelKey=computed(()=>adjCols.shown.find(c=>c.key!=='amount')?.key)
 </script>
 <template>
  <div class="bi-page bi-statements">
-  <section v-if="!openId" class="v bi-statement-list">
-   <header class="v-h"><div><h4>Biên bản đối soát</h4><p class="bi-muted">Chọn một biên bản để so số hệ thống ghi nhận với số đối soát chốt, hóa đơn và tiền về.</p></div><button type="button" class="pay-btn" @click="startCreate"><Plus :size="14"/> Tạo biên bản</button></header>
+  <section class="v bi-statement-list">
+   <header class="v-h"><div><h4>Biên bản đối soát</h4><p class="bi-muted">Chọn một biên bản để so số hệ thống ghi nhận với số đối soát chốt, hóa đơn và tiền về.</p></div><BiColumns :cols="listCols"/><button type="button" class="pay-btn" @click="startCreate"><Plus :size="14"/> Tạo biên bản</button></header>
    <BiDialog v-if="creating" title="Tạo biên bản đối soát" sub="Chọn đối tác và kỳ. Biên bản lấy mọi case đã duyệt của đối tác trong kỳ (kể cả case chuyển kỳ), để so số hệ thống ghi nhận với số hai bên chốt." :busy="busy" @close="creating=false">
     <div class="frm bi-create-frm"><label>Đối tác *<BiSelect v-model="make.partner" label="Đối tác" placeholder="Chọn đối tác" :options="(partners.data.value?.data||[]).map(p=>({value:p.id,label:p.name}))"/></label><label>Kỳ đối soát *<BiSelect v-model="make.period" label="Kỳ đối soát" :options="months.map(m=>({value:m,label:monthLabel(m)}))"/></label></div>
     <p v-if="existing" class="bi-notice is-warning">Đã có biên bản {{existing.partner}} kỳ {{monthLabel(existing.period)}} ({{STATUS[existing.status][0]}}, {{existing.cases}} case). <button type="button" class="link-btn" @click="creating=false;openDocument(existing.id)">Mở biên bản này</button></p>
@@ -189,19 +199,58 @@ async function exportItems(){
    </BiDialog>
    <div class="bi-document-filters"><input v-model="listSearch" type="search" aria-label="Tìm biên bản" placeholder="Tìm đối tác, kỳ, số hóa đơn"/><BiSelect v-model="listStatus" label="Trạng thái biên bản" placeholder="Mọi trạng thái" clearable :options="statusOptions"/><span class="bi-muted">{{filteredStatements.length}} biên bản</span></div>
    <BiSkeleton v-if="statements.isPending.value" /><p v-else-if="statements.isError.value" role="alert" class="bi-notice is-error">{{(statements.error.value as Error).message}}</p>
-   <template v-else><div class="v-scroll"><table class="v-table v-table--sticky"><thead><tr><th>Kỳ</th><th>Đối tác</th><th class="n">Case</th><th class="n">Hệ thống ghi nhận</th><th class="n">Đối soát chốt</th><th class="n">Chênh lệch</th><th class="n">Thực nhận sau VAT</th><th class="n">Đã nhận</th><th class="n">Còn phải nhận</th><th>Trạng thái</th><th/></tr></thead><tbody><tr v-for="s in shownStatements" :key="s.id" class="row-click" tabindex="0" @click="openDocument(s.id)" @keydown.enter="openDocument(s.id)"><td>{{monthLabel(s.period)}}</td><td><b>{{s.partner}}</b><small class="bi-muted bi-docno">{{[s.statement_no,s.invoice_kind==='tncn'?'Cá nhân · Không VAT, trừ TNCN':(s.invoice_no?'HĐ '+s.invoice_no:'Có xuất VAT · chưa có số HĐ')].filter(Boolean).join(' · ')}}</small><small v-if="s.status==='draft'&&s.needs_refresh" class="bi-changed">Có thay đổi nguồn</small></td><td class="n">{{s.cases}}</td><td class="n">{{full(s.our_amount)}}</td><template v-if="s.partner_amount!=null"><td class="n"><b>{{full(s.partner_amount)}}</b></td><td class="n" :class="{warn:s.partner_amount!==s.our_amount}">{{signed(s.partner_amount-s.our_amount)}}</td><td class="n">{{full(s.tax_base??0)}}</td><td class="n">{{full(s.received||0)}}</td><td class="n" :class="{warn:(s.tax_base??0)>(s.received||0)}">{{full(Math.max(0,(s.tax_base??0)-(s.received||0)))}}</td></template><td v-else colspan="5" class="bi-muted bi-wait">Chưa chốt số đối soát</td><td><span class="st" :class="STATUS[s.status][1]">{{STATUS[s.status][0]}}</span></td><td><button v-if="s.status==='draft'" class="del" type="button" :aria-label="`Xóa biên bản ${s.partner}`" @click.stop="remove(s)"><Trash2 :size="14"/></button></td></tr><tr v-if="!shownStatements.length"><td colspan="11" class="v-empty">Không có biên bản khớp bộ lọc.</td></tr></tbody></table></div><BiPager v-model:page="listPage" v-model:size="listSize" :total="filteredStatements.length" label="biên bản"/></template>
+   <template v-else><div class="v-scroll"><table class="v-table v-table--sticky">
+<thead><tr><th v-for="c in listCols.shown" :key="c.key" :class="c.cls">{{c.label}}</th><th/></tr></thead>
+<tbody>
+<tr v-for="s in shownStatements" :key="s.id" class="row-click" tabindex="0" @click="openDocument(s.id)" @keydown.enter="openDocument(s.id)"><template v-for="c in listCols.shown" :key="c.key">
+<td v-if="c.key==='period'">{{monthLabel(s.period)}}</td>
+<td v-else-if="c.key==='partner'"><b>{{s.partner}}</b><small class="bi-muted bi-docno">{{[s.statement_no,s.invoice_kind==='tncn'?'Cá nhân · Không VAT, trừ TNCN':(s.invoice_no?'HĐ '+s.invoice_no:'Có xuất VAT · chưa có số HĐ')].filter(Boolean).join(' · ')}}</small><small v-if="s.status==='draft'&&s.needs_refresh" class="bi-changed">Có thay đổi nguồn</small></td>
+<td v-else-if="c.key==='cases'" class="n">{{s.cases}}</td>
+<td v-else-if="c.key==='our_amount'" class="n">{{full(s.our_amount)}}</td>
+<td v-else-if="c.key==='partner_amount'&&s.partner_amount==null" class="n bi-muted bi-wait">Chưa chốt</td>
+<td v-else-if="['diff','tax_base','received','left'].includes(c.key)&&s.partner_amount==null" class="n bi-muted">—</td>
+<td v-else-if="c.key==='partner_amount'" class="n"><b>{{full(s.partner_amount??0)}}</b></td>
+<td v-else-if="c.key==='diff'" class="n" :class="{warn:s.partner_amount!==s.our_amount}">{{signed((s.partner_amount??0)-s.our_amount)}}</td>
+<td v-else-if="c.key==='tax_base'" class="n">{{full(s.tax_base??0)}}</td>
+<td v-else-if="c.key==='received'" class="n">{{full(s.received||0)}}</td>
+<td v-else-if="c.key==='left'" class="n" :class="{warn:(s.tax_base??0)>(s.received||0)}">{{full(Math.max(0,(s.tax_base??0)-(s.received||0)))}}</td>
+<td v-else-if="c.key==='status'"><span class="st" :class="STATUS[s.status][1]">{{STATUS[s.status][0]}}</span></td>
+</template><td><button v-if="s.status==='draft'" class="del" type="button" :aria-label="`Xóa biên bản ${s.partner}`" @click.stop="remove(s)"><Trash2 :size="14"/></button></td></tr>
+<tr v-if="!shownStatements.length"><td :colspan="listCols.colspan(1)" class="v-empty">Không có biên bản khớp bộ lọc.</td></tr>
+</tbody></table></div><BiPager v-model:page="listPage" v-model:size="listSize" :total="filteredStatements.length" label="biên bản"/></template>
   </section>
-  <section v-else-if="cur" class="v bi-statement-document">
-   <header class="bi-doc-head"><div><button type="button" class="link-btn" @click="closeDocument"><ArrowLeft :size="14"/>Danh sách biên bản</button><h2>{{cur.partner}} <span class="bi-muted">/ {{monthLabel(cur.period)}}</span></h2><span class="st" :class="STATUS[cur.status][1]">{{STATUS[cur.status][0]}}</span><span v-if="draft.dirty.value" class="bi-dirty">Chưa lưu thay đổi</span></div><div class="frm-inline"><button v-if="cur.status==='draft'" type="button" class="ghost-btn" :disabled="busy" @click="refreshCases"><RefreshCw :size="14"/>Cập nhật case trong kỳ</button><button type="button" class="link-btn" :disabled="items.isFetching.value||draft.dirty.value||remoteChanged" :title="draft.dirty.value?'Lưu thay đổi trước khi xuất':''" @click="exportItems"><Download :size="14"/>Xuất tất cả case đã lọc</button></div></header>
+  <!-- Chi tiết biên bản: popup rộng (owner, 2026-11-03: bấm xem thì hiện popup cho gọn, danh sách vẫn ở nền) -->
+  <BiDialog v-if="openId&&cur" wide :title="`${cur.partner} / ${monthLabel(cur.period)}`" @close="closeDocument">
+  <div class="bi-statement-document">
+   <div class="frm-inline" style="margin-bottom:8px"><span class="st" :class="STATUS[cur.status][1]">{{STATUS[cur.status][0]}}</span><span v-if="draft.dirty.value" class="bi-dirty">Chưa lưu thay đổi</span><button v-if="cur.status==='draft'" type="button" class="ghost-btn" :disabled="busy" @click="refreshCases"><RefreshCw :size="14"/>Cập nhật case trong kỳ</button><button type="button" class="link-btn" :disabled="items.isFetching.value||draft.dirty.value||remoteChanged" :title="draft.dirty.value?'Lưu thay đổi trước khi xuất':''" @click="exportItems"><Download :size="14"/>Xuất tất cả case đã lọc</button></div>
    <p v-if="remoteChanged" class="bi-notice is-warning" role="alert">Biên bản đã thay đổi ở phiên khác. Nội dung bạn đang nhập vẫn được giữ.<button type="button" class="link-btn" @click="reloadDocument">Nạp bản mới</button></p>
    <p v-if="cur.status==='draft'&&cur.needs_refresh" class="bi-notice is-warning">Biên bản đang giữ {{cur.cases}} case; dữ liệu nguồn hiện có {{cur.current_cases}} case với {{full(cur.current_amount||0)}} đ trước VAT. Bấm “Cập nhật case trong kỳ” để cập nhật bản nháp.</p>
    <div class="bi-document-totals"><article><span>Case trong biên bản</span><b>{{cur.cases}}</b></article><article><span>Hệ thống ghi nhận</span><b>{{full(cur.our_amount)}} đ</b><small>Tổng các case, trước VAT</small></article><article><span>Đối soát chốt</span><b>{{confirmed==null?'Chưa chốt':full(confirmed)+' đ'}}</b><small v-if="confirmed!=null" :class="{warn:diff!==0}">Chênh lệch {{signed(diff)}} đ</small></article><article><span>VAT{{draft.dirty.value?' (đang soạn)':''}}</span><b>{{money(preview.vat)}}{{preview.waiting||preview.error?'':' đ'}}</b><small>{{vatLabel}}</small></article><article><span>Thực nhận sau VAT</span><b>{{money(preview.base)}}{{preview.waiting||preview.error?'':' đ'}}</b><small v-if="!preview.waiting&&!preview.error">Tổng gồm VAT {{full(preview.total)}} đ</small></article><article><span>Đã nhận</span><b>{{full(cur.received||0)}} đ</b><small v-if="cur.tax_base!=null" :class="{warn:openLeft>0}">Còn phải nhận {{full(openLeft)}} đ</small></article></div>
    <nav class="bi-document-tabs" aria-label="Nội dung biên bản"><button type="button" :class="{'is-on':tab==='cases'}" @click="tab='cases'">Danh sách case <small>{{cur.cases}}</small></button><button type="button" :class="{'is-on':tab==='invoice'}" @click="tab='invoice'">Xác nhận & VAT</button><button type="button" :class="{'is-on':tab==='adjust'}" @click="tab='adjust'">Ngoại lệ & điều chỉnh <small>{{detail?.adjustments?.length||0}}</small></button><button type="button" :class="{'is-on':tab==='history'}" @click="tab='history'">Lịch sử xử lý</button><button type="button" :class="{'is-on':tab==='moves'}" @click="tab='moves'">Lịch sử chuyển kỳ <small>{{detail?.moves?.length||0}}</small></button><button type="button" :class="{'is-on':tab==='files'}" @click="tab='files'">Chứng từ <small>{{cur.files?.length||0}}</small></button></nav>
    <template v-if="tab==='cases'">
-    <div class="bi-document-filters"><input v-model="search" type="search" aria-label="Tìm case biên bản" placeholder="Tìm mã đơn hoặc tên Publisher"/><BiSelect v-model="campaign" label="Chiến dịch trong biên bản" placeholder="Mọi chiến dịch" clearable :options="Object.keys(detail?.campaigns||{}).map(code=>({value:code,label:code}))"/><BiSelect v-model="publisherFilter" label="Tình trạng gán Publisher" placeholder="Tất cả Publisher" clearable :options="[{value:'assigned',label:'Đã gán Publisher'},{value:'unassigned',label:'Chưa gán Publisher'}]"/><span class="bi-muted">{{detail?.total||0}} kết quả</span></div>
+    <div class="bi-document-filters"><input v-model="search" type="search" aria-label="Tìm case biên bản" placeholder="Tìm mã đơn hoặc tên Publisher"/><BiSelect v-model="campaign" label="Chiến dịch trong biên bản" placeholder="Mọi chiến dịch" clearable :options="Object.keys(detail?.campaigns||{}).map(code=>({value:code,label:code}))"/><BiSelect v-model="publisherFilter" label="Tình trạng gán Publisher" placeholder="Tất cả Publisher" clearable :options="[{value:'assigned',label:'Đã gán Publisher'},{value:'unassigned',label:'Chưa gán Publisher'}]"/><span class="bi-muted">{{detail?.total||0}} kết quả</span><BiColumns :cols="caseCols"/></div>
     <BiAssignPublisher v-if="detail?.can_assign" :ids="picked" :cases="pickedCases" @assigned="picked=[]"/>
     <BiSkeleton v-if="items.isPending.value" /><p v-else-if="items.isError.value" role="alert" class="bi-notice is-error">{{(items.error.value as Error).message}}</p>
-    <template v-else-if="detail"><div class="v-scroll bi-statement-cases"><table class="v-table v-table--sticky"><thead><tr><th v-if="detail.can_assign"><input type="checkbox" aria-label="Chọn mọi case trong trang" :checked="!!eligible.length&&eligible.every(id=>picked.includes(id))" @change="pickAll"/></th><th>Mã đơn</th><th>Chiến dịch</th><th>Publisher</th><th>Ngày đối soát</th><th>Ngày giải ngân</th><th class="n">Giá trị đơn</th><th class="n" title="Hoa hồng đối tác trả / giá trị đơn">Hệ số HH</th><th class="n">Hệ thống ghi nhận</th><th class="n">Chi thành viên</th><th class="n" title="Hoa hồng thành viên nhận / giá trị đơn (mọi người, mọi kỳ)">Tỷ lệ nhận</th><th class="n">Công ty giữ</th><th class="n">Đã nhận</th><th class="n">Còn lại</th><th/></tr></thead><tbody><tr v-for="i in detail.items" :key="i.conversion_id" class="row-click" :class="{'is-picked':caseOpen?.conversion_id===i.conversion_id}" @click="caseOpen=i"><td v-if="detail.can_assign" @click.stop><input v-model="picked" type="checkbox" :value="i.conversion_id" :aria-label="`Chọn case ${i.order}`"/></td><td>{{i.order}}<span v-if="i.move_note" class="bi-moved" :title="i.move_note">Ngoại lệ</span></td><td>{{i.campaign_code}}</td><td><span :class="{'bi-unassigned':!i.publisher_id}">{{i.sale_name||'Chưa gán Publisher'}}</span></td><td>{{day(i.approved_at)}}</td><td>{{i.disbursed_at?day(i.disbursed_at):'—'}}</td><td class="n">{{full(i.sale_amount)}}</td><td class="n">{{pctOf(i.owed,i.sale_amount)}}</td><td class="n">{{full(i.owed)}}</td><td class="n">{{full(i.member_amount||0)}}</td><td class="n">{{pctOf(i.member_amount||0,i.sale_amount)}}</td><td class="n" :class="{warn:i.owed-(i.member_amount||0)<0}">{{full(i.owed-(i.member_amount||0))}}</td><td class="n">{{full(i.paid)}}</td><td class="n">{{full(Math.max(i.owed-i.paid,0))}}</td><td><button v-if="cur.status==='draft'" type="button" class="link-btn" @click.stop="startMove(i)">Chuyển kỳ</button></td></tr><tr v-if="!detail.items.length"><td colspan="15" class="v-empty">Không có case khớp bộ lọc.</td></tr></tbody></table></div><BiPager v-model:page="page" v-model:size="size" :total="detail.total" label="case"/><p class="bi-muted bi-document-case-total">Tổng {{detail.total}} case đã lọc: hệ thống ghi nhận <b>{{full(detail.owed)}} đ</b> · đã nhận <b>{{full(detail.paid)}} đ</b> · còn lại <b>{{full(Math.max(detail.owed-detail.paid,0))}} đ</b>.</p></template>
+    <template v-else-if="detail"><div class="v-scroll bi-statement-cases"><table class="v-table v-table--sticky">
+<thead><tr><th v-if="detail.can_assign"><input type="checkbox" aria-label="Chọn mọi case trong trang" :checked="!!eligible.length&&eligible.every(id=>picked.includes(id))" @change="pickAll"/></th><th v-for="c in caseCols.shown" :key="c.key" :class="c.cls" :title="caseTitles[c.key]">{{c.label}}</th><th/></tr></thead>
+<tbody>
+<tr v-for="i in detail.items" :key="i.conversion_id" class="row-click" :class="{'is-picked':caseOpen?.conversion_id===i.conversion_id}" @click="caseOpen=i"><td v-if="detail.can_assign" @click.stop><input v-model="picked" type="checkbox" :value="i.conversion_id" :aria-label="`Chọn case ${i.order}`"/></td><template v-for="c in caseCols.shown" :key="c.key">
+<td v-if="c.key==='order'">{{i.order}}<span v-if="i.move_note" class="bi-moved" :title="i.move_note">Ngoại lệ</span></td>
+<td v-else-if="c.key==='campaign'">{{i.campaign_code}}</td>
+<td v-else-if="c.key==='publisher'"><span :class="{'bi-unassigned':!i.publisher_id}">{{i.sale_name||'Chưa gán Publisher'}}</span></td>
+<td v-else-if="c.key==='approved_at'">{{day(i.approved_at)}}</td>
+<td v-else-if="c.key==='disbursed_at'">{{i.disbursed_at?day(i.disbursed_at):'—'}}</td>
+<td v-else-if="c.key==='sale_amount'" class="n">{{full(i.sale_amount)}}</td>
+<td v-else-if="c.key==='rate'" class="n">{{pctOf(i.owed,i.sale_amount)}}</td>
+<td v-else-if="c.key==='owed'" class="n">{{full(i.owed)}}</td>
+<td v-else-if="c.key==='member_amount'" class="n">{{full(i.member_amount||0)}}</td>
+<td v-else-if="c.key==='member_rate'" class="n">{{pctOf(i.member_amount||0,i.sale_amount)}}</td>
+<td v-else-if="c.key==='kept'" class="n" :class="{warn:i.owed-(i.member_amount||0)<0}">{{full(i.owed-(i.member_amount||0))}}</td>
+<td v-else-if="c.key==='paid'" class="n">{{full(i.paid)}}</td>
+<td v-else-if="c.key==='left'" class="n">{{full(Math.max(i.owed-i.paid,0))}}</td>
+</template><td><button v-if="cur.status==='draft'" type="button" class="link-btn" @click.stop="startMove(i)">Chuyển kỳ</button></td></tr>
+<tr v-if="!detail.items.length"><td :colspan="caseCols.colspan(detail.can_assign?2:1)" class="v-empty">Không có case khớp bộ lọc.</td></tr>
+</tbody></table></div><BiPager v-model:page="page" v-model:size="size" :total="detail.total" label="case"/><p class="bi-muted bi-document-case-total">Tổng {{detail.total}} case đã lọc: hệ thống ghi nhận <b>{{full(detail.owed)}} đ</b> · đã nhận <b>{{full(detail.paid)}} đ</b> · còn lại <b>{{full(Math.max(detail.owed-detail.paid,0))}} đ</b>.</p></template>
    </template>
    <template v-else-if="tab==='invoice'"><p v-if="preview.error" class="bi-notice is-error" role="alert">{{preview.error}}</p><fieldset :disabled="busy||cur.status==='locked'" class="frm bi-invoice-form"><label>Hệ thống ghi nhận (trước VAT)<input :value="full(cur.our_amount)" disabled/></label><label>Số tiền đối soát chốt *<input v-model="edit.partner_amount" v-money inputmode="numeric" placeholder="Số tiền hai bên chốt trong biên bản"/></label><label>Chênh lệch (chốt − hệ thống)<input :value="preview.waiting||preview.error?'—':full(diff)" disabled :class="{warn:diff!==0}"/></label><label>Hóa đơn *<BiSelect v-model="edit.invoice_kind" label="Hóa đơn" :disabled="cur.status==='locked'" :options="INVOICE_KINDS"/></label><label v-if="edit.invoice_kind==='vat'">Số hóa đơn *<input v-model="edit.invoice_no" maxlength="60" placeholder="Bắt buộc khi có xuất VAT"/></label><label v-if="edit.invoice_kind==='vat'">Ngày hóa đơn<input v-model="edit.invoice_date" type="date"/></label><label>Cách tính VAT<BiSelect v-model="edit.vat_mode" label="Cách tính VAT" :disabled="cur.status==='locked'" :options="[{value:'none',label:'Không tính VAT'},{value:'exclusive',label:'Số tiền chưa bao gồm VAT (+ VAT = tổng số tiền)'},{value:'inclusive',label:'Số tiền đã bao gồm VAT (tách thuế VAT ra)'}]"/></label><label>Thuế suất VAT<BiSelect v-model="edit.vat_pick" label="Thuế suất VAT" :disabled="cur.status==='locked'||edit.vat_mode==='none'" :options="[...VAT_RATES.map(r=>({value:r,label:r+'%'})),{value:'other',label:'Tự nhập'}]"/></label><label>Thuế suất tự nhập (%)<input v-model="edit.vat_rate" inputmode="decimal" :disabled="edit.vat_mode==='none'||edit.vat_pick!=='other'"/></label><label>Tiền trước VAT<input :value="money(preview.base)" disabled/></label><label>Tiền thuế GTGT<input :value="money(preview.vat)" disabled/></label><label>Tổng tiền thanh toán (gồm VAT)<input :value="money(preview.total)" disabled/></label><label>Thực nhận sau VAT<input :value="money(preview.base)" disabled/></label><label>Số biên bản đối soát<input v-model="edit.statement_no" maxlength="60" placeholder="VD: BB-AT-08/2026"/></label><label class="wide">Giải trình chênh lệch<input v-model="edit.diff_note" maxlength="1000" placeholder="Bắt buộc nếu số đối soát chốt khác số hệ thống ghi nhận"/></label></fieldset><p class="bi-muted">Hóa đơn chỉ để biết khoản này ký công ty (Có xuất VAT, bắt buộc số hóa đơn) hay cá nhân (Không VAT, trừ TNCN); cách tính thuế như nhau. VAT, tổng tiền và thực nhận tính trên số đối soát chốt (hệ thống không đúng 100%). Xóa số chốt để trả về chưa chốt. Thay đổi chỉ được lưu khi bấm Lưu thay đổi.</p></template>
    <template v-else-if="tab==='history'">
@@ -211,7 +260,20 @@ async function exportItems(){
    </template>
    <template v-else-if="tab==='moves'">
     <p class="bi-muted">Các lần chuyển case vào / ra khỏi kỳ {{monthLabel(cur.period)}}. Muốn chuyển kỳ, vào tab Ngoại lệ & điều chỉnh hoặc bấm Chuyển kỳ ở dòng case.</p>
-     <table class="v-table"><thead><tr><th>Thời gian</th><th>Mã đơn</th><th>Từ kỳ</th><th>Sang kỳ</th><th>Lý do</th><th>Người chuyển</th><th/></tr></thead><tbody><tr v-for="m in movesShown" :key="m.id" :class="{'bi-undone':m.undone_at}"><td>{{new Date(m.created_at).toLocaleString('vi-VN')}}</td><td>{{m.order}}</td><td>{{monthLabel(m.from_period)}}</td><td>{{monthLabel(m.to_period)}}</td><td>{{m.note}}</td><td>{{m.by||'—'}}</td><td><span v-if="m.undone_at" class="bi-muted">Đã hoàn tác {{new Date(m.undone_at).toLocaleDateString('vi-VN')}}</span><button v-else-if="m.latest" type="button" class="link-btn" :disabled="busy" @click="undoMove(m)">Hoàn tác</button></td></tr><tr v-if="!(detail?.moves||[]).length"><td colspan="7" class="v-empty">Chưa chuyển kỳ case nào vào / ra khỏi kỳ này.</td></tr></tbody></table>
+     <div class="bi-cols-bar"><BiColumns :cols="moveCols"/></div>
+     <table class="v-table">
+<thead><tr><th v-for="c in moveCols.shown" :key="c.key" :class="c.cls">{{c.label}}</th><th/></tr></thead>
+<tbody>
+<tr v-for="m in movesShown" :key="m.id" :class="{'bi-undone':m.undone_at}"><template v-for="c in moveCols.shown" :key="c.key">
+<td v-if="c.key==='created_at'">{{new Date(m.created_at).toLocaleString('vi-VN')}}</td>
+<td v-else-if="c.key==='order'">{{m.order}}</td>
+<td v-else-if="c.key==='from_period'">{{monthLabel(m.from_period)}}</td>
+<td v-else-if="c.key==='to_period'">{{monthLabel(m.to_period)}}</td>
+<td v-else-if="c.key==='note'">{{m.note}}</td>
+<td v-else-if="c.key==='by'">{{m.by||'—'}}</td>
+</template><td><span v-if="m.undone_at" class="bi-muted">Đã hoàn tác {{new Date(m.undone_at).toLocaleDateString('vi-VN')}}</span><button v-else-if="m.latest" type="button" class="link-btn" :disabled="busy" @click="undoMove(m)">Hoàn tác</button></td></tr>
+<tr v-if="!(detail?.moves||[]).length"><td :colspan="moveCols.colspan(1)" class="v-empty">Chưa chuyển kỳ case nào vào / ra khỏi kỳ này.</td></tr>
+</tbody></table>
     <BiPager v-model:page="movesPage" v-model:size="movesSize" :total="(detail?.moves||[]).length" label="lần chuyển"/>
    </template>
    <template v-else-if="tab==='adjust'">
@@ -226,13 +288,32 @@ async function exportItems(){
       <div class="frm bi-create-frm"><label>Số tiền * (âm để trừ)<input v-model="adjust.amount" inputmode="numeric" placeholder="VD: -250.000 hoặc 120.000"/></label><label>Mã đơn (nếu có)<input v-model="adjust.order" placeholder="VD: AT-479925665"/></label><label class="wide">Lý do *<input v-model="adjust.note" maxlength="500" placeholder="VD: giải ngân sai số tiền case AT-479925665"/></label></div>
       <template #actions><button type="button" class="ghost-btn" :disabled="busy" @click="adjusting=false">Hủy</button><button type="button" class="pay-btn" :disabled="busy||!adjust.amount.trim()||!adjust.note.trim()" @click="doAdjust">Thêm điều chỉnh</button></template>
      </BiDialog>
-     <table class="v-table"><thead><tr><th>Ngày</th><th>Mã đơn</th><th>Lý do</th><th class="n">Số tiền</th><th/></tr></thead><tbody><tr v-for="a in detail?.adjustments||[]" :key="a.id"><td>{{day(a.created_at)}}</td><td>{{a.order||'—'}}</td><td>{{a.note}}</td><td class="n" :class="{warn:a.amount<0}">{{a.amount>0?'+':''}}{{full(a.amount)}}</td><td><button v-if="cur.status!=='confirmed'&&cur.status!=='locked'" type="button" class="del" :aria-label="`Bỏ điều chỉnh ${a.note}`" @click="dropAdjust(a)"><Trash2 :size="14"/></button></td></tr><tr v-if="!(detail?.adjustments||[]).length"><td colspan="5" class="v-empty">Chưa có dòng điều chỉnh.</td></tr></tbody><tfoot v-if="(detail?.adjustments||[]).length"><tr><td colspan="3">Tổng điều chỉnh (đã tính vào Phải thu theo hệ thống)</td><td class="n">{{full((detail?.adjustments||[]).reduce((n,a)=>n+a.amount,0))}}</td><td/></tr></tfoot></table>
+     <div class="bi-cols-bar"><BiColumns :cols="adjCols"/></div>
+     <table class="v-table">
+<thead><tr><th v-for="c in adjCols.shown" :key="c.key" :class="c.cls">{{c.label}}</th><th/></tr></thead>
+<tbody>
+<tr v-for="a in detail?.adjustments||[]" :key="a.id"><template v-for="c in adjCols.shown" :key="c.key">
+<td v-if="c.key==='created_at'">{{day(a.created_at)}}</td>
+<td v-else-if="c.key==='order'">{{a.order||'—'}}</td>
+<td v-else-if="c.key==='note'">{{a.note}}</td>
+<td v-else-if="c.key==='amount'" class="n" :class="{warn:a.amount<0}">{{a.amount>0?'+':''}}{{full(a.amount)}}</td>
+</template><td><button v-if="cur.status!=='confirmed'&&cur.status!=='locked'" type="button" class="del" :aria-label="`Bỏ điều chỉnh ${a.note}`" @click="dropAdjust(a)"><Trash2 :size="14"/></button></td></tr>
+<tr v-if="!(detail?.adjustments||[]).length"><td :colspan="adjCols.colspan(1)" class="v-empty">Chưa có dòng điều chỉnh.</td></tr>
+</tbody>
+<tfoot v-if="(detail?.adjustments||[]).length"><tr><template v-for="c in adjCols.shown" :key="c.key">
+<td v-if="c.key==='amount'" class="n">{{full((detail?.adjustments||[]).reduce((n,a)=>n+a.amount,0))}}</td>
+<td v-else-if="c.key===adjLabelKey">Tổng điều chỉnh (đã tính vào Phải thu theo hệ thống)</td>
+<td v-else/>
+</template><td/></tr></tfoot></table>
     </section>
    </template>
    <div v-else class="bi-document-files"><a v-for="f in cur.files||[]" :key="f.id" :href="fileUrl(f.id)" target="_blank" rel="noopener"><Paperclip :size="16"/><span>{{f.name}}</span><small>{{Math.ceil(f.size/1024)}} KB</small></a><p v-if="!cur.files?.length" class="v-empty">Chưa có chứng từ đính kèm.</p><label class="add">+ Tải biên bản đã ký / hóa đơn<input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.docx" @change="attach"/></label></div>
    <footer class="bi-document-actions"><span class="bi-muted">{{cur.updated_at?'Cập nhật '+new Date(cur.updated_at).toLocaleString('vi-VN'):''}}</span><div><button v-if="cur.status!=='locked'" type="button" class="ghost-btn" :disabled="busy||!draft.dirty.value" @click="save()"><Save :size="14"/>Lưu thay đổi</button><button v-if="cur.status==='sent'" type="button" class="ghost-btn" :disabled="busy" @click="save('draft')">Về nháp</button><button v-if="cur.status==='confirmed'" type="button" class="ghost-btn" :disabled="busy" @click="save('sent')">Về đã gửi</button><button v-if="cur.status==='draft'" type="button" class="pay-btn" :disabled="busy" @click="save('sent')">Đã gửi đối tác</button><button v-if="cur.status==='sent'" type="button" class="pay-btn" :disabled="busy" @click="save('confirmed')">Đối tác xác nhận</button><button v-if="cur.status==='confirmed'" type="button" class="pay-btn" :disabled="busy" @click="save('locked')">Chốt biên bản</button><button v-if="cur.status==='locked'" type="button" class="ghost-btn" :disabled="busy" @click="unlock">Mở chốt</button><button v-if="(cur.status==='confirmed'||cur.status==='locked')&&openLeft>0" type="button" class="pay-btn" :disabled="busy||draft.dirty.value" :title="draft.dirty.value?'Lưu thay đổi trước':''" @click="receive">Ghi nhận tiền về</button></div></footer>
-  </section>
-  <BiSkeleton v-else-if="statements.isPending.value" /><p v-else class="bi-notice is-error" role="alert">{{statements.isError.value?(statements.error.value as Error).message:'Biên bản không còn trong danh sách.'}}<button type="button" class="link-btn" @click="closeDocument">Về danh sách</button></p>
+  </div>
+  </BiDialog>
+  <BiDialog v-if="openId&&!cur" title="Biên bản đối soát" @close="closeDocument">
+   <BiSkeleton v-if="statements.isPending.value" /><p v-else class="bi-notice is-error" role="alert">{{statements.isError.value?(statements.error.value as Error).message:'Biên bản không còn trong danh sách.'}}<button type="button" class="link-btn" @click="closeDocument">Về danh sách</button></p>
+  </BiDialog>
  </div>
 <BiDialog v-if="rcv.open&&cur" :title="`Ghi nhận tiền về: ${cur.partner} kỳ ${monthLabel(cur.period)}`" sub="Ghi khoản đối tác đã chuyển cho biên bản này. Đã nhận của biên bản = tổng các khoản ghi ở đây." :busy="busy" @close="rcv.open=false">
    <p class="rcv-sum"><span>Số tiền sẽ ghi nhận</span><b>{{full(receiveNow.total)}} đ</b></p>

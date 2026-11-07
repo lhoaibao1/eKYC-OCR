@@ -44,6 +44,11 @@ func (s *Server) ensureMemberStatements(ctx context.Context) {
   statement_id uuid NOT NULL REFERENCES member_statements(id) ON DELETE CASCADE,
   conversion_id uuid NOT NULL REFERENCES conversions(id) ON DELETE CASCADE,
   amount bigint NOT NULL, kind text NOT NULL DEFAULT 'own', PRIMARY KEY (statement_id, conversion_id, kind))`,
+		// Chốt → Lệnh chi (owner, 2026-11-03: "đâu nhất thiết phải gửi mail mới được chốt và chuyển qua đánh lệnh đi tiền"):
+		// a locked statement goes straight onto a payment order (payment_orders.go); when the order is paid, this marks it.
+		`ALTER TABLE member_statements ADD COLUMN IF NOT EXISTS paid_at timestamptz`,
+		`ALTER TABLE member_statements ADD COLUMN IF NOT EXISTS paid_order uuid`,
+		`ALTER TABLE member_statements ADD COLUMN IF NOT EXISTS paid_ref text NOT NULL DEFAULT ''`,
 		`ALTER TABLE member_statement_items ADD COLUMN IF NOT EXISTS part1 bigint NOT NULL DEFAULT 0`,
 		`ALTER TABLE member_statement_items ADD COLUMN IF NOT EXISTS part2 bigint NOT NULL DEFAULT 0`,
 		`ALTER TABLE member_statement_items ADD COLUMN IF NOT EXISTS due1 date`,
@@ -206,7 +211,9 @@ type memberStatementRow struct {
 	SentAt    *time.Time `json:"sent_at"`
 	SentTo    string     `json:"sent_to"`
 	SendCount int        `json:"send_count"`
-	Changed   bool       `json:"changed"` // a draft whose cases no longer match the source
+	PaidAt    *time.Time `json:"paid_at"`  // the payment order it was on has been paid
+	OnOrder   bool       `json:"on_order"` // on a payment order that is not finished
+	Changed   bool       `json:"changed"`  // a draft whose cases no longer match the source
 }
 
 // GET /finance/member-statements?period=YYYY-MM — every member with commission that month, with their statement.
@@ -288,9 +295,10 @@ func (s *Server) listMemberStatementDocs(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	ctx := r.Context()
-	s.ensureMemberStatements(ctx)
+	s.ensureOrderStatements(ctx)
 	tenant := s.tenantOf(r)
-	rows, err := s.pool.Query(ctx, `SELECT ms.id, ms.publisher_id, p.name, p.email, ms.period, ms.status, ms.cases, ms.gross, ms.tax_bps, ms.tax, ms.net, ms.note, ms.locked_at, ms.sent_at, ms.sent_to, ms.send_count
+	rows, err := s.pool.Query(ctx, `SELECT ms.id, ms.publisher_id, p.name, p.email, ms.period, ms.status, ms.cases, ms.gross, ms.tax_bps, ms.tax, ms.net, ms.note, ms.locked_at, ms.sent_at, ms.sent_to, ms.send_count, ms.paid_at,
+  EXISTS (SELECT 1 FROM payment_order_statement_lines l WHERE l.statement_id = ms.id AND l.open)
 FROM member_statements ms JOIN publishers p ON p.id = ms.publisher_id WHERE ms.tenant_id = $1 ORDER BY ms.period DESC, p.name`, tenant)
 	if err != nil {
 		writeInternal(w, r, err)
@@ -306,7 +314,7 @@ FROM member_statements ms JOIN publishers p ON p.id = ms.publisher_id WHERE ms.t
 	for rows.Next() {
 		var d doc
 		var id uuid.UUID
-		if err := rows.Scan(&id, &d.Publisher, &d.Name, &d.Email, &d.Period, &d.Status, &d.Cases, &d.Gross, &d.TaxBps, &d.Tax, &d.Net, &d.Note, &d.LockedAt, &d.SentAt, &d.SentTo, &d.SendCount); err != nil {
+		if err := rows.Scan(&id, &d.Publisher, &d.Name, &d.Email, &d.Period, &d.Status, &d.Cases, &d.Gross, &d.TaxBps, &d.Tax, &d.Net, &d.Note, &d.LockedAt, &d.SentAt, &d.SentTo, &d.SendCount, &d.PaidAt, &d.OnOrder); err != nil {
 			writeInternal(w, r, err)
 			return
 		}
@@ -421,11 +429,13 @@ ON CONFLICT (statement_id, conversion_id, kind) DO UPDATE SET amount = member_st
 }
 
 func (s *Server) memberStatement(ctx context.Context, tenant, id uuid.UUID) (memberStatementRow, string, error) {
+	s.ensureOrderStatements(ctx)
 	var m memberStatementRow
 	var period string
-	err := s.pool.QueryRow(ctx, `SELECT ms.id, ms.publisher_id, p.name, p.email, ms.period, ms.status, ms.cases, ms.gross, ms.tax_bps, ms.tax, ms.net, ms.note, ms.locked_at, ms.sent_at, ms.sent_to, ms.send_count
+	err := s.pool.QueryRow(ctx, `SELECT ms.id, ms.publisher_id, p.name, p.email, ms.period, ms.status, ms.cases, ms.gross, ms.tax_bps, ms.tax, ms.net, ms.note, ms.locked_at, ms.sent_at, ms.sent_to, ms.send_count, ms.paid_at,
+  EXISTS (SELECT 1 FROM payment_order_statement_lines l WHERE l.statement_id = ms.id AND l.open)
 FROM member_statements ms JOIN publishers p ON p.id = ms.publisher_id WHERE ms.tenant_id = $1 AND ms.id = $2`, tenant, id).
-		Scan(&m.ID, &m.Publisher, &m.Name, &m.Email, &period, &m.Status, &m.Cases, &m.Gross, &m.TaxBps, &m.Tax, &m.Net, &m.Note, &m.LockedAt, &m.SentAt, &m.SentTo, &m.SendCount)
+		Scan(&m.ID, &m.Publisher, &m.Name, &m.Email, &period, &m.Status, &m.Cases, &m.Gross, &m.TaxBps, &m.Tax, &m.Net, &m.Note, &m.LockedAt, &m.SentAt, &m.SentTo, &m.SendCount, &m.PaidAt, &m.OnOrder)
 	return m, period, err
 }
 
@@ -640,6 +650,7 @@ func (s *Server) setMemberLock(w http.ResponseWriter, r *http.Request, lock bool
 		return
 	}
 	ctx := r.Context()
+	s.ensureOrderStatements(ctx)
 	tenant := s.tenantOf(r)
 	done := 0
 	for _, id := range body.IDs {
@@ -648,7 +659,30 @@ func (s *Server) setMemberLock(w http.ResponseWriter, r *http.Request, lock bool
 		if lock {
 			err = s.pool.QueryRow(ctx, `UPDATE member_statements SET status = 'locked', locked_at = now(), updated_at = now() WHERE tenant_id = $1 AND id = $2 AND status = 'draft' AND cases > 0 RETURNING net`, tenant, id).Scan(&net)
 		} else {
-			err = s.pool.QueryRow(ctx, `UPDATE member_statements SET status = 'draft', locked_at = NULL, updated_at = now() WHERE tenant_id = $1 AND id = $2 AND status = 'locked' RETURNING net`, tenant, id).Scan(&net)
+			// A statement on a payment order, or already paid, stays locked (its amount is what the order pays).
+			err = func() error {
+				tx, err := s.pool.Begin(ctx)
+				if err != nil {
+					return err
+				}
+				defer tx.Rollback(ctx)
+				var st string
+				var paid *time.Time
+				if err := tx.QueryRow(ctx, `SELECT status, paid_at FROM member_statements WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, tenant, id).Scan(&st, &paid); err != nil {
+					return err
+				}
+				var on bool
+				if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM payment_order_statement_lines WHERE statement_id = $1 AND open)`, id).Scan(&on); err != nil {
+					return err
+				}
+				if st != "locked" || paid != nil || on {
+					return pgx.ErrNoRows
+				}
+				if err := tx.QueryRow(ctx, `UPDATE member_statements SET status = 'draft', locked_at = NULL, updated_at = now() WHERE tenant_id = $1 AND id = $2 RETURNING net`, tenant, id).Scan(&net); err != nil {
+					return err
+				}
+				return tx.Commit(ctx)
+			}()
 		}
 		if err != nil {
 			continue

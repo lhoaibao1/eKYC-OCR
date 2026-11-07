@@ -200,7 +200,7 @@ func (s *Server) forgetMember(ctx context.Context, tenant, member, user uuid.UUI
 		`DELETE FROM kyc_request WHERE user_id = ?`, `DELETE FROM kyc_handoff WHERE user_id = ?`, `DELETE FROM kyc_session WHERE user_id = ?`,
 		`DELETE FROM kyc_challenge WHERE user_id = ?`, `DELETE FROM user_profiles WHERE user_id = ?`, `DELETE FROM user_api_keys WHERE user_id = ?`,
 		`DELETE FROM oauth_identity WHERE user_id = ?`, `DELETE FROM password_reset WHERE user_id = ?`, `DELETE FROM email_change WHERE user_id = ?`,
-		`DELETE FROM user_totp WHERE user_id = ?`, `DELETE FROM kyc_exempt WHERE user_id = ?`, `DELETE FROM user_ui_pref WHERE user_id = ?`, `DELETE FROM zalo_bot_link WHERE user_id = ?`, `DELETE FROM zalo_bot_code WHERE user_id = ?`, `DELETE FROM user_recovery WHERE user_id = ?`, `DELETE FROM login_ticket WHERE user_id = ?`,
+		`DELETE FROM user_totp WHERE user_id = ?`, `DELETE FROM kyc_exempt WHERE user_id = ?`, `DELETE FROM user_ui_pref WHERE user_id = ?`, `DELETE FROM user_table_columns WHERE user_id = ?`, `DELETE FROM zalo_bot_link WHERE user_id = ?`, `DELETE FROM zalo_bot_code WHERE user_id = ?`, `DELETE FROM user_recovery WHERE user_id = ?`, `DELETE FROM login_ticket WHERE user_id = ?`,
 	} {
 		_, _ = l.db.ExecContext(ctx, q, u)
 	}

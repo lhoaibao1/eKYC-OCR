@@ -117,7 +117,13 @@ func (s *Server) domainBases(r *http.Request) map[string]string {
 		}
 		return app
 	}
-	return map[string]string{"app": app, "link": base(c.Link), "postback": base(c.Postback), "endpoint": base(c.Endpoint)}
+	link := base(c.Link)
+	if UATMode && r.Host != "" {
+		// UAT carries Prod's domain settings (go.3rdvn.io.vn), so its links opened the Prod API and failed with
+		// "tracking link not found" (owner, 2026-11-06). UAT links use UAT's own address.
+		link = "https://" + r.Host
+	}
+	return map[string]string{"app": app, "link": link, "postback": base(c.Postback), "endpoint": base(c.Endpoint)}
 }
 
 // getDomains: GET /tenant/domain-config — every member gets the bases (the link page needs them); settings.manage

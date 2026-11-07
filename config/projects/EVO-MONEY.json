@@ -1,0 +1,152 @@
+{
+  "code": "EVO-MONEY",
+  "name": "EVO Money - Vay tiền mặt MAFC",
+  "partner": "dinos",
+  "document": "Dinos (Scaleo) — bảng macro postback anh gửi 2026-10-07 (backend/server/templates/dinos-postback.json); cấu hình cũ /opt/3rdvn-hub-demo/campaigns/ (mã NV ở sub_id1 / aff_param1)",
+  "note": "Đơn về bằng 2 đường: HUB tự kéo API báo cáo Dinos (Scaleo, ?api-key= của nhà Dinos) lọc theo offer 1450, và postback nếu Dinos cài. Mã NV ở sub_id1. Link gửi mã click vào aff_click_id.",
+  "report": "orders",
+  "postback": {
+    "fields": {
+      "click_id": "aff_click_id",
+      "external_order_id": "transaction_id",
+      "status": "conv_status",
+      "sale_amount": "amount",
+      "advertiser_payout": "payout"
+    },
+    "parameters": [
+      {
+        "name": "offer_id",
+        "macro": "{offer_id}"
+      },
+      {
+        "name": "offer_name",
+        "macro": "{offer_name}"
+      },
+      {
+        "name": "goal_id",
+        "macro": "{goal_id}"
+      },
+      {
+        "name": "sub_id1",
+        "macro": "{sub_id1}"
+      },
+      {
+        "name": "sub_id2",
+        "macro": "{sub_id2}"
+      },
+      {
+        "name": "sub_id3",
+        "macro": "{sub_id3}"
+      },
+      {
+        "name": "sub_id4",
+        "macro": "{sub_id4}"
+      },
+      {
+        "name": "sub_id5",
+        "macro": "{sub_id5}"
+      },
+      {
+        "name": "aff_param1",
+        "macro": "{aff_param1}"
+      },
+      {
+        "name": "aff_param2",
+        "macro": "{aff_param2}"
+      },
+      {
+        "name": "aff_param3",
+        "macro": "{aff_param3}"
+      },
+      {
+        "name": "adv_order_id",
+        "macro": "{adv_order_id}"
+      },
+      {
+        "name": "adv_user_id",
+        "macro": "{adv_user_id}"
+      },
+      {
+        "name": "device_type",
+        "macro": "{device_type}"
+      },
+      {
+        "name": "device_os",
+        "macro": "{device_os}"
+      },
+      {
+        "name": "geo_city",
+        "macro": "{geo_city}"
+      }
+    ]
+  },
+  "sync": {
+    "enabled": true,
+    "source": "json",
+    "merchant": "1450",
+    "member_sub": "sub_id1",
+    "click_sub": "aff_click_id",
+    "api": {
+      "endpoint": "/affiliate/reports/conversions",
+      "method": "POST",
+      "query": {
+        "lang": "vn",
+        "sortField": "added_timestamp",
+        "sortDirection": "desc",
+        "fieldsType": "object"
+      },
+      "page_param": "page",
+      "limit_param": "perPage",
+      "page_size": 100,
+      "body": {
+        "rangeFrom": "{since}",
+        "rangeTo": "{until}",
+        "columns": "insights,added_timestamp,changed_timestamp,conversion_status,transaction_id,public_notes,offer,goal,payout,amount,sub_id1,sub_id2,sub_id3,sub_id4,sub_id5,aff_click_id,aff_param1",
+        "filters": {
+          "offers": "{merchant}"
+        }
+      },
+      "rows_path": "info.transactions",
+      "order_field": "transaction_id",
+      "status_field": "conversion_status",
+      "payout_field": "payout",
+      "sale_field": "amount",
+      "sale_missing_zero": true,
+      "time_field": "added_timestamp",
+      "time_format": "local_vn"
+    },
+    "since": "2025-01-01",
+    "member_defaults": {
+      "NNF": "RD260076"
+    }
+  },
+  "statuses": {
+    "values": [
+      {
+        "value": "pending",
+        "label": "Pending"
+      },
+      {
+        "value": "approved",
+        "label": "Approved"
+      },
+      {
+        "value": "rejected",
+        "label": "Rejected"
+      },
+      {
+        "value": "trash",
+        "label": "Trash (rác)"
+      }
+    ]
+  },
+  "lead_fields": {
+    "sub_id": "sub_id1",
+    "partner_status": "conv_status",
+    "amount": "amount"
+  },
+  "approved_time": {
+    "field": "changed_timestamp",
+    "format": "local_vn"
+  }
+}

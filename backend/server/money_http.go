@@ -214,6 +214,14 @@ func (s *Server) ingestPostback(ctx context.Context, camp dbgen.GetCampaignByTok
 	money, bizMap := splitStatusMap(mapping.Status, s.statusBases(ctx, camp.TenantID))
 	mapping.Status = money
 	norm, nerr := integration.Normalize(payload, mapping)
+	// owner, 2026-11-04: Permate (pmrevo) may send the click / member macro unfilled ("{click_sub}", "{aff_sub}").
+	// Before, the whole order was refused ("click does not belong to this campaign" / invalid publisher); now such a
+	// value counts as empty, the member is looked up by sync.member_sub below, and the order is still recorded (with
+	// no member / click when none is found).
+	if nerr == nil {
+		norm.ClickID = clearUnfilledMacro(norm.ClickID)
+		norm.PublisherID = clearUnfilledMacro(norm.PublisherID)
+	}
 	// No click id: the member is found by the code in the project's member field (config file sync.member_sub,
 	// e.g. FE Credit agent_code "3RDVNRD260147"), the same way the API sync assigns orders.
 	if nerr == nil && norm.ClickID == "" && norm.PublisherID == "" {
@@ -356,11 +364,29 @@ func endPostbackTx(ctx context.Context, tx pgx.Tx) error {
 
 var macroValue = regexp.MustCompile(`^\{[A-Za-z0-9_]+\}$`)
 
+// macroInside: a partner macro anywhere in the value ("{click_uuid}_{event_id}").
+var macroInside = regexp.MustCompile(`\{[A-Za-z0-9_]+\}`)
+
+// clearUnfilledMacro: "" when the whole value is still a partner macro ("{click_sub}"), else the value unchanged.
+func clearUnfilledMacro(v string) string {
+	if macroValue.MatchString(strings.TrimSpace(v)) {
+		return ""
+	}
+	return v
+}
+
 // unfilledMacro: the order id or status still reads like a partner macro ("{transaction_id}"); "" when filled.
 func unfilledMacro(payload map[string]string, mapping integration.Mapping) string {
 	for _, key := range []string{"external_order_id", "status"} {
 		for _, field := range []string{key, mapping.Fields[key]} {
-			if v := strings.TrimSpace(payload[field]); field != "" && macroValue.MatchString(v) {
+			v := strings.TrimSpace(payload[field])
+			if field == "" || v == "" {
+				continue
+			}
+			// owner, 2026-11-04: Permate's test postback sends external_order_id "{click_uuid}_{event_id}" (two macros
+			// joined), which the whole-value check let through; with unfilled click / member macros now cleared it would
+			// be recorded as a junk pending order. The order id counts as unfilled when it holds any macro at all.
+			if macroValue.MatchString(v) || (key == "external_order_id" && macroInside.MatchString(v)) {
 				return v
 			}
 		}

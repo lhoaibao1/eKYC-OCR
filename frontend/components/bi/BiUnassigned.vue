@@ -4,6 +4,8 @@ import BiAssignPublisher from './BiAssignPublisher.vue'
 import BiSelect from './BiSelect.vue'
 import BiSkeleton from './BiSkeleton.vue'
 import BiCaseDetail from './BiCaseDetail.vue'
+import BiColumns from './BiColumns.vue'
+import { useMyColumns } from '~/composables/useMyColumns'
 import { full, day } from '~/lib/bi'
 
 // Gán Publisher (owner, 2026-11-01: "gán đơn cho Publisher là hiển thị hết case lên luôn chứ, rồi t muốn gán cho ai
@@ -20,6 +22,16 @@ watch(rows, list => { page.value = Math.min(page.value, Math.max(1, Math.ceil(li
 function pickAll() { picked.value = visible.value.every(r => picked.value.includes(r.id)) ? picked.value.filter(id => !visible.value.some(r => r.id === id)) : [...new Set([...picked.value, ...visible.value.map(r => r.id)])] }
 const unassigned = computed(() => (data.value?.rows || []).filter(r => !r.sale_id).length)
 const openRow = ref<any>(null)
+// Columns each person picks for themselves (owner, 2026-11-07: "làm tất cả các modules"); the checkbox stays fixed.
+const uaCols = useMyColumns('ds.unassigned', [
+  { key: 'order', label: 'Mã case', required: true },
+  { key: 'sale', label: 'Publisher hiện tại' },
+  { key: 'project', label: 'Dự án' },
+  { key: 'campaign', label: 'Chiến dịch' },
+  { key: 'approved_at', label: 'Ngày đối soát' },
+  { key: 'sale_amount', label: 'Giá trị đơn', cls: 'n' },
+  { key: 'partner_owed', label: 'Đối tác phải trả', cls: 'n' },
+])
 </script>
 
 <template>
@@ -31,6 +43,7 @@ const openRow = ref<any>(null)
           <input v-model="search" type="search" class="ua-search" aria-label="Tìm case" placeholder="Tìm mã đơn, dự án, Publisher" />
           <BiSelect v-model="state" label="Tình trạng gán" clearable placeholder="Mọi case" :options="STATES" />
           <BiSelect v-model="campaign" label="Chiến dịch" clearable placeholder="Mọi chiến dịch" :options="(data?.campaigns || []).map(c => ({ value: c.code, label: `${c.code} — ${c.name}` }))" />
+          <BiColumns :cols="uaCols" />
         </div>
       </header>
       <BiAssignPublisher :ids="picked" :cases="pickedCases" @assigned="picked = []" />
@@ -38,14 +51,21 @@ const openRow = ref<any>(null)
       <BiSkeleton v-else-if="query.isPending.value" kind="table" />
       <div v-else class="v-scroll v-scroll--tall">
         <table class="v-table v-table--sticky">
-          <thead><tr><th><input type="checkbox" aria-label="Chọn mọi case trong trang" :checked="!!visible.length && visible.every(r => picked.includes(r.id))" @change="pickAll" /></th><th>Mã case</th><th>Publisher hiện tại</th><th>Dự án</th><th>Chiến dịch</th><th>Ngày đối soát</th><th class="n">Giá trị đơn</th><th class="n">Đối tác phải trả</th></tr></thead>
+          <thead><tr><th><input type="checkbox" aria-label="Chọn mọi case trong trang" :checked="!!visible.length && visible.every(r => picked.includes(r.id))" @change="pickAll" /></th><th v-for="c in uaCols.shown" :key="c.key" :class="c.cls">{{ c.label }}</th></tr></thead>
           <tbody>
             <tr v-for="r in visible" :key="r.id" class="row-click" :class="{ 'is-picked': openRow?.id === r.id }" @click="openRow = r">
               <td @click.stop><input v-model="picked" type="checkbox" :value="r.id" :aria-label="`Chọn case ${r.order}`" /></td>
-              <td>{{ r.order }}</td><td><span v-if="r.sale_id">{{ r.sale_name }}</span><span v-else class="bi-unassigned">Chưa gán</span></td>
-              <td>{{ r.project_name }}</td><td>{{ r.campaign_code }}</td><td>{{ day(r.approved_at) }}</td><td class="n">{{ full(r.sale_amount) }}</td><td class="n">{{ full(r.partner_owed || 0) }}</td>
+              <template v-for="c in uaCols.shown" :key="c.key">
+                <td v-if="c.key === 'order'">{{ r.order }}</td>
+                <td v-else-if="c.key === 'sale'"><span v-if="r.sale_id">{{ r.sale_name }}</span><span v-else class="bi-unassigned">Chưa gán</span></td>
+                <td v-else-if="c.key === 'project'">{{ r.project_name }}</td>
+                <td v-else-if="c.key === 'campaign'">{{ r.campaign_code }}</td>
+                <td v-else-if="c.key === 'approved_at'">{{ day(r.approved_at) }}</td>
+                <td v-else-if="c.key === 'sale_amount'" class="n">{{ full(r.sale_amount) }}</td>
+                <td v-else-if="c.key === 'partner_owed'" class="n">{{ full(r.partner_owed || 0) }}</td>
+              </template>
             </tr>
-            <tr v-if="!visible.length"><td colspan="8" class="v-empty">Không có case khớp bộ lọc.</td></tr>
+            <tr v-if="!visible.length"><td :colspan="uaCols.colspan(1)" class="v-empty">Không có case khớp bộ lọc.</td></tr>
           </tbody>
         </table>
       </div>

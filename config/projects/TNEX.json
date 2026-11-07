@@ -1,55 +1,118 @@
 {
   "code": "TNEX",
-  "name": "Tnex",
-  "partner": "ecomobi",
-  "document": "Ecomobi (ECO) API v3 — List Conversions (GET api.ecotrackings.com/api/v3/conversions?token_private=…), ảnh tài liệu anh gửi 2026-10-13",
-  "note": "Ecomobi chỉ có pending / approved / rejected; đơn pending đã có giá trị giải ngân (sale_amount > 0) là thành công chưa hậu kiểm → Đã giải ngân (value_status, 24/10). Đơn về bằng HUB tự kéo API ECO (?token_private= của nhà ECOMOBI), lọc advertiser_id tnex.vn. Link gắn sub1 = mã NV, sub2 = mã click, sub3 = mã thành viên. ECO chỉ cho tra 365 ngày gần nhất.",
+  "name": "TNEX LANDING",
+  "partner": "accesstrade",
+  "document": "ACCESSTRADE — API giao dịch (transactions) và macro postback (docs/ACCESSTRADE_POSTBACK_MACROS.md)",
+  "note": "Chuyển từ Ecomobi sang ACCESSTRADE 2026-11-06 (đơn cũ ECO ở chiến dịch TNEX-ECO); merchant AccessTrade \"TNEX VAY--902\" (owner, 2026-11-06), link deep_link v6 …/7091882757562927591 với sub1 = mã NV, aff_sub = mã click; đồng bộ còn tắt tới khi chủ sản phẩm bật.",
   "report": "orders",
-  "sync": {
-    "enabled": true,
-    "source": "json",
-    "merchant": "tnex.vn",
-    "member_sub": "sub1",
-    "click_sub": "sub2",
-    "api": {
-      "endpoint": "/api/v3/conversions",
-      "query": {
-        "start_date": "{since}",
-        "end_date": "{until}",
-        "advertiser_id": "{merchant}"
-      },
-      "page_param": "page",
-      "limit_param": "limit",
-      "page_size": 100,
-      "rows_path": "data",
-      "total_path": "meta.total",
-      "order_field": "_id",
-      "status_field": "status",
-      "sale_field": "sale_amount",
-      "sale_missing_zero": true,
-      "payout_field": "payout_approved+payout_pending+payout_rejected",
-      "time_field": "time",
-      "time_format": "local_vn",
-      "value_status": {
-        "pending": "da_giai_ngan"
-      }
+  "postback": {
+    "fields": {
+      "click_id": "aff_sub"
     },
-    "since": "2026-10-01",
+    "parameters": [
+      {
+        "name": "transaction_id",
+        "macro": "{transaction_id}"
+      },
+      {
+        "name": "order_id",
+        "macro": "{order_id}"
+      },
+      {
+        "name": "campaign_id",
+        "macro": "{campaign_id}"
+      },
+      {
+        "name": "product_id",
+        "macro": "{product_id}"
+      },
+      {
+        "name": "quantity",
+        "macro": "{quantity}"
+      },
+      {
+        "name": "product_category",
+        "macro": "{product_category}"
+      },
+      {
+        "name": "product_price",
+        "macro": "{product_price}"
+      },
+      {
+        "name": "reward",
+        "macro": "{reward}"
+      },
+      {
+        "name": "sales_time",
+        "macro": "{sales_time}"
+      },
+      {
+        "name": "browser",
+        "macro": "{browser}"
+      },
+      {
+        "name": "conversion_platform",
+        "macro": "{conversion_platform}"
+      },
+      {
+        "name": "status",
+        "macro": "{status}"
+      },
+      {
+        "name": "ip",
+        "macro": "{ip}"
+      },
+      {
+        "name": "referrer",
+        "macro": "{referrer}"
+      },
+      {
+        "name": "click_time",
+        "macro": "{click_time}"
+      },
+      {
+        "name": "is_confirmed",
+        "macro": "{is_confirmed}"
+      },
+      {
+        "name": "utm_source",
+        "macro": "{utm_source}"
+      },
+      {
+        "name": "utm_campaign",
+        "macro": "{utm_campaign}"
+      },
+      {
+        "name": "utm_content",
+        "macro": "{utm_content}"
+      },
+      {
+        "name": "utm_medium",
+        "macro": "{utm_medium}"
+      },
+      {
+        "name": "customer_type",
+        "macro": "{customer_type}"
+      },
+      {
+        "name": "confirmed_date",
+        "macro": "{confirmed_date}"
+      }
+    ]
+  },
+  "sync": {
+    "enabled": false,
+    "source": "accesstrade",
+    "merchant": "TNEX VAY--902",
+    "since": "2026-11-06",
+    "member_sub": "sub1",
+    "click_sub": "aff_sub",
     "member_defaults": {
       "NNF": "RD260076"
     }
   },
-  "statuses": {
-    "values": [
-      { "value": "pending", "label": "Pending (chờ duyệt)" },
-      { "value": "approved", "label": "Approved (đã duyệt)" },
-      { "value": "rejected", "label": "Rejected (từ chối)" }
-    ]
-  },
-  "lead_fields": {
-    "sub_id": "sub1",
-    "partner_status": "status",
-    "amount": "sale_amount",
-    "lead_time": "time"
+  "approved_time": {
+    "field": "confirmed_time,update_time",
+    "format": "local_vn"
   }
 }

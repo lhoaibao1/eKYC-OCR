@@ -8,9 +8,20 @@ import { X } from "lucide-vue-next"
 const props = defineProps<{ title: string; sub?: string; wide?: boolean; busy?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 const close = () => { if (!props.busy) emit("close") }
-function onKey(e: KeyboardEvent) { if (e.key === "Escape") close() }
-onMounted(() => window.addEventListener("keydown", onKey))
-onBeforeUnmount(() => window.removeEventListener("keydown", onKey))
+// Esc closes only the top-most dialog (owner, 2026-11-07: the "Cột hiển thị" dialog opens over another dialog).
+const me = Symbol("bi-dialog")
+function onKey(e: KeyboardEvent) { if (e.key === "Escape" && openDialogs[openDialogs.length - 1] === me) close() }
+onMounted(() => { openDialogs.push(me); window.addEventListener("keydown", onKey) })
+onBeforeUnmount(() => {
+  const at = openDialogs.indexOf(me)
+  if (at >= 0) openDialogs.splice(at, 1)
+  window.removeEventListener("keydown", onKey)
+})
+</script>
+
+<script lang="ts">
+// Module-level stack of open BiDialogs, newest last.
+const openDialogs: symbol[] = []
 </script>
 
 <template>

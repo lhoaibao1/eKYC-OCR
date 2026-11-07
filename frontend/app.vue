@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import EmberDock from "~/components/ember/EmberDock.vue"
-import InstallGate from "~/components/layout/InstallGate.vue"
 import StatusStrip from "~/components/layout/StatusStrip.vue"
 import UatBadge from "~/components/layout/UatBadge.vue"
 import UpdateGate from "~/components/layout/UpdateGate.vue"
 import "~/assets/pbi-feedback.css"
 useAppearanceApply()
+// No "install the app" gate on phones any more (owner, 2026-11-04: "bỏ tính năng bắt cài app pwa đi, nó phiền quá");
+// installing stays possible from the app settings (components/layout/AppPwaSettings.vue).
 // doisoat.3rdvn.io.vn shows only the report: no Ember, no mascot.
 const route=useRoute()
 const reportHost = computed(()=>route.path==='/bi'||route.path==='/auth/reconcile'||import.meta.client&&window.location.hostname.startsWith("doisoat."))
@@ -21,7 +22,6 @@ watchEffect(()=>{if(import.meta.client)document.documentElement.classList.toggle
     <Toaster />
     <ConfirmHost />
     <MascotStage v-if="!reportHost" />
-    <InstallGate v-if="!reportHost" />
     <StatusStrip />
     <UatBadge />
     <UpdateGate />

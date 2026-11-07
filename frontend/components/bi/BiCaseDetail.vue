@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useQuery } from "@tanstack/vue-query"
-import { X } from "lucide-vue-next"
+import BiDialog from "./BiDialog.vue"
 import { api } from "~/lib/api/client"
 import { baseStatusLabels, statusColorHex, useOrderStatuses } from "~/composables/useOrderStatuses"
 
@@ -18,55 +18,146 @@ const moves = useQuery({ queryKey: computed(() => ["/api/v1/tenant/reconcile/cas
 const movesDesc = computed(() => [...(moves.data.value?.data ?? [])].reverse())
 const statuses = useOrderStatuses()
 const steps = computed(() => [...(hist.data.value?.data ?? [])].sort((a, b) => b.at.localeCompare(a.at)))
+// Layout (owner, 2026-11-07: "cái đó hiện thông tin lead như mã đơn này kia thôi. rồi tab là thông tin Publisher nằm
+// chung với thanh toán. có thêm 1 tab adv riêng"): on top only the lead itself (order code, project, campaign, dates,
+// amount, lead status); tabs: Publisher (the people + commission paid to them), ADV (partner + what it pays us),
+// Lịch sử xử lý, Lịch sử gán Publisher. Callers keep passing {label, value}; the group comes from the label.
+const PUB_PEOPLE = new Set(["Sale", "Publisher", "TeamLead", "AM"])
+const PUB_MONEY = new Set(["Hoa hồng phải chi", "Đã chi", "Chi thành viên", "Tỷ lệ nhận"])
+const ADV_INFO = new Set(["Đối tác"])
+const ADV_MONEY = new Set(["Phải trả", "Đối tác phải trả", "Đã trả", "Còn lại", "Hệ thống ghi nhận", "Hệ số HH"])
+const ADV_STATUS = "Tình trạng thanh toán"
+const LEAD_STATUS = "Trạng thái lead"
+const by = (set: Set<string>) => props.fields.filter((f) => set.has(f.label))
+const pubPeople = computed(() => by(PUB_PEOPLE))
+const pubMoney = computed(() => by(PUB_MONEY))
+const advInfo = computed(() => by(ADV_INFO))
+const advMoney = computed(() => by(ADV_MONEY))
+const advStatus = computed(() => props.fields.find((f) => f.label === ADV_STATUS && f.value))
+const leadStatus = computed(() => props.fields.find((f) => f.label === LEAD_STATUS && f.value))
+const taken = new Set([...PUB_PEOPLE, ...PUB_MONEY, ...ADV_INFO, ...ADV_MONEY, ADV_STATUS, LEAD_STATUS])
+const info = computed(() => [{ label: "Mã đơn", value: props.title }, ...props.fields.filter((f) => !taken.has(f.label))])
+type Tab = "pub" | "adv" | "hist" | "moves"
+const tabs = computed(() => [
+  ...(pubPeople.value.length || pubMoney.value.length ? [{ key: "pub" as Tab, label: "Publisher" }] : []),
+  ...(advInfo.value.length || advMoney.value.length || advStatus.value ? [{ key: "adv" as Tab, label: "ADV (đối tác)" }] : []),
+  { key: "hist" as Tab, label: "Lịch sử xử lý", count: steps.value.length },
+  { key: "moves" as Tab, label: "Lịch sử gán Publisher", count: movesDesc.value.length },
+])
+// Opens on the first tab (Thanh toán đối tác when the caller has money fields).
+const tab = ref<Tab>(tabs.value[0]!.key)
+watch(() => tabs.value.map((t) => t.key).join(), () => { if (!tabs.value.some((t) => t.key === tab.value)) tab.value = tabs.value[0]!.key })
+const pick = (k: Tab) => { tab.value = k }
+// A long id (no partner order code) is shown short in the title, whole underneath.
+const longId = computed(() => /^[0-9a-f-]{32,}$/i.test(props.title))
+const shortTitle = computed(() => (longId.value ? props.title.slice(0, 8).toUpperCase() : props.title))
+function chipTone(v: string) {
+  const t = v.toLocaleLowerCase("vi")
+  if (/từ chối|huỷ|hủy|lỗi/.test(t)) return "bad"
+  if (/chưa|chờ|một phần|tạm/.test(t)) return "warn"
+  if (/đã|duyệt|xong|đủ/.test(t)) return "ok"
+  return ""
+}
+function moneyTone(f: { label: string; value: string }) {
+  const zero = !f.value || /^0(\s|$|đ)/.test(f.value.trim())
+  if (f.label === "Còn lại" && !zero) return "warn"
+  if ((f.label === "Đã trả" || f.label === "Đã chi") && !zero) return "ok"
+  return ""
+}
 const when = (iso: string) => new Date(iso).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit", year: "numeric" })
 const name = (s: Step) => statuses.label(s.biz_status) || baseStatusLabels[s.status ?? ""]?.split(" (")[0] || s.status || s.biz_status || "—"
 const tone = (s: Step) => statusColorHex[statuses.color(s.biz_status)] || ({ approved: "#107C10", paid: "#107C10", rejected: "#A4262C", cancelled: "#A4262C", hold: "#8764B8" } as Record<string, string>)[s.status ?? ""] || "#605E5C"
-function onKey(e: KeyboardEvent) { if (e.key === "Escape") emit("close") }
-onMounted(() => window.addEventListener("keydown", onKey))
-onBeforeUnmount(() => window.removeEventListener("keydown", onKey))
 </script>
 
 <template>
-  <aside class="cd" role="dialog" aria-modal="false" :aria-label="`Chi tiết case ${title}`">
-    <header class="cd__h"><div><small>Chi tiết case</small><h3>{{ title }}</h3></div><button type="button" class="cd__x" aria-label="Đóng" @click="emit('close')"><X :size="16" /></button></header>
-    <div class="cd__body">
-      <dl class="cd__f"><template v-for="f in fields" :key="f.label"><dt>{{ f.label }}</dt><dd>{{ f.value || "—" }}</dd></template></dl>
-      <h4>Lịch sử gán Publisher</h4>
-      <p v-if="moves.data.value && !movesDesc.length" class="bi-muted">Chưa gán / gán lại lần nào trên Đối soát.</p>
-      <ol v-else class="cd__tl">
-        <li v-for="(m, i) in movesDesc" :key="i" style="--tone: #118DFF">
-          <b>{{ m.from ? `${m.from} → ${m.to}` : `Gán cho ${m.to}` }}<small v-if="m.to_code" class="bi-muted"> {{ m.to_code }}</small></b>
-          <span class="bi-muted">{{ when(m.at) }} · {{ m.by || "—" }}<template v-if="m.reason"> · {{ m.reason }}</template></span>
-        </li>
-      </ol>
-      <h4>Lịch sử xử lý</h4>
-      <p v-if="hist.isError.value" class="bi-notice is-error" role="alert">{{ (hist.error.value as Error).message }}</p>
-      <p v-else-if="hist.data.value && !steps.length" class="bi-muted">Chưa có bước xử lý nào được ghi.</p>
-      <ol v-else class="cd__tl">
-        <li v-for="(s, i) in steps" :key="i" :style="{ '--tone': tone(s) }">
-          <b>{{ name(s) }}</b>
-          <span class="bi-muted">{{ when(s.at) }} · {{ s.source === "partner" ? "Đối tác cập nhật" : "HUB ghi nhận" }}<template v-if="s.partner_status"> · mã đối tác {{ s.partner_status }}</template></span>
-        </li>
-      </ol>
+  <!-- Popup rộng như mọi hộp thoại của app (owner, 2026-11-03: bấm xem thì hiện popup cho gọn, không để khung ở góc). -->
+  <BiDialog wide :title="`Chi tiết case ${shortTitle}`" :sub="longId ? `Mã case: ${title}` : ''" @close="emit('close')">
+    <div class="cd">
+      <section class="cd__head">
+        <dl class="cd__info">
+          <div v-for="f in info" :key="f.label"><dt>{{ f.label }}</dt><dd :class="{ 'is-empty': !f.value || f.value === '—', 'is-code': f.label === 'Mã đơn' }">{{ f.value && f.value !== "—" ? f.value : "—" }}</dd></div>
+          <div v-if="leadStatus"><dt>{{ leadStatus.label }}</dt><dd><span class="cd__chip" :class="`is-${chipTone(leadStatus.value)}`">{{ leadStatus.value }}</span></dd></div>
+        </dl>
+      </section>
+
+      <nav class="bi-document-tabs"><button v-for="t in tabs" :key="t.key" type="button" :class="{ 'is-on': tab === t.key }" @click="pick(t.key)">{{ t.label }}<small v-if="t.count">{{ t.count }}</small></button></nav>
+
+      <template v-if="tab === 'pub'">
+        <dl v-if="pubPeople.length" class="cd__info cd__info--plain"><div v-for="f in pubPeople" :key="f.label"><dt>{{ f.label }}</dt><dd :class="{ 'is-empty': !f.value || f.value === '—' }">{{ f.value && f.value !== "—" ? f.value : "Chưa có" }}</dd></div></dl>
+        <section v-if="pubMoney.length" class="cd__kpis"><article v-for="f in pubMoney" :key="f.label" :class="`is-${moneyTone(f)}`"><span>{{ f.label }}</span><b>{{ f.value || "—" }}</b></article></section>
+      </template>
+
+      <template v-else-if="tab === 'adv'">
+        <dl class="cd__info cd__info--plain">
+          <div v-for="f in advInfo" :key="f.label"><dt>{{ f.label }}</dt><dd>{{ f.value || "—" }}</dd></div>
+          <div v-if="advStatus"><dt>{{ advStatus.label }}</dt><dd><span class="cd__chip" :class="`is-${chipTone(advStatus.value)}`">{{ advStatus.value }}</span></dd></div>
+        </dl>
+        <section v-if="advMoney.length" class="cd__kpis"><article v-for="f in advMoney" :key="f.label" :class="`is-${moneyTone(f)}`"><span>{{ f.label }}</span><b>{{ f.value || "—" }}</b></article></section>
+      </template>
+
+      <template v-else-if="tab === 'hist'">
+        <p v-if="hist.isError.value" class="bi-notice is-error" role="alert">{{ (hist.error.value as Error).message }}</p>
+        <p v-else-if="hist.data.value && !steps.length" class="cd__none">Chưa có bước xử lý nào được ghi.</p>
+        <ol v-else class="cd__tl">
+          <li v-for="(s, i) in steps" :key="i" :style="{ '--tone': tone(s) }">
+            <b>{{ name(s) }}</b>
+            <span>{{ when(s.at) }} · {{ s.source === "partner" ? "Đối tác cập nhật" : "HUB ghi nhận" }}</span>
+            <code v-if="s.partner_status">mã đối tác: {{ s.partner_status }}</code>
+          </li>
+        </ol>
+      </template>
+
+      <template v-else>
+        <p v-if="moves.data.value && !movesDesc.length" class="cd__none">Chưa gán / gán lại lần nào trên Đối soát.</p>
+        <ol v-else class="cd__tl">
+          <li v-for="(m, i) in movesDesc" :key="i" style="--tone: #118DFF">
+            <b>{{ m.from ? `${m.from} → ${m.to}` : `Gán cho ${m.to}` }}<small v-if="m.to_code"> {{ m.to_code }}</small></b>
+            <span>{{ when(m.at) }} · {{ m.by || "—" }}</span>
+            <code v-if="m.reason">{{ m.reason }}</code>
+          </li>
+        </ol>
+      </template>
     </div>
-  </aside>
+  </BiDialog>
 </template>
 
 <style scoped>
-.cd { position: fixed; top: 88px; right: 0; bottom: 34px; z-index: 40; display: flex; flex-direction: column; width: 380px; background: #fff; border-left: 1px solid #E1DFDD; box-shadow: -6.4px 0 14.4px #00000014; color: #252423; }
-.cd__h { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 14px 16px 10px; border-bottom: 1px solid #E1DFDD; }
-.cd__h small { color: #605E5C; font-size: 12px; }
-.cd__h h3 { margin: 2px 0 0; font-size: 18px; font-weight: 600; color: #252423 !important; word-break: break-all; }
-.cd__x { display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 2px; background: transparent; color: #605E5C; cursor: pointer; }
-.cd__x:hover { background: #F3F2F1; color: #252423; }
-.cd__body { flex: 1; overflow: auto; padding: 12px 16px 20px; }
-.cd__f { display: grid; grid-template-columns: 130px 1fr; gap: 6px 12px; margin: 0 0 18px; font-size: 13px; }
-.cd__f dt { color: #605E5C; }
-.cd__f dd { margin: 0; font-weight: 600; word-break: break-word; }
-.cd__body h4 { margin: 0 0 10px; font-size: 14px; font-weight: 600; color: #252423 !important; }
-.cd__tl { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 2px solid #E1DFDD; display: grid; gap: 12px; }
-.cd__tl li { position: relative; display: grid; gap: 2px; font-size: 13px; }
-.cd__tl li::before { content: ""; position: absolute; left: -20px; top: 4px; width: 10px; height: 10px; border-radius: 50%; background: var(--tone); box-shadow: 0 0 0 2px #fff; }
+.cd { display: grid; gap: 14px; font-size: 13px; color: #252423; min-height: 420px; align-content: start; }
+.cd__head { display: grid; gap: 12px; padding: 14px 16px; border: 1px solid #E1DFDD; background: #FAF9F8; }
+.cd__chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.cd__chip { display: inline-flex; align-items: baseline; gap: 6px; padding: 4px 10px; border-radius: 3px; background: #F3F2F1; color: #323130; font-weight: 600; }
+.cd__chip small { font-weight: 400; color: #605E5C; }
+.cd__chip.is-ok { background: #DFF6DD; color: #107C10; }
+.cd__chip.is-warn { background: #FFF4CE; color: #8A5300; }
+.cd__chip.is-bad { background: #FDE7E9; color: #A4262C; }
+.cd__chip.is-ok small, .cd__chip.is-warn small, .cd__chip.is-bad small { color: inherit; opacity: .75; }
+.cd__info { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px 20px; margin: 0; }
+.cd__info div { display: grid; gap: 2px; min-width: 0; }
+.cd__info dt { font-size: 12px; color: #605E5C; }
+.cd__info dd { margin: 0; font-size: 14px; font-weight: 600; word-break: break-word; }
+.cd__info dd.is-empty { font-weight: 400; color: #8A8886; }
+.cd__info dd.is-code { font-family: ui-monospace, monospace; font-size: 13px; }
+.cd__info--plain { padding: 4px 2px; }
+.cd__kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.cd__kpis article { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border: 1px solid #E1DFDD; border-top: 3px solid #C8C6C4; background: #fff; }
+.cd__kpis article.is-ok { border-top-color: #107C10; }
+.cd__kpis article.is-warn { border-top-color: #CA5010; }
+.cd__kpis span { font-size: 12px; color: #605E5C; }
+.cd__kpis b { font-size: 22px; font-weight: 600; letter-spacing: -.3px; font-variant-numeric: tabular-nums; }
+.cd__kpis article.is-warn b { color: #A4400B; }
+.cd__kpis article.is-ok b { color: #107C10; }
+/* Same tabs as the other Đối soát popups (BiStatements' .bi-document-tabs), kept here so this popup never depends on
+   which page loaded first. */
+.bi-document-tabs { display: flex; gap: 20px; border-bottom: 1px solid #E1DFDD; }
+.bi-document-tabs button { border: 0; background: transparent; border-bottom: 3px solid transparent; padding: 10px 4px; font: inherit; cursor: pointer; color: #252423; }
+.bi-document-tabs button.is-on { border-bottom-color: #F2C811; font-weight: 600; }
+.bi-document-tabs small { padding: 2px 6px; margin-left: 5px; background: #F3F2F1; color: #605E5C; }
+.cd__none { margin: 0; padding: 8px 0; color: #605E5C; }
+.cd__tl { list-style: none; margin: 4px 0 0 6px; padding: 0 0 0 16px; border-left: 2px solid #E1DFDD; display: grid; gap: 14px; }
+.cd__tl li { position: relative; display: grid; gap: 3px; }
+.cd__tl li::before { content: ""; position: absolute; left: -22px; top: 3px; width: 10px; height: 10px; border-radius: 50%; background: var(--tone); box-shadow: 0 0 0 3px #fff; }
 .cd__tl b { color: var(--tone); font-weight: 600; }
-.cd__tl span { font-size: 12px; }
+.cd__tl b small { color: #605E5C; font-weight: 400; }
+.cd__tl span { font-size: 12px; color: #605E5C; }
+.cd__tl code { justify-self: start; padding: 1px 6px; border-radius: 2px; background: #F3F2F1; color: #605E5C; font: 11px ui-monospace, monospace; }
 </style>

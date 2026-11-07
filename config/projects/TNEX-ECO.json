@@ -1,0 +1,64 @@
+{
+  "code": "TNEX-ECO",
+  "name": "Tnex",
+  "partner": "ecomobi",
+  "document": "Ecomobi (ECO) API v3 — List Conversions (GET api.ecotrackings.com/api/v3/conversions?token_private=…), ảnh tài liệu anh gửi 2026-10-13",
+  "note": "Ecomobi chỉ có pending / approved / rejected; đơn pending đã có giá trị giải ngân (sale_amount > 0) là thành công chưa hậu kiểm → Đã giải ngân (value_status, 24/10). Đơn về bằng HUB tự kéo API ECO (?token_private= của nhà ECOMOBI), lọc advertiser_id tnex.vn. Link gắn sub1 = mã NV, sub2 = mã click, sub3 = mã thành viên. ECO chỉ cho tra 365 ngày gần nhất. Ngừng ECO 2026-11-06, giữ đơn cũ; không bật lại.",
+  "report": "orders",
+  "sync": {
+    "enabled": false,
+    "source": "json",
+    "merchant": "tnex.vn",
+    "member_sub": "sub1",
+    "click_sub": "sub2",
+    "api": {
+      "endpoint": "/api/v3/conversions",
+      "query": {
+        "start_date": "{since}",
+        "end_date": "{until}",
+        "advertiser_id": "{merchant}"
+      },
+      "page_param": "page",
+      "limit_param": "limit",
+      "page_size": 100,
+      "rows_path": "data",
+      "total_path": "meta.total",
+      "order_field": "_id",
+      "status_field": "status",
+      "sale_field": "sale_amount",
+      "sale_missing_zero": true,
+      "payout_field": "payout_approved+payout_pending+payout_rejected",
+      "time_field": "time",
+      "time_format": "local_vn",
+      "value_status": {
+        "pending": "da_giai_ngan"
+      }
+    },
+    "since": "2026-10-01",
+    "member_defaults": {
+      "NNF": "RD260076"
+    }
+  },
+  "statuses": {
+    "values": [
+      {
+        "value": "pending",
+        "label": "Pending (chờ duyệt)"
+      },
+      {
+        "value": "approved",
+        "label": "Approved (đã duyệt)"
+      },
+      {
+        "value": "rejected",
+        "label": "Rejected (từ chối)"
+      }
+    ]
+  },
+  "lead_fields": {
+    "sub_id": "sub1",
+    "partner_status": "status",
+    "amount": "sale_amount",
+    "lead_time": "time"
+  }
+}

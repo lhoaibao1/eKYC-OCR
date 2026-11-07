@@ -1,20 +1,26 @@
 <script setup lang="ts">
 import { GripVertical, RotateCcw, Save } from "lucide-vue-next"
 
-// Pick the columns of one table and their order. Saved for the whole unit by the caller.
-type Item = { key: string; label: string; on: boolean }
-const props = defineProps<{ columns: { key: string; label: string }[]; chosen: string[]; defaults: string[]; saving?: boolean }>()
-const emit = defineEmits<{ save: [keys: string[]] }>()
+// Pick the columns of one table and their order. Saved for the whole unit by the caller — or, with `personal`
+// (owner, 2026-11-07: "làm tất cả các modules"), only for the signed-in person: then it emits `apply` with the
+// full order and the hidden keys (useMyColumns.save) and "Mặc định" emits `reset` (useMyColumns.reset).
+// A `required` column is always on (checkbox locked).
+type Item = { key: string; label: string; on: boolean; required?: boolean }
+const props = defineProps<{ columns: { key: string; label: string; required?: boolean }[]; chosen: string[]; defaults: string[]; saving?: boolean; personal?: boolean }>()
+const emit = defineEmits<{ save: [keys: string[]]; apply: [choice: { order: string[]; hidden: string[] }]; reset: [] }>()
 const open = defineModel<boolean>("open", { default: false })
 // Whose view is being edited (owner, 2026-10-03: managers and members see different columns). Shown only to admins.
 const audience = defineModel<"admin" | "member" | "">("audience", { default: "" })
 const items = ref<Item[]>([])
 function load(chosen: string[]) {
   const on = chosen.filter((k) => props.columns.some((c) => c.key === k))
-  const list = on.length ? on : props.columns.map((c) => c.key)
+  const base = on.length ? on : props.columns.map((c) => c.key)
+  // Required columns are always on, even if a saved choice missed them.
+  const list = [...base, ...props.columns.filter((c) => c.required && !base.includes(c.key)).map((c) => c.key)]
+  const col = (k: string) => props.columns.find((c) => c.key === k)!
   items.value = [
-    ...list.map((k) => ({ key: k, label: props.columns.find((c) => c.key === k)!.label, on: true })),
-    ...props.columns.filter((c) => !list.includes(c.key)).map((c) => ({ key: c.key, label: c.label, on: false })),
+    ...list.map((k) => ({ key: k, label: col(k).label, on: true, required: col(k).required })),
+    ...props.columns.filter((c) => !list.includes(c.key)).map((c) => ({ key: c.key, label: c.label, on: false, required: c.required })),
   ]
 }
 watch(open, (v) => v && load(props.chosen), { immediate: true })
@@ -43,20 +49,35 @@ function drop(i: number) {
 }
 function toggle(i: number) {
   const item = items.value[i]!
-  if (item.on && shown.value.length === 1) return
+  if (item.on && (item.required || shown.value.length === 1)) return
   const list = items.value.filter((_, x) => x !== i)
   list.splice(list.filter((x) => x.on).length, 0, { ...item, on: !item.on })
   items.value = list
 }
+function save() {
+  if (!props.personal) return emit("save", shown.value.map((i) => i.key))
+  emit("apply", { order: items.value.map((i) => i.key), hidden: items.value.filter((i) => !i.on).map((i) => i.key) })
+  open.value = false
+}
+function defaultsClick() {
+  if (!props.personal) return load(props.defaults)
+  emit("reset")
+  open.value = false
+}
+const description = computed(() => props.personal
+  ? "Bật, tắt cột; kéo thả để đổi thứ tự. Chỉ áp dụng cho tài khoản của bạn."
+  : audience.value
+    ? "Bật, tắt cột; kéo thả để đổi thứ tự. Chọn riêng cho quản trị và cho thành viên."
+    : "Bật, tắt cột; kéo thả để đổi thứ tự. Áp dụng cho mọi người trong đơn vị.")
 </script>
 <template>
-  <FormDialog v-model:open="open" title="Cột hiển thị" :description="audience ? 'Bật, tắt cột; kéo thả để đổi thứ tự. Chọn riêng cho quản trị và cho thành viên.' : 'Bật, tắt cột; kéo thả để đổi thứ tự. Áp dụng cho mọi người trong đơn vị.'" size="lg">
+  <FormDialog v-model:open="open" title="Cột hiển thị" :description="description" size="lg">
     <div class="cc">
-      <div v-if="audience" class="cc-who" role="tablist">
+      <div v-if="audience && !personal" class="cc-who" role="tablist">
         <button type="button" role="tab" :aria-selected="audience === 'admin'" @click="audience = 'admin'">Quản trị thấy</button>
         <button type="button" role="tab" :aria-selected="audience === 'member'" @click="audience = 'member'">Thành viên thấy</button>
       </div>
-      <p v-if="audience === 'member'" class="cc-note">Thành viên (Publisher, TeamLead, AM…) chỉ thấy các cột bật ở đây. Chưa lưu thì họ thấy giống quản trị.</p>
+      <p v-if="audience === 'member' && !personal" class="cc-note">Thành viên (Publisher, TeamLead, AM…) chỉ thấy các cột bật ở đây. Chưa lưu thì họ thấy giống quản trị.</p>
       <div class="cc-preview"><span v-for="i in shown" :key="i.key">{{ i.label }}</span></div>
       <ol class="cc-list">
         <li
@@ -71,12 +92,13 @@ function toggle(i: number) {
           @dragend="dragFrom = dragOver = null"
         >
           <span v-if="item.on" class="cc-grip" title="Kéo để đổi thứ tự"><GripVertical :size="15" /></span>
-          <label><input type="checkbox" :checked="item.on" @change="toggle(i)" /> {{ item.label }}</label>
+          <label :title="item.required ? 'Cột bắt buộc' : undefined"><input type="checkbox" :checked="item.on" :disabled="item.required" @change="toggle(i)" /> {{ item.label }}</label>
+          <span v-if="item.required" class="cc-req">Bắt buộc</span>
         </li>
       </ol>
       <div class="cc-actions">
-        <Button type="button" :disabled="saving" @click="emit('save', shown.map((i) => i.key))"><Save :size="15" /> {{ "Lưu" }}</Button>
-        <Button type="button" variant="ghost" @click="load(defaults)"><RotateCcw :size="15" /> Mặc định</Button>
+        <Button type="button" :disabled="saving" @click="save"><Save :size="15" /> {{ personal ? "Áp dụng" : "Lưu" }}</Button>
+        <Button type="button" variant="ghost" @click="defaultsClick"><RotateCcw :size="15" /> Mặc định</Button>
       </div>
     </div>
   </FormDialog>
@@ -102,4 +124,5 @@ function toggle(i: number) {
 .cc-move button:hover:not(:disabled) { background: color-mix(in srgb, currentColor 10%, transparent); }
 .cc-move button:disabled { opacity: .3; cursor: default; }
 .cc-actions { display: flex; gap: 8px; }
+.cc-req { margin-left: auto; font-size: .75rem; color: var(--hub-muted, #9ca3af); }
 </style>

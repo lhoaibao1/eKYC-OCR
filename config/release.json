@@ -1,14 +1,54 @@
 {
   "desktop": {
-    "version": "2.1.14",
-    "date": "2026-11-03",
+    "version": "2.1.19",
+    "date": "2026-11-07",
     "notes": [
-      "Chi tiền an toàn hơn: chi lệnh chi làm trọn một lần; một yêu cầu rút không thể vừa vào lệnh chi vừa bị chi tay hoặc gửi qua cổng chi hộ; mã lệnh chi không trùng",
-      "Trang chủ của thành viên tải nhanh hơn",
-      "Bảo mật: giới hạn số lần thử đăng nhập, đổi mật khẩu và passkey; đổi mật khẩu thì các thiết bị khác bị đăng xuất",
-      "Ổn định: tác vụ nền lỗi bất ngờ tự chạy lại; thêm chỉ mục để các truy vấn nặng nhanh hơn"
+      "Khoán hoa hồng kiểu Power BI: bảng nhân sự, bấm một người mở popup khoán; khoán hàng loạt trong popup, có hỏi xác nhận trước khi thay giá cũ",
+      "Khoán hoa hồng: đơn vị % / đ theo đúng chiến dịch, không phải chọn lại",
+      "Trang Đối soát: nút Cột để mỗi người tự chọn và sắp xếp cột hiển thị"
     ],
     "history": [
+      {
+        "version": "2.1.18",
+        "date": "2026-11-07",
+        "notes": [
+          "Link rút gọn tạo trên UAT mở được ngay trên UAT để test (trước đây trỏ nhầm sang Prod, báo không tìm thấy link)"
+        ]
+      },
+      {
+        "version": "2.1.17",
+        "date": "2026-11-05",
+        "notes": [
+          "Báo mất đơn: thêm cột Người báo; bấm vào phiếu xem chi tiết, ảnh và Lịch sử xử lý (ai làm, lúc nào)"
+        ]
+      },
+      {
+        "version": "2.1.16",
+        "date": "2026-11-04",
+        "notes": [
+          "Điện thoại không còn bị bắt cài ứng dụng (PWA): mở trình duyệt là dùng được; muốn cài vẫn cài ở phần cài đặt ứng dụng"
+        ]
+      },
+      {
+        "version": "2.1.15",
+        "date": "2026-11-04",
+        "notes": [
+          "Postback Permate cho chiến dịch mới VPBank - Vay tín chấp (VPBANK-UPL)",
+          "Postback đối tác gửi thiếu macro không còn bị từ chối cả đơn; postback thử của Permate không tạo đơn",
+          "Lệnh chi: tạo lệnh theo kỳ tháng / năm, đối soát nhân sự đã chốt vào thẳng lệnh chi (không cần gửi mail); Giám đốc cũng lập được lệnh",
+          "Xem chi tiết đối soát, biên bản, lệnh chi, tiền về, case đều hiện popup"
+        ]
+      },
+      {
+        "version": "2.1.14",
+        "date": "2026-11-03",
+        "notes": [
+          "Chi tiền an toàn hơn: chi lệnh chi làm trọn một lần; một yêu cầu rút không thể vừa vào lệnh chi vừa bị chi tay hoặc gửi qua cổng chi hộ; mã lệnh chi không trùng",
+          "Trang chủ của thành viên tải nhanh hơn",
+          "Bảo mật: giới hạn số lần thử đăng nhập, đổi mật khẩu và passkey; đổi mật khẩu thì các thiết bị khác bị đăng xuất",
+          "Ổn định: tác vụ nền lỗi bất ngờ tự chạy lại; thêm chỉ mục để các truy vấn nặng nhanh hơn"
+        ]
+      },
       {
         "version": "2.1.13",
         "date": "2026-11-02",
@@ -143,15 +183,39 @@
     ]
   },
   "mobile": {
-    "version": "2.1.13",
-    "date": "2026-11-03",
+    "version": "2.1.16",
+    "date": "2026-11-05",
     "notes": [
-      "Chi tiền an toàn hơn: chi lệnh chi làm trọn một lần; một yêu cầu rút không thể vừa vào lệnh chi vừa bị chi tay hoặc gửi qua cổng chi hộ; mã lệnh chi không trùng",
-      "Trang chủ của thành viên tải nhanh hơn",
-      "Bảo mật: giới hạn số lần thử đăng nhập, đổi mật khẩu và passkey; đổi mật khẩu thì các thiết bị khác bị đăng xuất",
-      "Ổn định: tác vụ nền lỗi bất ngờ tự chạy lại; thêm chỉ mục để các truy vấn nặng nhanh hơn"
+      "Báo mất đơn: bấm vào phiếu xem chi tiết và Lịch sử xử lý; hiện người báo"
     ],
     "history": [
+      {
+        "version": "2.1.15",
+        "date": "2026-11-04",
+        "notes": [
+          "Điện thoại không còn bị bắt cài ứng dụng (PWA): mở trình duyệt là dùng được; muốn cài vẫn cài ở phần cài đặt ứng dụng"
+        ]
+      },
+      {
+        "version": "2.1.14",
+        "date": "2026-11-04",
+        "notes": [
+          "Postback Permate cho chiến dịch mới VPBank - Vay tín chấp (VPBANK-UPL)",
+          "Postback đối tác gửi thiếu macro không còn bị từ chối cả đơn; postback thử của Permate không tạo đơn",
+          "Lệnh chi: tạo lệnh theo kỳ tháng / năm, đối soát nhân sự đã chốt vào thẳng lệnh chi (không cần gửi mail); Giám đốc cũng lập được lệnh",
+          "Xem chi tiết đối soát, biên bản, lệnh chi, tiền về, case đều hiện popup"
+        ]
+      },
+      {
+        "version": "2.1.13",
+        "date": "2026-11-03",
+        "notes": [
+          "Chi tiền an toàn hơn: chi lệnh chi làm trọn một lần; một yêu cầu rút không thể vừa vào lệnh chi vừa bị chi tay hoặc gửi qua cổng chi hộ; mã lệnh chi không trùng",
+          "Trang chủ của thành viên tải nhanh hơn",
+          "Bảo mật: giới hạn số lần thử đăng nhập, đổi mật khẩu và passkey; đổi mật khẩu thì các thiết bị khác bị đăng xuất",
+          "Ổn định: tác vụ nền lỗi bất ngờ tự chạy lại; thêm chỉ mục để các truy vấn nặng nhanh hơn"
+        ]
+      },
       {
         "version": "2.1.12",
         "date": "2026-11-02",
@@ -272,14 +336,11 @@
     ]
   },
   "mini": {
-    "version": "2.1.13",
+    "version": "2.1.16",
     "min": "2.1.1",
-    "date": "2026-11-03",
+    "date": "2026-11-05",
     "notes": [
-      "Chi tiền an toàn hơn: chi lệnh chi làm trọn một lần; một yêu cầu rút không thể vừa vào lệnh chi vừa bị chi tay hoặc gửi qua cổng chi hộ; mã lệnh chi không trùng",
-      "Trang chủ của thành viên tải nhanh hơn",
-      "Bảo mật: giới hạn số lần thử đăng nhập, đổi mật khẩu và passkey; đổi mật khẩu thì các thiết bị khác bị đăng xuất",
-      "Ổn định: tác vụ nền lỗi bất ngờ tự chạy lại; thêm chỉ mục để các truy vấn nặng nhanh hơn"
+      "Báo mất đơn: bấm vào phiếu xem chi tiết và Lịch sử xử lý; hiện người báo"
     ]
   }
 }

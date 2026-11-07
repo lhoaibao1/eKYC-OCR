@@ -1,0 +1,118 @@
+{
+  "code": "MBLIFE",
+  "name": "Bảo hiểm MB Life - CPS Website",
+  "partner": "accesstrade",
+  "document": "ACCESSTRADE — API giao dịch (transactions) và macro postback (docs/ACCESSTRADE_POSTBACK_MACROS.md)",
+  "note": "CPS — hoa hồng theo % giá trị đơn bảo hiểm (transaction_value); merchant AccessTrade \"Bảo hiểm MB Life - CPS Website--906\" (owner, 2026-11-06), deep_link v6 …/7041410167338139054, sub1 = mã NV, aff_sub = mã click. Postback AccessTrade dùng chung chỉ ghi đơn ở trạng thái giữ (không có giá trị/thành viên) — đơn đủ đến từ đồng bộ API; đồng bộ tắt tới khi chủ sản phẩm bật. Mỗi đơn một hợp đồng; nhiều dòng cùng transaction_id thì dòng sau ghi đè.",
+  "report": "orders",
+  "postback": {
+    "fields": {
+      "click_id": "aff_sub"
+    },
+    "parameters": [
+      {
+        "name": "transaction_id",
+        "macro": "{transaction_id}"
+      },
+      {
+        "name": "order_id",
+        "macro": "{order_id}"
+      },
+      {
+        "name": "campaign_id",
+        "macro": "{campaign_id}"
+      },
+      {
+        "name": "product_id",
+        "macro": "{product_id}"
+      },
+      {
+        "name": "quantity",
+        "macro": "{quantity}"
+      },
+      {
+        "name": "product_category",
+        "macro": "{product_category}"
+      },
+      {
+        "name": "product_price",
+        "macro": "{product_price}"
+      },
+      {
+        "name": "reward",
+        "macro": "{reward}"
+      },
+      {
+        "name": "sales_time",
+        "macro": "{sales_time}"
+      },
+      {
+        "name": "browser",
+        "macro": "{browser}"
+      },
+      {
+        "name": "conversion_platform",
+        "macro": "{conversion_platform}"
+      },
+      {
+        "name": "status",
+        "macro": "{status}"
+      },
+      {
+        "name": "ip",
+        "macro": "{ip}"
+      },
+      {
+        "name": "referrer",
+        "macro": "{referrer}"
+      },
+      {
+        "name": "click_time",
+        "macro": "{click_time}"
+      },
+      {
+        "name": "is_confirmed",
+        "macro": "{is_confirmed}"
+      },
+      {
+        "name": "utm_source",
+        "macro": "{utm_source}"
+      },
+      {
+        "name": "utm_campaign",
+        "macro": "{utm_campaign}"
+      },
+      {
+        "name": "utm_content",
+        "macro": "{utm_content}"
+      },
+      {
+        "name": "utm_medium",
+        "macro": "{utm_medium}"
+      },
+      {
+        "name": "customer_type",
+        "macro": "{customer_type}"
+      },
+      {
+        "name": "confirmed_date",
+        "macro": "{confirmed_date}"
+      }
+    ]
+  },
+  "sync": {
+    "enabled": false,
+    "source": "accesstrade",
+    "merchant": "Bảo hiểm MB Life - CPS Website--906",
+    "since": "2026-11-06",
+    "member_sub": "sub1",
+    "click_sub": "aff_sub",
+    "member_defaults": {
+      "NNF": "RD260076"
+    }
+  },
+  "approved_time": {
+    "field": "confirmed_time,update_time",
+    "format": "local_vn"
+  }
+}
