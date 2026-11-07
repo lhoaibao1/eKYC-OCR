@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { useQuery, useQueryClient } from "@tanstack/vue-query"
-import { Check, Copy, RefreshCw, Share2, UserRound, Users } from "lucide-vue-next"
+import { useQuery } from "@tanstack/vue-query"
+import { Check, Copy, Share2, UserRound, Users } from "lucide-vue-next"
 import { api } from "~/lib/api/client"
-import { errorMessage } from "~/lib/feedback"
 import { toast } from "~/stores/toast"
 
 definePageMeta({ layout: "tenant", middleware: ["tenant"] })
@@ -12,23 +11,10 @@ type Person = { name: string; email: string }
 type Referral = { code: string; invite: string; link: string; manager: Person | null; referred: Person[]; signup_open: boolean; can_refer: boolean }
 const query = useQuery({ queryKey: ["/api/v1/tenant/account/referral"], enabled: () => Boolean(tenant.context?.can_refer), queryFn: () => api<{ data: Referral }>("/api/v1/tenant/account/referral") })
 const data = computed(() => query.data.value?.data)
-const client = useQueryClient()
-// Link mời CTV (owner, 2026-10-28): the link carries a random invite code of this TeamLead / AM, so whoever signs up
-// through it lands in their line. A new link retires the old one (backend/server/member_invite.go).
-const rotating = ref(false)
-async function newLink() {
-  if (!(await askConfirm({ kind: "warning", title: "Tạo link mời mới? Link cũ sẽ không dùng được nữa; người đã đăng ký qua link cũ vẫn thuộc nhánh của bạn.", ok: "Tạo link mới" }))) return
-  rotating.value = true
-  try {
-    const res = await api<{ data: Referral }>("/api/v1/tenant/account/referral/invite", { method: "POST", body: {} })
-    client.setQueryData(["/api/v1/tenant/account/referral"], res)
-    toast({ tone: "success", title: "Đã tạo link mời mới" })
-  } catch (err) {
-    toast({ tone: "error", title: errorMessage(err, "Không tạo được link mới") })
-  } finally {
-    rotating.value = false
-  }
-}
+// The code on the link and on screen is the employee code (owner, 2026-11-07: "link phải là mã chứ sao lại là token");
+// the random invite code only remains for members without one, and old CTV… links still work on the server.
+const refCode = computed(() => data.value?.code || data.value?.invite || "")
+// Link mời CTV (owner, 2026-10-28; employee code since 2026-11-07): whoever signs up through it lands in this line.
 
 const copied = ref("")
 // Phone (concept M6, 2026-10-11).
@@ -55,15 +41,14 @@ async function copy(text: string) {
         <p v-if="!data.can_refer" class="mx-alert">Mã của bạn chỉ dùng để giới thiệu khi bạn là TeamLead hoặc AM.</p>
         <section class="rf-card">
           <small>Link mời CTV — người đăng ký qua link vào thẳng nhánh của bạn</small>
-          <strong>{{ data.invite }}</strong>
+          <strong>{{ refCode }}</strong>
           <div class="rf-acts">
-            <button type="button" @click="copy(data.link || data.invite)"><component :is="copied ? Check : Copy" :size="16" /> {{ copied ? "Đã chép" : data.link ? "Chép link" : "Chép mã" }}</button>
+            <button type="button" @click="copy(data.link || refCode)"><component :is="copied ? Check : Copy" :size="16" /> {{ copied ? "Đã chép" : data.link ? "Chép link" : "Chép mã" }}</button>
             <button v-if="canShare && data.link" type="button" class="rf-share" @click="shareLink"><Share2 :size="16" /> Chia sẻ</button>
           </div>
           <small v-if="data.link" class="rf-url">{{ data.link }}</small>
           <small v-else>Chưa mở đăng ký tài khoản nên chưa có link; người mới vẫn nhập được mã khi đăng ký sau này.</small>
-          <button type="button" class="rf-new" :disabled="rotating" @click="newLink"><RefreshCw :size="14" /> Tạo link mới (bỏ link cũ)</button>
-          <small>Mã nhân viên của bạn: {{ data.code }} (người mới vẫn có thể tự nhập)</small>
+          <small>Người mới cũng có thể tự nhập mã {{ refCode }} khi đăng ký.</small>
           <small v-if="data.link && !data.signup_open">Đăng ký đang tắt, link chỉ dùng được khi quản trị viên mở lại.</small>
         </section>
         <section class="mx-card">
@@ -88,11 +73,11 @@ async function copy(text: string) {
       <section class="nova-card ref-hero">
         <div class="ref-code">
           <small>Mã mời CTV</small>
-          <strong>{{ data.invite }}</strong>
-          <button type="button" class="ref-btn" @click="copy(data.invite)">
-            <component :is="copied === data.invite ? Check : Copy" :size="15" /> {{ copied === data.invite ? "Đã chép" : "Chép mã" }}
+          <strong>{{ refCode }}</strong>
+          <button type="button" class="ref-btn" @click="copy(refCode)">
+            <component :is="copied === refCode ? Check : Copy" :size="15" /> {{ copied === refCode ? "Đã chép" : "Chép mã" }}
           </button>
-          <small>Mã nhân viên: <b>{{ data.code }}</b> — người mới vẫn có thể tự nhập.</small>
+          <small>Người mới đăng ký qua link hoặc tự nhập mã này.</small>
         </div>
         <div class="ref-link">
           <small>Link mời CTV — ai đăng ký qua link này (email, Google hay Microsoft) đều vào thẳng nhánh của bạn</small>
@@ -104,7 +89,6 @@ async function copy(text: string) {
           </template>
           <p v-else class="ref-muted">Chưa mở đăng ký tài khoản, nên chưa có link. Người mới vẫn nhập được mã khi đăng ký sau này.</p>
           <p v-if="data.link && !data.signup_open" class="ref-muted">Đăng ký đang tắt, link chỉ dùng được khi quản trị viên mở lại.</p>
-          <button type="button" class="ref-btn" :disabled="rotating" @click="newLink"><RefreshCw :size="15" /> Tạo link mới (bỏ link cũ)</button>
         </div>
       </section>
 

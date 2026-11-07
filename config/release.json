@@ -1,13 +1,27 @@
 {
   "desktop": {
-    "version": "2.1.19",
+    "version": "2.1.21",
     "date": "2026-11-07",
     "notes": [
-      "Khoán hoa hồng kiểu Power BI: bảng nhân sự, bấm một người mở popup khoán; khoán hàng loạt trong popup, có hỏi xác nhận trước khi thay giá cũ",
-      "Khoán hoa hồng: đơn vị % / đ theo đúng chiến dịch, không phải chọn lại",
-      "Trang Đối soát: nút Cột để mỗi người tự chọn và sắp xếp cột hiển thị"
+      "Link mời CTV dùng mã nhân viên (vd /signup?ref=RD26001) thay cho mã ngẫu nhiên; link cũ đã gửi vẫn dùng được"
     ],
     "history": [
+      {
+        "version": "2.1.20",
+        "date": "2026-11-07",
+        "notes": [
+          "Máy chủ build bằng Go 1.26.10 (bản vá lỗi và bảo mật); không đổi giao diện"
+        ]
+      },
+      {
+        "version": "2.1.19",
+        "date": "2026-11-07",
+        "notes": [
+          "Khoán hoa hồng kiểu Power BI: bảng nhân sự, bấm một người mở popup khoán; khoán hàng loạt trong popup, có hỏi xác nhận trước khi thay giá cũ",
+          "Khoán hoa hồng: đơn vị % / đ theo đúng chiến dịch, không phải chọn lại",
+          "Trang Đối soát: nút Cột để mỗi người tự chọn và sắp xếp cột hiển thị"
+        ]
+      },
       {
         "version": "2.1.18",
         "date": "2026-11-07",

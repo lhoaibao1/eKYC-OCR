@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -257,15 +258,21 @@ func (s *Server) myReferral(w http.ResponseWriter, r *http.Request) {
 		manager = map[string]string{"name": names[mgr].Name, "email": names[mgr].Email}
 	}
 	cfg, _ := s.signupConfig(ctx)
-	// The link carries the member's invite code, not the employee code (owner, 2026-10-28: link mời CTV).
+	// The link carries the member's own employee code (owner, 2026-11-07: "cái đăng ký tài khoản là link phải là mã
+	// chứ sao lại là token"), e.g. /signup?ref=RD26001. Old CTV… invite links already handed out keep working
+	// (MemberByReferral still reads member_invite); a member without a code yet falls back to the invite code.
 	invite, err := s.lite.InviteToken(ctx, tenant, member, false)
 	if err != nil {
 		writeInternal(w, r, err)
 		return
 	}
+	ref := code
+	if ref == "" {
+		ref = invite
+	}
 	link := ""
 	if cfg.PublicURL != "" && cfg.TenantID == tenant.String() {
-		link = cfg.PublicURL + "/signup?ref=" + invite
+		link = cfg.PublicURL + "/signup?ref=" + url.QueryEscape(ref)
 	}
 	platformhttp.WriteData(w, http.StatusOK, map[string]any{
 		"code": code, "invite": invite, "link": link, "manager": manager, "referred": people, "signup_open": cfg.Enabled, "can_refer": s.lite.canRefer(ctx, member),
