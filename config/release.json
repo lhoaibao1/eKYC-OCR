@@ -1,11 +1,21 @@
 {
   "desktop": {
-    "version": "2.1.22",
-    "date": "2026-11-07",
+    "version": "2.1.23",
+    "date": "2026-11-08",
     "notes": [
-      "Link chia sẻ (Zalo, Facebook) luôn có ảnh xem trước: ảnh và link dùng địa chỉ công khai của app"
+      "Chiến dịch Mời CTV: mọi thành viên có link mời; người được mời định danh xong và có đơn giải ngân đầu tiên đạt bậc thì người mời được lên 1 đơn Đã duyệt, hoa hồng theo bậc trong Bảng hoa hồng (Đơn từ / Đơn đến). Mời không giới hạn số người",
+      "Cài đặt → Chia sẻ link: mẫu tiêu đề / mô tả / ảnh cho link chiến dịch, đặt riêng từng chiến dịch, xem trước kiểu thẻ Zalo",
+      "Thẻ chia sẻ ghi đủ link (kể cả ?ref=…)",
+      "Huỷ được đơn đã duyệt khi chưa ghi thu nhập (trừ đơn đã chốt / đã chi)"
     ],
     "history": [
+      {
+        "version": "2.1.22",
+        "date": "2026-11-07",
+        "notes": [
+          "Link chia sẻ (Zalo, Facebook) luôn có ảnh xem trước: ảnh và link dùng địa chỉ công khai của app"
+        ]
+      },
       {
         "version": "2.1.21",
         "date": "2026-11-07",

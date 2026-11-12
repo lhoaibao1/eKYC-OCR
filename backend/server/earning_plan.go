@@ -49,7 +49,8 @@ func (s *Server) orderEarnings(ctx context.Context, tenant, conv, campaign, proj
 	full := map[uuid.UUID]int64{}
 	sc := s.splitContext(ctx, tenant, campaign, level)
 	member := uuid.Nil
-	if len(sc.prices) > 0 {
+	// Mời CTV (tiered table): no Khoán / Chia — the referrer gets the whole tier, managers nothing (review 2026-11-07).
+	if len(sc.prices) > 0 && !s.tieredCampaign(ctx, campaign) {
 		member = s.publisherMember(ctx, tenant, owner)
 	}
 	var line []uuid.UUID

@@ -694,7 +694,19 @@ func (s *Server) reverseApproved(ctx context.Context, q *dbgen.Queries, row dbge
 		return nil, err
 	}
 	if len(earns) == 0 {
-		return nil, errors.New("approved order has no earning")
+		// A commission booked in the ledger (auto_earnings on) but no earning rows: as before, refused — cancelling here
+		// would leave the ledger entry with no clawback (QA 2026-11-07).
+		var booked bool
+		if err := q.Conn().QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ledger_entries WHERE tenant_id = $1 AND conversion_id = $2 AND kind = 'earning')`, row.TenantID, row.ID).Scan(&booked); err != nil {
+			return nil, err
+		}
+		if booked {
+			return nil, errors.New("approved order has no earning")
+		}
+		// No commission booked (auto_earnings off — members are paid through Đối soát nhân sự): cancel the order and
+		// clear its numbers, unless a member statement holding it is locked or paid (owner, 2026-11-07, Mời CTV: an
+		// approved order could not be cancelled at all, "approved order has no earning").
+		return s.cancelUnbooked(ctx, q, row)
 	}
 	for _, e := range earns {
 		if e.Status == "settled" {
@@ -735,6 +747,39 @@ func (s *Server) reverseApproved(ctx context.Context, q *dbgen.Queries, row dbge
 	}
 	if _, err := q.Conn().Exec(ctx, `UPDATE payouts p SET amount = coalesce((SELECT sum(amount) FROM payout_lines WHERE payout_id = p.id), 0) WHERE p.tenant_id = $1 AND p.status = 'draft'`, row.TenantID); err != nil {
 		return nil, err
+	}
+	return map[string]any{"id": row.ID, "status": conversion.Cancelled, "idempotent": false}, nil
+}
+
+// cancelUnbooked: an approved order with no earnings becomes cancelled with nothing owed — refused (errOrderConflict)
+// while a member statement holding it is locked, paid or on a payment order.
+func (s *Server) cancelUnbooked(ctx context.Context, q *dbgen.Queries, row dbgen.Conversion) (map[string]any, error) {
+	db := q.Conn()
+	var hasItems, hasLines bool
+	if err := db.QueryRow(ctx, `SELECT to_regclass('member_statement_items') IS NOT NULL, to_regclass('payment_order_statement_lines') IS NOT NULL`).Scan(&hasItems, &hasLines); err != nil {
+		return nil, err
+	}
+	if hasItems {
+		onOrder := "false"
+		if hasLines {
+			onOrder = "EXISTS (SELECT 1 FROM payment_order_statement_lines l WHERE l.statement_id = ms.id)"
+		}
+		var held bool
+		if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM member_statement_items i JOIN member_statements ms ON ms.id = i.statement_id
+WHERE i.conversion_id = $1 AND (ms.status = 'locked' OR ms.paid_at IS NOT NULL OR ms.paid_order IS NOT NULL OR `+onOrder+`))`, row.ID).Scan(&held); err != nil {
+			return nil, err
+		}
+		if held {
+			return nil, errOrderConflict
+		}
+	}
+	tag, err := db.Exec(ctx, `UPDATE conversions SET status = 'cancelled', publisher_commission = 0, network_revenue = 0, advertiser_payout = 0, updated_at = now()
+WHERE id = $1 AND tenant_id = $2 AND status = 'approved'`, row.ID, row.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() != 1 {
+		return nil, errors.New("could not cancel conversion")
 	}
 	return map[string]any{"id": row.ID, "status": conversion.Cancelled, "idempotent": false}, nil
 }

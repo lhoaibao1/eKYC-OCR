@@ -375,6 +375,7 @@ func (s *Server) listCampaigns(w http.ResponseWriter, r *http.Request) {
 	}
 	ratings := s.lite.campaignRatings(r.Context(), tenantID)
 	position := s.catalogOrder(r.Context(), tenantID)
+	referralID := s.referralCampaignID(r.Context(), tenantID) // Mời CTV: its table rows are order-value tiers
 	people, err := s.participantCounts(r.Context(), tenantID)
 	if err != nil {
 		writeInternal(w, r, err)
@@ -406,7 +407,7 @@ func (s *Server) listCampaigns(w http.ResponseWriter, r *http.Request) {
 		item["created_at"] = stamp(row.CreatedAt)
 		item["starts_at"] = stamp(row.StartsAt)
 		item["ends_at"] = stamp(row.EndsAt)
-		item["offer"] = map[string]any{"banner_url": offer.BannerURL, "thumb_url": offer.ThumbURL, "category": offer.Category, "badge": offer.Badge, "commission_rates": offer.CommissionRates, "highlights": offer.Highlights, "effect": offer.Effect}
+		item["offer"] = map[string]any{"banner_url": offer.BannerURL, "thumb_url": offer.ThumbURL, "category": offer.Category, "badge": offer.Badge, "commission_rates": offer.CommissionRates, "highlights": offer.Highlights, "effect": offer.Effect, "referral": referralID != uuid.Nil && row.ID == referralID}
 		if c.Name != "" {
 			item["name"] = c.Name
 			item["destination_url"] = c.Destination
@@ -462,6 +463,7 @@ func (s *Server) getCampaign(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, r, err)
 		return
 	}
+	offer.Referral = s.isReferralCampaign(r.Context(), tenantID, row.ID)
 	out["offer"] = offer
 	out["participants"] = people[row.ID]
 	if rt, ok := s.lite.campaignRatings(r.Context(), tenantID)[row.ID]; ok {

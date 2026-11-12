@@ -3,7 +3,9 @@ import { Baby, Car, Clapperboard, Coffee, CreditCard, Gamepad2, Gem, Gift, Gradu
 import { formatMinor } from "~/lib/format/money"
 
 // One commission level. Percent is kept in bps (245 = 2,45 %), money in đồng, so later bonus rules can use them.
-export type OfferRate = { label: string; channel: "" | "web" | "app"; kind: "percent" | "fixed"; rate_bps: number; amount_minor: number; note: string }
+// from_minor / to_minor (owner, 2026-11-07, Mời CTV): the order-value range of a tier, only on the Mời CTV campaign
+// (offer.referral); 0 / 0 everywhere else, to_minor = 0 = no upper limit.
+export type OfferRate = { label: string; channel: "" | "web" | "app"; kind: "percent" | "fixed"; rate_bps: number; amount_minor: number; from_minor?: number; to_minor?: number; note: string }
 export type OfferArt = { url: string; thumb: string }
 export type OfferContent = {
   banner_url: string
@@ -18,6 +20,7 @@ export type OfferContent = {
   labels?: { text: string; url: string }[] // extra chips in the hero meta row, optionally linked
   highlights?: string[] // the catalog card's tags, chosen by the admin: hot | featured | top_pay | new
   effect?: string // the effect drawn inside the card: "" | fireworks | confetti
+  referral?: boolean // read-only: this is the Mời CTV campaign, its table rows are order-value tiers
 }
 export type OfferStats = {
   days: number
@@ -134,34 +137,86 @@ export function rateValue(rate: OfferRate): string {
 }
 
 // Editor rows keep what the admin types; toRate turns it into the stored shape or explains what is wrong.
-export type RateDraft = { label: string; channel: OfferRate["channel"]; kind: OfferRate["kind"]; value: string; note: string }
+// from / to are only used on the Mời CTV campaign (referral): the invitee's first disbursed order value range.
+export type RateDraft = { label: string; channel: OfferRate["channel"]; kind: OfferRate["kind"]; value: string; from: string; to: string; note: string }
 
 const grouped = new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 0 })
 export function rateDraft(rate?: OfferRate): RateDraft {
-  if (!rate) return { label: "", channel: "", kind: "percent", value: "", note: "" }
+  if (!rate) return { label: "", channel: "", kind: "percent", value: "", from: "", to: "", note: "" }
   return {
     label: rate.label,
     channel: rate.channel,
     kind: rate.kind,
     value: rate.kind === "percent" ? percent.format(rate.rate_bps / 100) : grouped.format(rate.amount_minor),
+    from: rate.from_minor ? grouped.format(rate.from_minor) : "",
+    to: rate.to_minor ? grouped.format(rate.to_minor) : "",
     note: rate.note,
   }
 }
 
-export function toRate(draft: RateDraft): { rate?: OfferRate; error?: string } {
+// Whole đồng typed with or without dots; "" → 0, malformed → NaN.
+function money(raw: string): number {
+  const digits = raw.trim().replace(/[.\s₫đ,]/gi, "")
+  if (!digits) return 0
+  return /^\d+$/.test(digits) ? Number(digits) : NaN
+}
+
+export function toRate(draft: RateDraft, referral = false): { rate?: OfferRate; error?: string } {
   const label = draft.label.trim()
   const raw = draft.value.trim()
-  if (!label && !raw) return {}
+  if (!label && !raw && !(referral && (draft.from.trim() || draft.to.trim()))) return {}
   if (!label) return { error: "Nhập tên phân loại" }
+  if (referral) {
+    const amount = money(raw)
+    if (!Number.isFinite(amount) || amount <= 0) return { error: "Nhập số tiền lớn hơn 0" }
+    const from = money(draft.from)
+    const to = money(draft.to)
+    if (!Number.isFinite(from) || from < 1) return { error: "Nhập giá trị đơn từ (lớn hơn 0)" }
+    if (!Number.isFinite(to)) return { error: "Giá trị đơn đến không hợp lệ" }
+    if (to && to < from) return { error: "Đơn đến phải lớn hơn hoặc bằng đơn từ" }
+    return { rate: { label, channel: "", kind: "fixed", rate_bps: 0, amount_minor: amount, from_minor: from, to_minor: to, note: draft.note.trim() } }
+  }
   if (draft.kind === "percent") {
     const n = Number(raw.replace(/\s|%/g, "").replace(",", "."))
     if (!Number.isFinite(n) || n <= 0 || n > 100) return { error: "Phần trăm phải lớn hơn 0 và tối đa 100" }
     const bps = Math.round(n * 100)
     if (Math.abs(bps - n * 100) > 1e-6) return { error: "Tối đa 2 chữ số sau dấu phẩy" }
-    return { rate: { label, channel: draft.channel, kind: "percent", rate_bps: bps, amount_minor: 0, note: draft.note.trim() } }
+    return { rate: { label, channel: draft.channel, kind: "percent", rate_bps: bps, amount_minor: 0, from_minor: 0, to_minor: 0, note: draft.note.trim() } }
   }
-  const digits = raw.replace(/[.\s₫đ,]/gi, "")
-  const n = Number(digits)
-  if (!digits || !/^\d+$/.test(digits) || n <= 0) return { error: "Nhập số tiền lớn hơn 0" }
-  return { rate: { label, channel: draft.channel, kind: "fixed", rate_bps: 0, amount_minor: n, note: draft.note.trim() } }
+  const n = money(raw)
+  if (!Number.isFinite(n) || n <= 0) return { error: "Nhập số tiền lớn hơn 0" }
+  return { rate: { label, channel: draft.channel, kind: "fixed", rate_bps: 0, amount_minor: n, from_minor: 0, to_minor: 0, note: draft.note.trim() } }
+}
+
+/**
+ * Mời CTV table checks across rows (the server checks the same and sorts by from): labels unique, only the highest
+ * tier open-ended, ranges not overlapping. One message per row ("" = fine); rows without a rate are skipped.
+ */
+export function referralTableErrors(rates: (OfferRate | undefined)[]): string[] {
+  const errors = rates.map(() => "")
+  const fold = (t: string) => t.trim().toLocaleLowerCase("vi")
+  const seen = new Map<string, number>()
+  rates.forEach((r, i) => {
+    if (!r) return
+    const key = fold(r.label)
+    if (seen.has(key)) errors[i] = "Tên phân loại bị trùng"
+    else seen.set(key, i)
+  })
+  const order = rates.map((r, i) => ({ r, i })).filter((x): x is { r: OfferRate; i: number } => !!x.r).sort((a, b) => (a.r.from_minor ?? 0) - (b.r.from_minor ?? 0))
+  order.forEach(({ r, i }, k) => {
+    if (errors[i]) return
+    const next = order[k + 1]
+    if (!next) return
+    if (!r.to_minor) errors[i] = "Chỉ bậc cao nhất được để trống “Đơn đến”"
+    else if ((next.r.from_minor ?? 0) <= r.to_minor) errors[next.i] = `Khoảng giá trị chồng lên bậc “${r.label}”`
+  })
+  return errors
+}
+
+/** "Đơn 1.000.000–5.000.000 đ", or "Đơn từ 5.000.001 đ" for the open top tier ("" when the row has no range). */
+export function rateRange(rate: OfferRate): string {
+  const from = rate.from_minor ?? 0
+  const to = rate.to_minor ?? 0
+  if (!from && !to) return ""
+  return to ? `Đơn ${grouped.format(from)}–${grouped.format(to)} đ` : `Đơn từ ${grouped.format(from)} đ`
 }

@@ -1,0 +1,7 @@
+{
+  "code": "MOI-CTV",
+  "name": "Mời CTV",
+  "note": "Chiến dịch nội bộ (owner, 2026-11-07): không có đối tác, không postback, không kéo API, không vào đối soát đối tác. HUB tự lên 1 đơn cho người mời khi người được mời đã định danh (eKYC duyệt) và có đơn giải ngân đầu tiên nằm trong một mức của Bảng hoa hồng (Đơn từ / Đơn đến, số tiền cố định). Đơn duyệt ngay (nghi gian lận thì Tạm giữ), giá trị đơn 0đ, hoa hồng = mức trong bảng, trả qua Đối soát nhân sự như mọi hoa hồng. Không Khoán / Chia hoa hồng trên chiến dịch này. Tạo chiến dịch với giới hạn đơn 0.",
+  "report": "orders",
+  "referral": {}
+}

@@ -55,6 +55,10 @@ type projectConfig struct {
 	PayoutPlan *payoutPlan `json:"payout_plan,omitempty"`
 	// Intake: an internal project — members type customers in, no partner link (intake_leads.go).
 	Intake *intakeConfig `json:"intake,omitempty"`
+	// Referral: the Mời CTV campaign (referral_reward.go, owner 2026-11-07) — the HUB itself puts an order on the
+	// inviter when the person they invited qualifies; no partner, no postback, no partner reconciliation. Its
+	// Bảng hoa hồng rows are order-value tiers. Exactly one such campaign in the unit, or Mời CTV stays off.
+	Referral *struct{} `json:"referral,omitempty"`
 
 	file string
 	err  error

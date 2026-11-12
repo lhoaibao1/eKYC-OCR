@@ -19,7 +19,8 @@ import (
 // title, description and picture from the HTML the web server sends; the web server (frontend/server/plugins/
 // share-meta.ts) asks GET /share-meta?path= for them:
 //   - a page the owner set (exact path, e.g. /campaigns/TINVAY or /dang-ky) wins;
-//   - a campaign page (/campaigns/CODE) shows the campaign's name, commission and first banner;
+//   - a campaign page (/campaigns/CODE or /campaigns/<uuid>) shows the campaign: its own setting, else the campaign
+//     templates (name, commission, intro… as variables) and its first banner;
 //   - anything else, the site's default.
 // Set up in Cài đặt → Chia sẻ link (SEO); stored in SQLite tenant setting "share_meta" (one site, tenant uuid.Nil).
 
@@ -35,21 +36,52 @@ type shareMetaPage struct {
 	Origin string `json:"origin,omitempty"`
 }
 
-type shareMetaConfig struct {
-	Title       string          `json:"title"`
-	Description string          `json:"description"`
-	ImageURL    string          `json:"image_url"`
-	Campaigns   bool            `json:"campaigns"` // campaign links show the campaign itself
-	Pages       []shareMetaPage `json:"pages"`
+// Link chiến dịch (owner, 2026-11-08: "Sửa lại thẻ meta SEO khi gửi link chiến dịch đi, cho phép tùy chỉnh trong
+// setting"): the title and description of a campaign link are templates with variables ({chien_dich}, {hoa_hong}…),
+// the picture is the campaign's banner or the site's default, and one campaign can be given its own by its id — so
+// /campaigns/CODE and /campaigns/<uuid> show the same.
+type shareMetaCampaign struct {
+	CampaignID  string `json:"campaign_id"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	ImageURL    string `json:"image_url"`
 }
+
+type shareMetaConfig struct {
+	Title               string              `json:"title"`
+	Description         string              `json:"description"`
+	ImageURL            string              `json:"image_url"`
+	Campaigns           bool                `json:"campaigns"` // campaign links show the campaign itself
+	CampaignTitle       string              `json:"campaign_title"`
+	CampaignDescription string              `json:"campaign_description"`
+	CampaignImage       string              `json:"campaign_image"` // banner | default
+	CampaignOverrides   []shareMetaCampaign `json:"campaign_overrides"`
+	Pages               []shareMetaPage     `json:"pages"`
+}
+
+// The templates that give what campaign links showed before they could be set.
+const (
+	shareCampaignTitle       = "{chien_dich} | {ten_trang}"
+	shareCampaignDescription = "Hoa hồng {hoa_hong} · {nganh} · {gioi_thieu}"
+	shareTitleMax            = 200
+	shareDescriptionMax      = 500
+	shareOverridesMax        = 200
+)
+
+// shareVarNames: the variables a campaign template may use (the settings page shows them as chips).
+var shareVarNames = []string{"chien_dich", "ma", "hoa_hong", "nganh", "gioi_thieu", "doi_tac", "ten_trang"}
 
 func defaultShareMeta() shareMetaConfig {
 	return shareMetaConfig{
-		Title:       "3RDHub Vietnam",
-		Description: "Nền tảng affiliate: chiến dịch, tạo link, theo dõi đơn hàng và hoa hồng.",
-		ImageURL:    "/og-image.png?v=1",
-		Campaigns:   true,
-		Pages:       []shareMetaPage{},
+		Title:               "3RDHub Vietnam",
+		Description:         "Nền tảng affiliate: chiến dịch, tạo link, theo dõi đơn hàng và hoa hồng.",
+		ImageURL:            "/og-image.png?v=1",
+		Campaigns:           true,
+		CampaignTitle:       shareCampaignTitle,
+		CampaignDescription: shareCampaignDescription,
+		CampaignImage:       "banner",
+		CampaignOverrides:   []shareMetaCampaign{},
+		Pages:               []shareMetaPage{},
 	}
 }
 
@@ -57,6 +89,23 @@ func (s *Server) shareMetaConfig(r *http.Request) shareMetaConfig {
 	cfg := defaultShareMeta()
 	if raw, _ := s.lite.TenantSetting(r.Context(), uuid.Nil, shareMetaKey); raw != "" {
 		_ = json.Unmarshal([]byte(raw), &cfg)
+	}
+	return tidyShareConfig(cfg)
+}
+
+// tidyShareConfig fills what an older saved setup lacks with the defaults.
+func tidyShareConfig(cfg shareMetaConfig) shareMetaConfig {
+	if strings.TrimSpace(cfg.CampaignTitle) == "" {
+		cfg.CampaignTitle = shareCampaignTitle
+	}
+	if strings.TrimSpace(cfg.CampaignDescription) == "" {
+		cfg.CampaignDescription = shareCampaignDescription
+	}
+	if cfg.CampaignImage != "default" {
+		cfg.CampaignImage = "banner"
+	}
+	if cfg.CampaignOverrides == nil {
+		cfg.CampaignOverrides = []shareMetaCampaign{}
 	}
 	if cfg.Pages == nil {
 		cfg.Pages = []shareMetaPage{}
@@ -129,52 +178,173 @@ func shareCommission(table []offerRate, spec string) string {
 	return strings.Join(parts, " · ")
 }
 
-// campaignShare: what a campaign link shows; ok false when the path is not a known campaign.
-func (s *Server) campaignShare(r *http.Request, path string) (shareMetaPage, bool) {
-	code, found := strings.CutPrefix(path, "/campaigns/")
-	if !found || code == "" || strings.Contains(code, "/") {
-		return shareMetaPage{}, false
+// shareExcerpt: a rich-text section as plain text of at most max characters, cut after a whole sentence when one
+// ends in the second half, else after a whole word with "…" — never in the middle of a word.
+func shareExcerpt(v string, max int) string {
+	v = plainShare(v, 1<<30)
+	r := []rune(v)
+	if len(r) <= max {
+		return v
 	}
-	var id uuid.UUID
-	var name, spec, status string
-	if err := s.pool.QueryRow(r.Context(), `SELECT id, name, commission, status FROM campaigns WHERE upper(slug) = upper($1) OR id::text = $1 ORDER BY created_at LIMIT 1`, code).Scan(&id, &name, &spec, &status); err != nil || status == "draft" || status == "archived" {
-		return shareMetaPage{}, false
+	cut := r[:max]
+	for i := len(cut) - 1; i >= max/2; i-- {
+		if (cut[i] == '.' || cut[i] == '!' || cut[i] == '?' || cut[i] == '…') && (i+1 >= len(r) || r[i+1] == ' ') {
+			return string(cut[:i+1])
+		}
 	}
-	offer, _ := s.lite.Offer(r.Context(), id)
-	desc := []string{}
-	if c := shareCommission(offer.CommissionRates, spec); c != "" {
-		desc = append(desc, "Hoa hồng "+c)
+	end := max - 1 // room for "…"
+	if r[end] != ' ' {
+		for end > 0 && cut[end-1] != ' ' {
+			end--
+		}
+		if end < max/2 { // one very long word: cut it
+			end = max - 1
+		}
 	}
-	if offer.Category != "" {
-		desc = append(desc, offer.Category)
-	}
-	if intro := plainShare(offer.Sections["intro"], 150); intro != "" {
-		desc = append(desc, intro)
-	}
-	out := shareMetaPage{Path: path, Title: name, Description: strings.Join(desc, " · ")}
-	if len(offer.Banners) > 0 {
-		out.ImageURL = offer.Banners[0].URL
-	} else if offer.BannerURL != "" {
-		out.ImageURL = offer.BannerURL
-	}
-	return out, true
+	return strings.TrimRight(string(r[:end]), " ,;:·-–—|") + "…"
 }
 
-// GET /share-meta?path= — public: the title, description and picture a link to this path shows.
-func (s *Server) getShareMeta(w http.ResponseWriter, r *http.Request) {
-	cfg := s.shareMetaConfig(r)
-	path := cleanSharePath(r.URL.Query().Get("path"))
-	out := shareMetaPage{Path: path, Title: cfg.Title, Description: cfg.Description, ImageURL: cfg.ImageURL}
-	if cfg.Campaigns {
-		if c, ok := s.campaignShare(r, path); ok {
-			out.Title = c.Title + " | " + cfg.Title
-			if c.Description != "" {
-				out.Description = c.Description
-			}
-			if c.ImageURL != "" {
-				out.ImageURL = c.ImageURL
-			}
+// A template is cut into parts at its separators (" · ", " | ", " - ", " – ", " — ", "•"): a part whose variables are
+// all empty is left out with its separator, so "Hoa hồng {hoa_hong} · {nganh}" without a commission is just the
+// category, and nothing starts or ends with a separator.
+var (
+	shareSep = regexp.MustCompile(`\s*[·|•]\s*|(?:^|\s+)[-–—](?:\s+|$)`)
+	shareVar = regexp.MustCompile(`\{([a-z_]+)\}`)
+)
+
+func renderShareTemplate(tpl string, vars map[string]string) string {
+	tpl = strings.Join(strings.Fields(tpl), " ")
+	seps := shareSep.FindAllString(tpl, -1)
+	parts := shareSep.Split(tpl, -1)
+	var b strings.Builder
+	pending := ""
+	for i, part := range parts {
+		if i > 0 {
+			pending = strings.TrimSpace(seps[i-1])
 		}
+		used, filled := 0, 0
+		text := shareVar.ReplaceAllStringFunc(part, func(m string) string {
+			v, ok := vars[m[1:len(m)-1]]
+			if !ok {
+				return m
+			}
+			used++
+			v = strings.TrimSpace(v)
+			if v != "" {
+				filled++
+			}
+			return v
+		})
+		text = strings.Join(strings.Fields(text), " ")
+		if text == "" || (used > 0 && filled == 0) {
+			continue
+		}
+		if b.Len() > 0 {
+			b.WriteString(" " + pending + " ")
+		}
+		b.WriteString(text)
+	}
+	return b.String()
+}
+
+// shareClip keeps a finished title / description within max characters, at a word.
+func shareClip(v string, max int) string {
+	if len([]rune(v)) <= max {
+		return v
+	}
+	return shareExcerpt(v, max)
+}
+
+// shareCampaignInfo: what a campaign link is about.
+type shareCampaignInfo struct {
+	ID         uuid.UUID
+	Name       string
+	Slug       string
+	Advertiser string
+	Spec       string
+	Offer      campaignOffer
+}
+
+func (c shareCampaignInfo) vars(cfg shareMetaConfig) map[string]string {
+	return map[string]string{
+		"chien_dich": c.Name,
+		"ma":         c.Slug,
+		"hoa_hong":   shareCommission(c.Offer.CommissionRates, c.Spec),
+		"nganh":      c.Offer.Category,
+		"gioi_thieu": shareExcerpt(c.Offer.Sections["intro"], 150),
+		"doi_tac":    c.Advertiser,
+		"ten_trang":  cfg.Title,
+	}
+}
+
+func (c shareCampaignInfo) banner() string {
+	if len(c.Offer.Banners) > 0 && c.Offer.Banners[0].URL != "" {
+		return c.Offer.Banners[0].URL
+	}
+	return c.Offer.BannerURL
+}
+
+// lookupShareCampaign finds the campaign of a /campaigns/CODE or /campaigns/<uuid> link; ok false when the path is
+// not a shown campaign.
+func (s *Server) lookupShareCampaign(r *http.Request, path string) (shareCampaignInfo, bool) {
+	code, found := strings.CutPrefix(path, "/campaigns/")
+	if !found || code == "" || strings.Contains(code, "/") {
+		return shareCampaignInfo{}, false
+	}
+	var c shareCampaignInfo
+	var status string
+	if err := s.pool.QueryRow(r.Context(), `SELECT c.id, c.name, c.slug, coalesce(a.name, ''), c.commission, c.status
+		FROM campaigns c LEFT JOIN projects p ON p.id = c.project_id LEFT JOIN advertisers a ON a.id = p.advertiser_id
+		WHERE upper(c.slug) = upper($1) OR c.id::text = lower($1) ORDER BY c.created_at LIMIT 1`, code).Scan(&c.ID, &c.Name, &c.Slug, &c.Advertiser, &c.Spec, &status); err != nil || status == "draft" || status == "archived" {
+		return shareCampaignInfo{}, false
+	}
+	c.Offer, _ = s.lite.Offer(r.Context(), c.ID)
+	return c, true
+}
+
+// campaignShareMeta: what a campaign link shows. The campaign's own setting wins field by field; an empty field
+// takes the templates (when campaign links show the campaign) or the site default.
+func campaignShareMeta(cfg shareMetaConfig, c shareCampaignInfo) shareMetaPage {
+	vars := c.vars(cfg)
+	out := shareMetaPage{Title: cfg.Title, Description: cfg.Description, ImageURL: cfg.ImageURL}
+	var own shareMetaCampaign
+	for _, o := range cfg.CampaignOverrides {
+		if strings.EqualFold(o.CampaignID, c.ID.String()) {
+			own = o
+			break
+		}
+	}
+	title, desc := own.Title, own.Description
+	if cfg.Campaigns {
+		if title == "" {
+			title = cfg.CampaignTitle
+		}
+		if desc == "" {
+			desc = cfg.CampaignDescription
+		}
+		if cfg.CampaignImage != "default" && c.banner() != "" {
+			out.ImageURL = c.banner()
+		}
+	}
+	if v := renderShareTemplate(title, vars); v != "" {
+		out.Title = shareClip(v, shareTitleMax)
+	}
+	if v := renderShareTemplate(desc, vars); v != "" {
+		out.Description = shareClip(v, shareDescriptionMax)
+	}
+	if own.ImageURL != "" {
+		out.ImageURL = own.ImageURL
+	}
+	return out
+}
+
+// shareMetaFor: what a link to this path shows under this setup — a page set by exact path wins, then a campaign,
+// then the site default.
+func (s *Server) shareMetaFor(r *http.Request, cfg shareMetaConfig, path string) shareMetaPage {
+	out := shareMetaPage{Path: path, Title: cfg.Title, Description: cfg.Description, ImageURL: cfg.ImageURL}
+	if c, ok := s.lookupShareCampaign(r, path); ok {
+		out = campaignShareMeta(cfg, c)
+		out.Path = path
 	}
 	for _, p := range cfg.Pages {
 		if strings.EqualFold(p.Path, path) {
@@ -193,6 +363,12 @@ func (s *Server) getShareMeta(w http.ResponseWriter, r *http.Request) {
 	if c, err := s.signupConfig(r.Context()); err == nil && c.PublicURL != "" {
 		out.Origin = strings.TrimSuffix(c.PublicURL, "/")
 	}
+	return out
+}
+
+// GET /share-meta?path= — public: the title, description and picture a link to this path shows.
+func (s *Server) getShareMeta(w http.ResponseWriter, r *http.Request) {
+	out := s.shareMetaFor(r, s.shareMetaConfig(r), cleanSharePath(r.URL.Query().Get("path")))
 	w.Header().Set("Cache-Control", "no-store")
 	platformhttp.WriteData(w, http.StatusOK, out)
 }
@@ -210,25 +386,17 @@ func shareImageOK(v string) bool {
 	return v == "" || strings.HasPrefix(v, "/api/v1/campaign-art/") || strings.HasPrefix(v, "/og-image.png") || strings.HasPrefix(v, "https://")
 }
 
-// PUT /share-meta/settings — the default, the campaign switch and the pages (Admin).
-func (s *Server) putShareMetaSettings(w http.ResponseWriter, r *http.Request) {
-	if !s.can(r, "settings.manage") {
-		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "missing permission")
-		return
-	}
-	var in shareMetaConfig
-	if err := platformhttp.Decode(r, &in); err != nil {
-		badRequest(w, r, "Nội dung không hợp lệ")
-		return
-	}
+// cleanShareMeta checks a setup from the settings page; msg is what to tell the admin when it cannot be saved.
+func (s *Server) cleanShareMeta(r *http.Request, in shareMetaConfig) (out shareMetaConfig, msg string, err error) {
 	in.Title, in.Description = strings.TrimSpace(in.Title), strings.TrimSpace(in.Description)
 	if in.Title == "" {
-		badRequest(w, r, "Nhập tiêu đề mặc định")
-		return
+		return in, "Nhập tiêu đề mặc định", nil
 	}
 	if len(in.Pages) > 100 {
-		badRequest(w, r, "Tối đa 100 link")
-		return
+		return in, "Tối đa 100 link", nil
+	}
+	if len(in.CampaignOverrides) > shareOverridesMax {
+		return in, fmt.Sprintf("Tối đa %d chiến dịch đặt riêng", shareOverridesMax), nil
 	}
 	check := func(title, desc, img string) string {
 		switch {
@@ -241,38 +409,156 @@ func (s *Server) putShareMetaSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		return ""
 	}
+	known := map[string]bool{}
+	for _, v := range shareVarNames {
+		known[v] = true
+	}
+	checkTemplate := func(title, desc, img string) string {
+		switch {
+		case len([]rune(title)) > shareTitleMax:
+			return fmt.Sprintf("Tiêu đề tối đa %d ký tự", shareTitleMax)
+		case len([]rune(desc)) > shareDescriptionMax:
+			return fmt.Sprintf("Mô tả tối đa %d ký tự", shareDescriptionMax)
+		case !shareImageOK(img):
+			return "Ảnh phải tải lên hoặc là link https://"
+		}
+		for _, m := range shareVar.FindAllStringSubmatch(title+" "+desc, -1) {
+			if !known[m[1]] {
+				return "Không có biến {" + m[1] + "}"
+			}
+		}
+		return ""
+	}
 	if msg := check(in.Title, in.Description, in.ImageURL); msg != "" {
-		badRequest(w, r, msg)
-		return
+		return in, msg, nil
+	}
+	in.CampaignTitle, in.CampaignDescription = strings.TrimSpace(in.CampaignTitle), strings.TrimSpace(in.CampaignDescription)
+	if msg := checkTemplate(in.CampaignTitle, in.CampaignDescription, ""); msg != "" {
+		return in, "Link chiến dịch: " + msg, nil
+	}
+	if in.CampaignImage != "" && in.CampaignImage != "banner" && in.CampaignImage != "default" {
+		return in, "Ảnh link chiến dịch không hợp lệ", nil
 	}
 	seen := map[string]bool{}
 	pages := []shareMetaPage{}
 	for _, p := range in.Pages {
 		p.Path = cleanSharePath(p.Path)
 		p.Title, p.Description = strings.TrimSpace(p.Title), strings.TrimSpace(p.Description)
+		p.Origin = ""
 		if p.Path == "" && p.Title == "" && p.Description == "" && p.ImageURL == "" {
 			continue
 		}
 		if !strings.HasPrefix(p.Path, "/") || strings.ContainsAny(p.Path, " \t") {
-			badRequest(w, r, "Link phải là đường dẫn trong app, bắt đầu bằng / (vd. /campaigns/TINVAY)")
-			return
+			return in, "Link phải là đường dẫn trong app, bắt đầu bằng / (vd. /campaigns/TINVAY)", nil
 		}
 		if seen[strings.ToLower(p.Path)] {
-			badRequest(w, r, "Link "+p.Path+" bị trùng")
-			return
+			return in, "Link " + p.Path + " bị trùng", nil
 		}
 		seen[strings.ToLower(p.Path)] = true
 		if msg := check(p.Title, p.Description, p.ImageURL); msg != "" {
-			badRequest(w, r, p.Path+": "+msg)
-			return
+			return in, p.Path + ": " + msg, nil
 		}
 		pages = append(pages, p)
 	}
 	in.Pages = pages
+	overrides := []shareMetaCampaign{}
+	if len(in.CampaignOverrides) > 0 {
+		tenant, _ := platformhttp.TenantID(r.Context())
+		names := map[string]string{}
+		rows, err := s.pool.Query(r.Context(), `SELECT id, name FROM campaigns WHERE tenant_id = $1`, tenant)
+		if err != nil {
+			return in, "", err
+		}
+		for rows.Next() {
+			var id uuid.UUID
+			var name string
+			if rows.Scan(&id, &name) == nil {
+				names[id.String()] = name
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return in, "", err
+		}
+		seen := map[string]bool{}
+		for _, o := range in.CampaignOverrides {
+			o.Title, o.Description, o.ImageURL = strings.TrimSpace(o.Title), strings.TrimSpace(o.Description), strings.TrimSpace(o.ImageURL)
+			id, err := uuid.Parse(strings.TrimSpace(o.CampaignID))
+			if strings.TrimSpace(o.CampaignID) == "" && o.Title == "" && o.Description == "" && o.ImageURL == "" {
+				continue
+			}
+			if err != nil || names[id.String()] == "" {
+				return in, "Chọn chiến dịch cho từng dòng đặt riêng", nil
+			}
+			o.CampaignID = id.String()
+			if seen[o.CampaignID] {
+				return in, "Chiến dịch " + names[o.CampaignID] + " được đặt riêng hai lần", nil
+			}
+			seen[o.CampaignID] = true
+			if msg := checkTemplate(o.Title, o.Description, o.ImageURL); msg != "" {
+				return in, names[o.CampaignID] + ": " + msg, nil
+			}
+			if o.Title == "" && o.Description == "" && o.ImageURL == "" {
+				continue
+			}
+			overrides = append(overrides, o)
+		}
+	}
+	in.CampaignOverrides = overrides
+	return tidyShareConfig(in), "", nil
+}
+
+// PUT /share-meta/settings — the default, the campaign links and the pages (Admin).
+func (s *Server) putShareMetaSettings(w http.ResponseWriter, r *http.Request) {
+	if !s.can(r, "settings.manage") {
+		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "missing permission")
+		return
+	}
+	var in shareMetaConfig
+	if err := platformhttp.Decode(r, &in); err != nil {
+		badRequest(w, r, "Nội dung không hợp lệ")
+		return
+	}
+	in, msg, err := s.cleanShareMeta(r, in)
+	if err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	if msg != "" {
+		badRequest(w, r, msg)
+		return
+	}
 	raw, _ := json.Marshal(in)
 	if err := s.lite.SaveTenantSetting(r.Context(), uuid.Nil, shareMetaKey, string(raw)); err != nil {
 		writeInternal(w, r, err)
 		return
 	}
 	platformhttp.WriteData(w, http.StatusOK, in)
+}
+
+// POST /share-meta/preview {config, path} — what a link would show under a setup not saved yet (Admin): the settings
+// page's preview, drawn by the same rules as the real tags.
+func (s *Server) previewShareMeta(w http.ResponseWriter, r *http.Request) {
+	if !s.can(r, "settings.manage") {
+		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "missing permission")
+		return
+	}
+	var in struct {
+		Config shareMetaConfig `json:"config"`
+		Path   string          `json:"path"`
+	}
+	if err := platformhttp.Decode(r, &in); err != nil {
+		badRequest(w, r, "Nội dung không hợp lệ")
+		return
+	}
+	cfg, msg, err := s.cleanShareMeta(r, in.Config)
+	if err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	if msg != "" {
+		badRequest(w, r, msg)
+		return
+	}
+	platformhttp.WriteData(w, http.StatusOK, s.shareMetaFor(r, cfg, cleanSharePath(in.Path)))
 }

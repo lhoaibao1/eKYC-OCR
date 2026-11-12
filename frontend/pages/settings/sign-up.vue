@@ -20,6 +20,9 @@ type View = {
   from_name: string
 }
 const { can } = useAccess()
+const { feature } = useFeatures()
+// Thưởng mời CTV (owner, 2026-11-07): with it on, every member's code is accepted, not only TeamLead / AM.
+const anyMemberRefers = computed(() => feature("moi_ctv_thuong"))
 const manage = computed(() => can("settings.manage"))
 const client = useQueryClient()
 const key = ["/api/v1/tenant/signup-settings"]
@@ -85,7 +88,8 @@ const statusLine = computed(() => {
           </header>
           <ul class="su-facts">
             <li>Người đăng ký mới vào doanh nghiệp này với vai trò <b>Publisher</b>. Admin đổi vai trò sau ở Phân quyền.</li>
-            <li>Mã giới thiệu không bắt buộc. Chỉ mã của <b>TeamLead</b> hoặc <b>AM</b> được chấp nhận; người nhập mã sẽ do người đó quản lý. Admin đặt mã nhân viên ở <b>Phân quyền → Theo người dùng</b>.</li>
+            <li v-if="anyMemberRefers">Mã giới thiệu không bắt buộc. Mã của mọi thành viên (Publisher, DSA, TSA, TeamLead, AM, HOD) đều được chấp nhận. Người mời là TeamLead hoặc AM thì người đó quản lý người mới; người mời là Publisher, DSA hoặc TSA thì quản lý của người mời quản lý; người mời là HOD hoặc chưa có quản lý thì admin gán sau. Người được mời định danh xong và có đơn giải ngân đầu tiên thì người mời được lên 1 đơn chiến dịch <b>Mời CTV</b>. Admin đặt mã nhân viên ở <b>Phân quyền → Theo người dùng</b>.</li>
+            <li v-else>Mã giới thiệu không bắt buộc. Chỉ mã của <b>TeamLead</b> hoặc <b>AM</b> được chấp nhận; người nhập mã sẽ do người đó quản lý. Admin đặt mã nhân viên ở <b>Phân quyền → Theo người dùng</b>.</li>
             <li>Link xác nhận có hiệu lực 24 giờ. Chưa xác nhận thì chưa có tài khoản, không đăng nhập được.</li>
             <li v-if="query.data.value?.data && !query.data.value.data.this_tenant" class="su-warn">Đăng ký đang gắn với một doanh nghiệp khác. Bấm Lưu ở đây sẽ chuyển người đăng ký mới về doanh nghiệp này.</li>
           </ul>

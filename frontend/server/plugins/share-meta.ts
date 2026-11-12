@@ -66,7 +66,9 @@ export default defineNitroPlugin((nitro) => {
     const tags = [
       `<title>${esc(meta.title)}</title>`,
       `<meta name="description" content="${esc(meta.description)}">`,
-      `<meta property="og:url" content="${esc(origin + path)}">`,
+      // The whole link, query included: each invite link (/signup?ref=RD…) is its own preview for Zalo instead of all
+      // sharing /signup's cached card (owner, 2026-11-07: "zalo vẫn k nhận được").
+      `<meta property="og:url" content="${esc(origin + (event.path || path).slice(0, 500))}">`,
       `<meta property="og:title" content="${esc(meta.title)}">`,
       `<meta property="og:description" content="${esc(meta.description)}">`,
       `<meta name="twitter:title" content="${esc(meta.title)}">`,

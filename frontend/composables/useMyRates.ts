@@ -14,7 +14,7 @@ export function useMyRates() {
     staleTime: 60_000,
   })
   const mine = (campaign: unknown): Record<string, SplitRate> | undefined => query.data.value?.data?.[String(campaign ?? "")]
-  const row = (label: string, r: SplitRate, base?: OfferRate): OfferRate => ({ label, channel: base?.channel ?? "", kind: r.kind, rate_bps: r.kind === "percent" ? r.amount : 0, amount_minor: r.kind === "fixed" ? r.amount : 0, note: "" })
+  const row = (label: string, r: SplitRate, base?: OfferRate): OfferRate => ({ label, channel: base?.channel ?? "", kind: r.kind, rate_bps: r.kind === "percent" ? r.amount : 0, amount_minor: r.kind === "fixed" ? r.amount : 0, from_minor: base?.from_minor ?? 0, to_minor: base?.to_minor ?? 0, note: "" })
 
   // The offer's commission table for this member: their own rate per level (TinVay High / Medium / Low), or the
   // campaign's table when the split does not reach them.

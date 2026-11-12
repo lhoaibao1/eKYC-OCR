@@ -214,7 +214,7 @@ func TestCreatePublisherAccount(t *testing.T) {
 	if err := s.pool.QueryRow(ctx, `SELECT tu.id, u.id FROM tenant_users tu JOIN users u ON u.id = tu.user_id WHERE u.email = $1`, email).Scan(&member, &uid); err != nil {
 		t.Fatal(err)
 	}
-	if !s.lite.canRefer(ctx, member) {
+	if !s.lite.canRefer(ctx, member, referralRolesNarrow) {
 		t.Fatal("TeamLead role not assigned")
 	}
 	p, _, _ := s.lite.Account(ctx, uid)

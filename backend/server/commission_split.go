@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -290,11 +291,25 @@ type campaignLevel struct {
 	Default *splitRate `json:"default"`
 }
 
-func (s *Server) campaignLevels(ctx context.Context, campaign uuid.UUID) []campaignLevel {
+// offerTable: the campaign's Bảng hoa hồng rows (nil without a table).
+func (s *Server) offerTable(ctx context.Context, campaign uuid.UUID) []offerRate {
 	var raw string
 	_ = s.lite.db.QueryRowContext(ctx, `SELECT commission_table FROM campaign_offer WHERE campaign_id = ?`, campaign.String()).Scan(&raw)
 	var table []offerRate
-	_ = json.Unmarshal([]byte(raw), &table)
+	if json.Unmarshal([]byte(raw), &table) != nil {
+		return nil
+	}
+	return table
+}
+
+// tieredCampaign: the campaign pays by order-value tiers (Mời CTV). Such a campaign has no Khoán / Chia: the
+// referrer always gets the whole tier (review 2026-11-07), so prices and manager splits are skipped and refused.
+func (s *Server) tieredCampaign(ctx context.Context, campaign uuid.UUID) bool {
+	return tieredTable(s.offerTable(ctx, campaign))
+}
+
+func (s *Server) campaignLevels(ctx context.Context, campaign uuid.UUID) []campaignLevel {
+	table := s.offerTable(ctx, campaign)
 	var out []campaignLevel
 	seen := map[string]bool{}
 	for _, r := range table {
@@ -318,12 +333,27 @@ func (s *Server) campaignLevels(ctx context.Context, campaign uuid.UUID) []campa
 // tableOwn: what a member without a price or split earns on one order — the campaign's Bảng hoa hồng (owner,
 // 2026-10-27: the commission is set once, in the campaign's table by type; the old single "Trả Publisher" price only
 // counts for a campaign with no table). The row of the order's level, else the first row; nil without a table.
+//
+// A tiered table (Mời CTV) pays the row whose label is the order's level (orderLevel picks it by the order value);
+// an order whose value is in no tier any more (the table was changed) earns 0, never the first row.
 func (s *Server) tableOwn(ctx context.Context, campaign uuid.UUID, level string, sale int64) *int64 {
-	var raw string
-	_ = s.lite.db.QueryRowContext(ctx, `SELECT commission_table FROM campaign_offer WHERE campaign_id = ?`, campaign.String()).Scan(&raw)
-	var table []offerRate
-	if json.Unmarshal([]byte(raw), &table) != nil || len(table) == 0 {
+	table := s.offerTable(ctx, campaign)
+	if len(table) == 0 {
 		return nil
+	}
+	if tieredTable(table) {
+		v := int64(0)
+		for _, r := range table {
+			if level != "" && strings.EqualFold(strings.TrimSpace(r.Label), level) {
+				rate := splitRate{Kind: "fixed", Amount: r.AmountMinor}
+				if r.Kind == "percent" {
+					rate = splitRate{Kind: "percent", Amount: r.RateBps}
+				}
+				v = rate.of(sale)
+				break
+			}
+		}
+		return &v
 	}
 	row := table[0]
 	for _, r := range table {
@@ -342,7 +372,24 @@ func (s *Server) tableOwn(ctx context.Context, campaign uuid.UUID, level string,
 
 // orderLevel: the level of one order — its value in the project's category field (Cài đặt doanh thu: "theo mã"),
 // matched to a level name; "" when the campaign has no levels or the order names none.
+//
+// Mời CTV (tiered table): a level set by hand still wins; otherwise the row whose tier holds the order value kept in
+// params _tier_value (the invited person's disbursed order); "" when no tier holds it.
 func (s *Server) orderLevel(ctx context.Context, tenant, project, campaign uuid.UUID, params map[string]string) string {
+	if table := s.offerTable(ctx, campaign); tieredTable(table) {
+		if v := strings.TrimSpace(params["_level"]); v != "" {
+			for _, r := range table {
+				if strings.EqualFold(strings.TrimSpace(r.Label), v) {
+					return strings.TrimSpace(r.Label)
+				}
+			}
+		}
+		v, _ := strconv.ParseInt(strings.TrimSpace(params["_tier_value"]), 10, 64)
+		if t, ok := pickTier(table, v); ok {
+			return strings.TrimSpace(t.Label)
+		}
+		return ""
+	}
 	levels := s.campaignLevels(ctx, campaign)
 	if len(levels) < 2 {
 		return ""
@@ -387,6 +434,9 @@ func metadataParams(meta string) map[string]string {
 func (s *Server) orderSplit(ctx context.Context, tenant, campaign, publisher uuid.UUID, sale int64, level string) (*int64, []publisherShare) {
 	if publisher == uuid.Nil {
 		return nil, nil
+	}
+	if s.tieredCampaign(ctx, campaign) { // Mời CTV: the whole tier to the referrer, no manager shares
+		return s.tableOwn(ctx, campaign, level, sale), nil
 	}
 	c := s.splitContext(ctx, tenant, campaign, level)
 	member := uuid.Nil
@@ -608,6 +658,9 @@ func (s *Server) setMemberRate(ctx context.Context, tenant, campaign uuid.UUID, 
 	}
 	if err := s.lite.ensureSplit(ctx); err != nil {
 		return err
+	}
+	if !remove && s.tieredCampaign(ctx, campaign) {
+		return splitError{http.StatusUnprocessableEntity, "Chiến dịch Mời CTV không chia hoa hồng: người mời nhận đủ mức theo bảng"}
 	}
 	if remove {
 		_, err := s.lite.db.ExecContext(ctx, `DELETE FROM member_rate WHERE tenant_id = ? AND campaign_id = ? AND tenant_user_id = ? AND level = ?`, tenant.String(), campaign.String(), member.String(), level)

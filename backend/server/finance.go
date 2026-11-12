@@ -414,13 +414,13 @@ func (s *Server) listStatements(w http.ResponseWriter, r *http.Request) {
 	tenant := s.tenantOf(r)
 	files := s.financeFileMap(ctx, tenant, "statement")
 	rows, err := s.pool.Query(ctx, `
-WITH live AS (SELECT pr.advertiser_id,COALESCE(m.period,to_char((CASE WHEN c.project_id=ANY($2::uuid[]) THEN c.created_at ELSE COALESCE(c.approved_at,c.created_at) END) AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM')) period,count(*) cases,COALESCE(sum(c.advertiser_payout),0)::bigint amount FROM conversions c JOIN projects pr ON pr.id=c.project_id LEFT JOIN finance_case_period m ON m.tenant_id=c.tenant_id AND m.conversion_id=c.id WHERE c.tenant_id=$1 AND c.status IN ('approved','paid') GROUP BY 1,2)
+WITH live AS (SELECT pr.advertiser_id,COALESCE(m.period,to_char((CASE WHEN c.project_id=ANY($2::uuid[]) THEN c.created_at ELSE COALESCE(c.approved_at,c.created_at) END) AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM')) period,count(*) cases,COALESCE(sum(c.advertiser_payout),0)::bigint amount FROM conversions c JOIN projects pr ON pr.id=c.project_id LEFT JOIN finance_case_period m ON m.tenant_id=c.tenant_id AND m.conversion_id=c.id WHERE c.tenant_id=$1 AND c.status IN ('approved','paid') AND NOT (c.project_id=ANY($3::uuid[])) GROUP BY 1,2)
 SELECT st.id, st.advertiser_id, COALESCE(a.name, ''), st.period, st.status, st.our_amount, st.partner_amount, st.diff_note,
   st.invoice_no, st.invoice_date, st.invoice_amount, st.updated_at,st.vat_mode,st.vat_rate_bps,st.statement_no,st.invoice_kind,
   (SELECT count(*) FROM finance_statement_items i WHERE i.statement_id = st.id),
   COALESCE((SELECT sum(CASE WHEN c.status='paid' THEN GREATEST(i.owed,COALESCE((SELECT sum(pp.amount) FROM partner_payments pp WHERE pp.conversion_id=c.id),0)) ELSE COALESCE((SELECT sum(pp.amount) FROM partner_payments pp WHERE pp.conversion_id=c.id),0) END) FROM finance_statement_items i JOIN conversions c ON c.id=i.conversion_id WHERE i.statement_id=st.id),0)::bigint,COALESCE(live.cases,0),COALESCE(live.amount,0)
 FROM finance_statements st LEFT JOIN advertisers a ON a.id = st.advertiser_id LEFT JOIN live ON live.advertiser_id=st.advertiser_id AND live.period=st.period
-WHERE st.tenant_id = $1 ORDER BY st.period DESC, a.name`, tenant, s.orderDateProjects(ctx, tenant))
+WHERE st.tenant_id = $1 ORDER BY st.period DESC, a.name`, tenant, s.orderDateProjects(ctx, tenant), s.referralProjects(ctx, tenant)) // Mời CTV: no partner
 	if err != nil {
 		writeInternal(w, r, err)
 		return

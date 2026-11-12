@@ -29,10 +29,10 @@ func (s *Server) rebuildStatement(ctx context.Context, tx pgx.Tx, tenant, id, ad
 	tag, err := tx.Exec(ctx, `INSERT INTO finance_statement_items (statement_id, conversion_id, owed)
 SELECT $1, c.id, COALESCE(c.advertiser_payout, 0) FROM conversions c JOIN projects p ON p.id = c.project_id
 LEFT JOIN finance_case_period m ON m.tenant_id = c.tenant_id AND m.conversion_id = c.id
-WHERE c.tenant_id = $2 AND p.advertiser_id = $3 AND c.status IN ('approved', 'paid')
+WHERE c.tenant_id = $2 AND p.advertiser_id = $3 AND c.status IN ('approved', 'paid') AND NOT (c.project_id = ANY($6::uuid[]))
   AND COALESCE(m.period, to_char((CASE WHEN c.project_id = ANY($5::uuid[]) THEN c.created_at ELSE COALESCE(c.approved_at, c.created_at) END) AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM')) = $4
   AND NOT EXISTS (SELECT 1 FROM finance_statement_items i2 JOIN finance_statements s2 ON s2.id = i2.statement_id
-    WHERE i2.conversion_id = c.id AND s2.id <> $1 AND s2.status = 'locked')`, id, tenant, adv, period, s.orderDateProjects(ctx, tenant))
+    WHERE i2.conversion_id = c.id AND s2.id <> $1 AND s2.status = 'locked')`, id, tenant, adv, period, s.orderDateProjects(ctx, tenant), s.referralProjects(ctx, tenant)) // Mời CTV orders are no partner's case
 	if err != nil {
 		return 0, err
 	}

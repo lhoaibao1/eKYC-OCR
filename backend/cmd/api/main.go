@@ -329,6 +329,8 @@ func main() {
 		logg.Info("doisoat app: background jobs off")
 	} else if server.UATMode {
 		go server.Supervise(workers, "RunLiveLoop", srv.RunLiveLoop)
+		// Mời CTV (owner, 2026-11-07): only puts MOI-CTV orders in the HUB's own data (no network), so it runs on UAT too.
+		go server.Supervise(workers, "RunReferralRewardLoop", srv.RunReferralRewardLoop)
 	} else {
 		go server.Supervise(workers, "RunZaloBotPoller", srv.RunZaloBotPoller)
 		go server.Supervise(workers, "RunZaloOARenewLoop", srv.RunZaloOARenewLoop)
@@ -346,6 +348,7 @@ func main() {
 		go server.Supervise(workers, "RunAssetSweep", srv.RunAssetSweep)
 		go server.Supervise(workers, "RunPayoutGateway", srv.RunPayoutGateway)
 		go server.Supervise(workers, "RunLiteReconcileLoop", srv.RunLiteReconcileLoop)
+		go server.Supervise(workers, "RunReferralRewardLoop", srv.RunReferralRewardLoop)
 		// No automatic payment slips (owner, 2026-10-08: payouts are recorded from the owner's Excel file).
 		// go srv.RunPayoutLoop(workers)
 	}

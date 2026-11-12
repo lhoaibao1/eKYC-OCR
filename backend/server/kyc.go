@@ -647,6 +647,9 @@ func (s *Server) reviewKYC(w http.ResponseWriter, r *http.Request) {
 	if body.Decision == "approved" {
 		tenant, _ := platformhttp.TenantID(ctx)
 		_, _ = s.pool.Exec(ctx, `UPDATE publishers p SET status = 'approved', updated_at = now() FROM users u WHERE u.id = $2 AND p.email = u.email AND p.tenant_id = $1 AND p.status = 'pending'`, tenant, uid)
+		// Mời CTV (owner, 2026-11-07): an invited person who already has a disbursed order gets their inviter the MOI-CTV order now,
+		// not at the next 5-minute scan.
+		s.scanReferralUserSoon(tenant, uid)
 	}
 	k, _, _ := s.lite.KYC(ctx, uid)
 	{

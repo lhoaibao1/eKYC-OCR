@@ -27,7 +27,8 @@ const (
 )
 
 // idCasesSQL: $1 tenant, $2 updated_since (timestamptz, NULL = none), $3 cursor updated_at (NULL = first page),
-// $4 cursor id, $5 limit+1 (one extra row tells whether another page exists). Order is always (updated_at, id).
+// $4 cursor id, $5 limit+1 (one extra row tells whether another page exists), $6 projects left out (Mời CTV: the HUB's
+// own orders, no partner — they are paid through the member statements). Order is always (updated_at, id).
 const idCasesSQL = `
 SELECT c.id, COALESCE(c.external_order_id, ''), c.campaign_id, upper(cp.slug), cp.name,
   pr.id, pr.name, COALESCE(a.name, ''), pr.advertiser_id,
@@ -45,7 +46,7 @@ LEFT JOIN LATERAL (
   FROM conversion_assignments x WHERE x.conversion_id = c.id
   ORDER BY x.assigned_at DESC, x.id DESC LIMIT 1
 ) asg ON true
-WHERE c.tenant_id = $1 AND c.status IN ('approved', 'paid')
+WHERE c.tenant_id = $1 AND c.status IN ('approved', 'paid') AND NOT (c.project_id = ANY($6::uuid[]))
   AND ($2::timestamptz IS NULL OR c.updated_at >= $2::timestamptz)
   AND ($3::timestamptz IS NULL OR (c.updated_at, c.id) > ($3::timestamptz, $4::uuid))
 ORDER BY c.updated_at, c.id
@@ -218,7 +219,7 @@ func (s *Server) idCases(w http.ResponseWriter, r *http.Request) {
 	}
 	s.ensureCaseAssignments(ctx) // existing idempotent first-use schema; the LATERAL join needs the table
 	now := time.Now()
-	rows, err := s.pool.Query(ctx, idCasesSQL, tenant, p.Since, p.CursorAt, p.CursorID, p.Limit+1)
+	rows, err := s.pool.Query(ctx, idCasesSQL, tenant, p.Since, p.CursorAt, p.CursorID, p.Limit+1, s.referralProjects(ctx, tenant))
 	if err != nil {
 		writeInternal(w, r, err)
 		return

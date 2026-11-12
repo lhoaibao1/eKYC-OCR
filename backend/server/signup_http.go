@@ -258,7 +258,7 @@ func (s *Server) signup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tenantForRef, _ := uuid.Parse(cfg.TenantID)
-	manager, err := s.resolveReferral(ctx, tenantForRef, body.ReferralCode) // optional; must be a TeamLead's or AM's code
+	manager, err := s.resolveReferral(ctx, tenantForRef, body.ReferralCode) // optional; a TeamLead's or AM's code (any member's with Mời CTV on)
 	if errors.Is(err, errReferralUnknown) {
 		badRequest(w, r, "referral code not found")
 		return
@@ -644,7 +644,7 @@ type newMember struct {
 	Name         string
 	PasswordHash string
 	Phone        string
-	Manager      string    // tenant_user_id of the referrer, or ""
+	Manager      string    // tenant_user_id of the referrer (self sign-up) or of the chosen manager (member.create), or ""
 	Source       string    // audit action
 	RoleID       uuid.UUID // uuid.Nil means Publisher
 	Profile      *accountProfile
@@ -689,6 +689,16 @@ func (s *Server) createMemberAccount(ctx context.Context, m newMember) (dbgen.Us
 			return dbgen.User{}, err
 		}
 	}
+	// Who invited them (owner, 2026-11-07: Mời CTV), in the same transaction as the account, kept apart from
+	// who manages them: a self sign-up's Manager is the referrer.
+	referrer, refErr := uuid.Parse(m.Manager)
+	selfSignup := m.Source != "member.create"
+	if selfSignup && refErr == nil && referrer != member.ID {
+		if _, err := tx.Exec(ctx, `INSERT INTO member_referrals (tenant_id, invitee_member_id, referrer_member_id, source) VALUES ($1, $2, $3, $4)
+			ON CONFLICT (invitee_member_id) DO NOTHING`, m.Tenant, member.ID, referrer, m.Source); err != nil {
+			return dbgen.User{}, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return dbgen.User{}, err
 	}
@@ -704,8 +714,14 @@ func (s *Server) createMemberAccount(ctx context.Context, m newMember) (dbgen.Us
 		}
 	}
 	lite("referral_code", func() error { _, err := s.lite.ReferralCode(ctx, m.Tenant, member.ID); return err }) // newcomers can invite others right away
-	if mgr, err := uuid.Parse(m.Manager); err == nil {
-		lite("manager", func() error { return s.lite.SetManager(ctx, m.Tenant, member.ID, mgr, "referral") })
+	if refErr == nil {
+		mgr := referrer
+		if selfSignup { // a TeamLead / AM referrer manages them; a Publisher's manager does; a HOD's: nobody yet
+			mgr = s.managerForInvitee(ctx, referrer)
+		}
+		if mgr != uuid.Nil {
+			lite("manager", func() error { return s.lite.SetManager(ctx, m.Tenant, member.ID, mgr, "referral") })
+		}
 	}
 	if m.Profile != nil {
 		p := *m.Profile
@@ -742,7 +758,7 @@ func (s *Server) resolveReferral(ctx context.Context, tenant uuid.UUID, raw stri
 	if code == "" {
 		return "", errReferralUnknown
 	}
-	member, found, err := s.lite.MemberByReferral(ctx, tenant, code)
+	member, found, err := s.lite.MemberByReferral(ctx, tenant, code, s.referralRoles(ctx))
 	if err != nil {
 		return "", err
 	}

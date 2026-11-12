@@ -16,5 +16,11 @@
     "title": "Đối soát: chọn cột hiển thị riêng từng người",
     "desktop": "Trang Đối soát trong HUB: nút Cột để mỗi người tự bật, tắt và sắp xếp cột của bảng dự án và bảng lead; chỉ áp dụng cho tài khoản của người đó.",
     "mobile": ""
+  },
+  {
+    "key": "moi_ctv_thuong",
+    "title": "Thưởng mời CTV",
+    "desktop": "Mời CTV: mọi thành viên có link mời. Người được mời định danh xong và có đơn giải ngân đầu tiên trong một mức của bảng thì người mời được lên 1 đơn ở chiến dịch Mời CTV (một lần cho mỗi người được mời), hoa hồng theo mức trong Bảng hoa hồng của chiến dịch, đơn nghi gian lận thì tạm giữ để duyệt ở Xử lý lead; trả qua Đối soát nhân sự như mọi hoa hồng. Trang Mời CTV: link mời, bảng mức và danh sách người đã mời kèm trạng thái đơn.",
+    "mobile": ""
   }
 ]

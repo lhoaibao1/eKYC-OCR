@@ -14,7 +14,8 @@ import { api, ApiError } from "~/lib/api/client"
 import { localizeMessage } from "~/lib/copy"
 import { errorMessage } from "~/lib/feedback"
 import { formatMinor } from "~/lib/format/money"
-import { blankOffer, formatCount, rateChannels, rateDraft, rateValue, toRate, type RateDraft, type OfferRate, sameCategory, offerPayout, offerPeriod, offerSections, type Industry, type OfferContent, type OfferStats } from "~/lib/affiliate/offer"
+import { vMoney } from "~/lib/biMoney"
+import { blankOffer, formatCount, rateChannels, rateDraft, rateRange, rateValue, referralTableErrors, toRate, type RateDraft, type OfferRate, sameCategory, offerPayout, offerPeriod, offerSections, type Industry, type OfferContent, type OfferStats } from "~/lib/affiliate/offer"
 import CampaignComments from "~/components/campaign/CampaignComments.vue"
 import CampaignManage from "~/components/campaign/CampaignManage.vue"
 import { manageTabs } from "~/lib/affiliate/campaignTabs"
@@ -65,7 +66,7 @@ const offer = computed<OfferContent>(() => ({ ...blankOffer(), ...((row.value?.o
 const marks = computed(() => cardTags({ offer: offer.value }))
 const stats = computed(() => row.value?.stats as OfferStats | undefined)
 // Similar campaigns for the side column: same industry first, then the busiest, then the newest.
-type ListRow = Record<string, unknown> & { id?: string; name?: string; participants?: number; created_at?: string; rating?: { avg: number; count: number }; offer?: { banner_url?: string; thumb_url?: string; category?: string; commission_rates?: OfferRate[] } }
+type ListRow = Record<string, unknown> & { id?: string; name?: string; participants?: number; created_at?: string; rating?: { avg: number; count: number }; offer?: { banner_url?: string; thumb_url?: string; category?: string; commission_rates?: OfferRate[]; referral?: boolean } }
 const allCampaigns = useQuery({ queryKey: ["/api/v1/campaigns"], queryFn: () => api<{ data: ListRow[] }>("/api/v1/campaigns") })
 const similar = computed(() => {
   const mine = String((offer.value as { category?: string }).category || "")
@@ -126,6 +127,8 @@ const approval = computed(() => (stats.value?.approval_rate == null ? "" : `${pc
 const rates = computed(() => myRates.ratesFor(row.value?.id, offer.value.commission_rates))
 const showChannel = computed(() => rates.value.some((r) => r.channel))
 const showNote = computed(() => rates.value.some((r) => r.note))
+// Mời CTV (owner, 2026-11-07): the campaign's rows are tiers by the invitee's first disbursed order value.
+const referral = computed(() => offer.value.referral === true)
 const channelLabel = (c: string) => rateChannels.find((x) => x.value === c)?.label ?? "Tất cả"
 function section(key: string) {
   const text = offer.value.sections[key] || ""
@@ -286,8 +289,9 @@ function toggleHighlight(value: string) {
   draft.value.highlights = list.includes(value) ? list.filter((v) => v !== value) : [...list, value]
 }
 async function saveOffer() {
-  const parsed = rateRows.value.map(toRate)
+  const parsed = rateRows.value.map((d) => toRate(d, referral.value))
   rateErrors.value = parsed.map((p) => p.error ?? "")
+  if (referral.value && !rateErrors.value.some(Boolean)) rateErrors.value = referralTableErrors(parsed.map((p) => p.rate))
   if (rateErrors.value.some(Boolean)) {
     toast({ tone: "error", title: "Kiểm tra lại bảng hoa hồng" })
     return
@@ -352,8 +356,9 @@ async function saveOffer() {
         </div>
       </section>
       <section v-if="rates.length" class="au-card">
-        <h2>Hoa hồng theo loại</h2>
-        <div v-for="(r, i) in rates" :key="i" class="au-kv"><span>{{ r.label }}<small v-if="r.note || r.channel" class="au-muted cd2__ratenote">{{ [r.channel ? channelLabel(r.channel) : "", r.note].filter(Boolean).join(" · ") }}</small></span><span class="au-plus">{{ rateValue(r) }}</span></div>
+        <h2>{{ referral ? "Hoa hồng theo giá trị đơn" : "Hoa hồng theo loại" }}</h2>
+        <p v-if="referral" class="au-muted cd2__ratenote">Người được mời định danh xong và có đơn giải ngân đầu tiên trong khoảng nào thì bạn được lên 1 đơn với mức đó.</p>
+        <div v-for="(r, i) in rates" :key="i" class="au-kv"><span>{{ r.label }}<small v-if="r.note || r.channel || rateRange(r)" class="au-muted cd2__ratenote">{{ [rateRange(r), r.channel ? channelLabel(r.channel) : "", r.note].filter(Boolean).join(" · ") }}</small></span><span class="au-plus">{{ rateValue(r) }}</span></div>
       </section>
       <details v-for="item in offerSections.filter((x) => x.key !== 'intro')" :key="item.key" class="au-card cd2__acc">
         <summary><h2>{{ item.label }}</h2><ChevronDownIcon :size="18" class="au-muted" /></summary>
@@ -462,7 +467,34 @@ async function saveOffer() {
                 </div>
                 <button v-if="(draft.labels ?? []).length < 5" type="button" class="offer-labels-edit__add" @click="(draft.labels ??= []).push({ text: '', url: '' })"><Plus :size="14" /> Thêm nhãn</button>
               </div>
-              <fieldset class="offer-rates">
+              <fieldset v-if="referral" class="offer-rates offer-rates--ref">
+                <legend>Bảng hoa hồng Mời CTV</legend>
+                <p class="offer-editor__hint">Người mời được lên <b>1 đơn</b> khi người được mời định danh xong và có <b>đơn giải ngân đầu tiên</b> có giá trị trong khoảng của dòng; hoa hồng là số tiền của dòng đó. Đơn dưới bậc thấp nhất thì chờ đơn sau. Để trống “Đơn đến” = không giới hạn (chỉ dòng cao nhất).</p>
+                <div class="offer-rates__head" aria-hidden="true"><span>Phân loại</span><span>Đơn từ (đ)</span><span>Đơn đến (đ)</span><span>Hoa hồng</span><span>Ghi chú</span><span /></div>
+                <div v-for="(r, i) in rateRows" :key="i" class="offer-rates__row" :class="{ 'has-error': rateErrors[i] }">
+                  <Input v-model="r.label" placeholder="VD: 1–5 triệu" maxlength="120" aria-label="Phân loại" />
+                  <div class="offer-amount">
+                    <input v-model="r.from" v-money class="offer-amount__input" inputmode="numeric" placeholder="1.000.000" aria-label="Đơn từ (đ)" />
+                    <span>đ</span>
+                  </div>
+                  <div class="offer-amount">
+                    <input v-model="r.to" v-money class="offer-amount__input" inputmode="numeric" placeholder="Để trống" aria-label="Đơn đến (đ)" />
+                    <span>đ</span>
+                  </div>
+                  <div class="offer-amount">
+                    <input v-model="r.value" v-money class="offer-amount__input" inputmode="numeric" placeholder="20.000" aria-label="Hoa hồng" />
+                    <span>₫</span>
+                  </div>
+                  <Input v-model="r.note" placeholder="Tùy chọn" maxlength="200" aria-label="Ghi chú" />
+                  <button type="button" class="offer-icon" aria-label="Xóa dòng" @click="removeRow(i)"><Trash2 :size="15" /></button>
+                  <p v-if="rateErrors[i]" class="offer-rates__error">{{ rateErrors[i] }}</p>
+                </div>
+                <div class="offer-editor__row-actions">
+                  <button type="button" class="offer-ghost" :disabled="rateRows.length >= 30" @click="addRow"><Plus :size="14" /> Thêm bậc</button>
+                </div>
+                <p class="offer-editor__hint">Đổi bảng thì các đơn Mời CTV chưa chi được tính lại ngay theo mức mới.</p>
+              </fieldset>
+              <fieldset v-else class="offer-rates">
                 <legend>Bảng hoa hồng</legend>
                 <p class="offer-editor__hint">Mỗi dòng là một mức: hoa hồng theo <b>%</b> giá trị đơn hoặc một <b>số tiền</b> cố định mỗi đơn. Đây là mức Publisher <b>thực nhận</b>: đơn tính theo dòng đúng phân loại của đơn, chưa rõ phân loại thì theo dòng đầu. Người có giá riêng ở Khoán hoa hồng thì theo giá riêng.</p>
                 <div class="offer-rates__head" aria-hidden="true"><span>Phân loại</span><span>Kênh</span><span>Kiểu</span><span>Mức</span><span>Ghi chú</span><span /></div>
@@ -535,11 +567,13 @@ async function saveOffer() {
 
         <section class="offer-box">
           <h2>Hoa hồng</h2>
+          <p v-if="referral" class="offer-muted">Người được mời định danh xong và có đơn giải ngân đầu tiên trong khoảng nào thì bạn được lên 1 đơn Mời CTV với mức đó.</p>
           <div class="offer-table">
             <table>
               <thead>
                 <tr>
                   <th>Phân loại</th>
+                  <th v-if="referral">Giá trị đơn giải ngân đầu tiên</th>
                   <th v-if="showChannel">Kênh</th>
                   <th>Hoa hồng</th>
                   <th v-if="showNote">Ghi chú</th>
@@ -548,6 +582,7 @@ async function saveOffer() {
               <tbody>
                 <tr v-for="(r, i) in rates" :key="i">
                   <td>{{ r.label }}</td>
+                  <td v-if="referral">{{ rateRange(r) || "—" }}</td>
                   <td v-if="showChannel">{{ channelLabel(r.channel) }}</td>
                   <td class="offer-table__pay">{{ rateValue(r) }}<small>{{ r.kind === "percent" ? " / giá trị đơn" : " / đơn" }}</small></td>
                   <td v-if="showNote" class="offer-muted">{{ r.note }}</td>

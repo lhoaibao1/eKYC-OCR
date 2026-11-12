@@ -74,12 +74,13 @@ func New(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (*Server, erro
 	if err := ensureAccessLog(context.Background(), pool); err != nil {
 		return nil, err
 	}
-	(&Server{pool: pool}).ensureClickLinkKey(context.Background())   // tracking links moved to SQLite
-	(&Server{pool: pool}).ensureSplitEarnings(context.Background())  // migrations/0016: one order, several earnings
-	(&Server{pool: pool}).ensureLostOrderFiles(context.Background()) // proof images for lost-order tickets
-	(&Server{pool: pool}).ensureWallet(context.Background())         // migrations/0018: balances from the owner's files, withdrawals
-	(&Server{pool: pool}).ensureStatusHistory(context.Background())  // order status log (trigger) for the order detail
-	(&Server{pool: pool}).ensureInbox(context.Background())          // in-app notifications with links, phone push subscriptions
+	(&Server{pool: pool}).ensureClickLinkKey(context.Background())    // tracking links moved to SQLite
+	(&Server{pool: pool}).ensureSplitEarnings(context.Background())   // migrations/0016: one order, several earnings
+	(&Server{pool: pool}).ensureLostOrderFiles(context.Background())  // proof images for lost-order tickets
+	(&Server{pool: pool}).ensureWallet(context.Background())          // migrations/0018: balances from the owner's files, withdrawals
+	(&Server{pool: pool}).ensureReferralRewards(context.Background()) // migrations/0026: Mời CTV
+	(&Server{pool: pool}).ensureStatusHistory(context.Background())   // order status log (trigger) for the order detail
+	(&Server{pool: pool}).ensureInbox(context.Background())           // in-app notifications with links, phone push subscriptions
 	if err := ensureTenantRoles(context.Background(), lite, pool); err != nil {
 		return nil, err
 	}
@@ -281,6 +282,7 @@ func (s *Server) Handler() http.Handler {
 				r.Post("/account/avatar", s.putOwnAvatar)
 				r.Delete("/account/avatar", s.deleteOwnAvatar)
 				r.Get("/account/referral", s.myReferral)
+				r.Get("/account/referral/people", s.myReferralPeople) // Mời CTV (referral_reward.go)
 				r.Get("/reconcile", s.getReconcile)
 				r.Post("/reconcile/export", s.exportReconciliation)
 				r.Get("/reconcile/publishers", s.reconcilePublishers)
@@ -440,6 +442,7 @@ func (s *Server) Handler() http.Handler {
 				r.Get("/share-meta/settings", s.getShareMetaSettings)
 				r.Put("/share-meta/settings", s.putShareMetaSettings)
 				r.Post("/share-meta/image", s.uploadPromoImage)
+				r.Post("/share-meta/preview", s.previewShareMeta)
 				r.Get("/account/zalo", s.getOwnZalo)
 				r.Post("/account/zalo/code", s.newZaloCode)
 				r.Delete("/account/zalo", s.unlinkOwnZalo)

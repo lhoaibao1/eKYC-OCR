@@ -217,12 +217,12 @@ func TestSignupFlow(t *testing.T) {
 	if again, _ := s.lite.InviteToken(ctx, tenant, referrer, false); again != invite || !strings.HasPrefix(invite, "CTV") {
 		t.Fatalf("invite code: %s then %s", invite, again)
 	}
-	if id, found, err := s.lite.MemberByReferral(ctx, tenant, invite); err != nil || !found || id != referrer {
+	if id, found, err := s.lite.MemberByReferral(ctx, tenant, invite, referralRolesNarrow); err != nil || !found || id != referrer {
 		t.Fatalf("invite lookup: %v %v %v", id, found, err)
 	}
 	fresh, err := s.lite.InviteToken(ctx, tenant, referrer, true)
 	must(err)
-	if _, found, _ := s.lite.MemberByReferral(ctx, tenant, invite); found || fresh == invite {
+	if _, found, _ := s.lite.MemberByReferral(ctx, tenant, invite, referralRolesNarrow); found || fresh == invite {
 		t.Fatalf("old invite still works after a new link")
 	}
 	if code, _ := call("GET", "/api/v1/auth/signup/referrer?code="+strings.ToLower(fresh), nil); code != 200 {

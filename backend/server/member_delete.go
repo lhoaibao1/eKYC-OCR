@@ -142,6 +142,13 @@ func (s *Server) removeMember(r *http.Request, t memberTarget) *memberRefusal {
 	if _, err := tx.Exec(ctx, `DELETE FROM publishers WHERE id = $1 AND tenant_id = $2`, t.row.ID, tenant); err != nil {
 		return internal
 	}
+	// Mời CTV: the invitations they made or came in by go with them (an inviter who is gone gets no order);
+	// referral_rewards rows stay with the MOI-CTV orders already made.
+	if t.hasLogin {
+		if _, err := tx.Exec(ctx, `DELETE FROM member_referrals WHERE tenant_id = $1 AND (invitee_member_id = $2 OR referrer_member_id = $2)`, tenant, t.member); err != nil {
+			return internal
+		}
+	}
 	removeUser := false
 	if t.hasLogin {
 		var elsewhere bool

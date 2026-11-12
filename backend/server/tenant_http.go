@@ -89,7 +89,7 @@ func (s *Server) tenantContext(w http.ResponseWriter, r *http.Request) {
 		"modules":     map[string]bool{},
 	}
 	if member, ok := platformhttp.TenantUserID(r.Context()); ok {
-		payload["can_refer"] = s.lite.canRefer(r.Context(), member)
+		payload["can_refer"] = s.lite.canRefer(r.Context(), member, s.referralRoles(r.Context()))
 		var roleName string // shown under the person's name in the top bar
 		_ = s.lite.db.QueryRowContext(r.Context(), `SELECT r.name FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.tenant_user_id = ? LIMIT 1`, member.String()).Scan(&roleName)
 		if platformhttp.PlatformRole(r.Context()) == "owner" && roleName == "" {

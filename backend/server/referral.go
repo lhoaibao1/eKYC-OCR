@@ -18,8 +18,20 @@ import (
 // the real employee code). Only a TeamLead's or an AM's code is accepted at sign-up; whoever signs up with it
 // is managed by that person. Kept in SQLite next to roles, since it decides who looks after whom.
 
-// referralRoles are the roles whose code a newcomer may enter.
-var referralRoles = []string{"team_lead", "am"}
+// The roles whose code a newcomer may enter: Server.referralRoles (referral_reward.go) — TeamLead and AM, or every
+// member role once Mời CTV is on (owner, 2026-11-07).
+
+// rolesIn: "?, ?, …" for the roles, and the roles as arguments (an empty list matches nothing).
+func rolesIn(roles []string) (string, []any) {
+	if len(roles) == 0 {
+		return "NULL", nil
+	}
+	args := make([]any, len(roles))
+	for i, r := range roles {
+		args[i] = r
+	}
+	return strings.TrimSuffix(strings.Repeat("?, ", len(roles)), ", "), args
+}
 
 func (l *liteDB) ensureReferral(ctx context.Context) error {
 	_, err := l.db.ExecContext(ctx, `
@@ -61,21 +73,22 @@ func (l *liteDB) ReferralCode(ctx context.Context, tenant, member uuid.UUID) (st
 	return n.RD, err
 }
 
-// MemberByReferral finds the TeamLead or AM who owns a code inside one tenant.
-func (l *liteDB) MemberByReferral(ctx context.Context, tenant uuid.UUID, code string) (uuid.UUID, bool, error) {
+// MemberByReferral finds the member holding one of roles who owns a code inside one tenant.
+func (l *liteDB) MemberByReferral(ctx context.Context, tenant uuid.UUID, code string, roles []string) (uuid.UUID, bool, error) {
 	if err := l.ensureReferral(ctx); err != nil {
 		return uuid.Nil, false, err
 	}
 	// An invite link's code (member_invite.go) first: it names one TeamLead / AM and cannot be mistyped.
-	if id, found, err := l.memberByInvite(ctx, tenant, code); err != nil || found {
+	if id, found, err := l.memberByInvite(ctx, tenant, code, roles); err != nil || found {
 		return id, found, err
 	}
+	in, roleArgs := rolesIn(roles)
 	var raw string
 	err := l.db.QueryRowContext(ctx, `
 SELECT c.tenant_user_id FROM member_referral_code c
 WHERE c.tenant_id = ? AND c.code = ? AND EXISTS (
   SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
-  WHERE ur.tenant_user_id = c.tenant_user_id AND r.code IN (?, ?))`, tenant.String(), code, referralRoles[0], referralRoles[1]).Scan(&raw)
+  WHERE ur.tenant_user_id = c.tenant_user_id AND r.code IN (`+in+`))`, append([]any{tenant.String(), code}, roleArgs...)...).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return uuid.Nil, false, nil
 	}
@@ -109,11 +122,12 @@ func (l *liteDB) CodesByMember(ctx context.Context, tenant uuid.UUID) (map[uuid.
 	return out, rows.Err()
 }
 
-// canRefer reports whether the member holds a role whose code is accepted at sign-up.
-func (l *liteDB) canRefer(ctx context.Context, member uuid.UUID) bool {
+// canRefer reports whether the member holds one of roles (those whose code is accepted at sign-up).
+func (l *liteDB) canRefer(ctx context.Context, member uuid.UUID, roles []string) bool {
+	in, roleArgs := rolesIn(roles)
 	var n int
-	_ = l.db.QueryRowContext(ctx, `SELECT count(*) FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.tenant_user_id = ? AND r.code IN (?, ?)`,
-		member.String(), referralRoles[0], referralRoles[1]).Scan(&n)
+	_ = l.db.QueryRowContext(ctx, `SELECT count(*) FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.tenant_user_id = ? AND r.code IN (`+in+`)`,
+		append([]any{member.String()}, roleArgs...)...).Scan(&n)
 	return n > 0
 }
 
@@ -197,7 +211,7 @@ func (s *Server) lookupReferral(w http.ResponseWriter, r *http.Request) {
 	tenant, _ := uuid.Parse(cfg.TenantID)
 	member, found, err := uuid.Nil, false, error(nil)
 	if code != "" {
-		member, found, err = s.lite.MemberByReferral(ctx, tenant, code)
+		member, found, err = s.lite.MemberByReferral(ctx, tenant, code, s.referralRoles(ctx))
 	}
 	if err != nil {
 		writeInternal(w, r, err)
@@ -226,9 +240,10 @@ func (s *Server) myReferral(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, r, err)
 		return
 	}
-	// Only TeamLead and AM bring people in; Publisher, DSA, TSA have no team and so no code to hand out.
-	if !s.lite.canRefer(ctx, member) {
-		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "only TeamLead and AM have a referral code")
+	// Only TeamLead and AM bring people in — or, with Mời CTV on, every member role (owner, 2026-11-07).
+	roles := s.referralRoles(ctx)
+	if !s.lite.canRefer(ctx, member, roles) {
+		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "this role has no referral code")
 		return
 	}
 	code, err := s.lite.ReferralCode(ctx, tenant, member)
@@ -247,11 +262,27 @@ func (s *Server) myReferral(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	people := []map[string]string{}
-	for m, mgr := range managers {
-		if mgr == member {
-			n := names[m]
-			people = append(people, map[string]string{"name": n.Name, "email": n.Email})
+	rewardOn := s.referralOn(ctx)
+	referredTotal := 0
+	if rewardOn {
+		// The people I invited (member_referrals), newest first; the whole list is paged at /account/referral/people.
+		list, total, err := s.referralPeople(ctx, tenant, member, 1, 50)
+		if err != nil {
+			writeInternal(w, r, err)
+			return
 		}
+		for _, p := range list {
+			people = append(people, map[string]string{"name": p.Name, "email": p.Email})
+		}
+		referredTotal = total
+	} else {
+		for m, mgr := range managers {
+			if mgr == member {
+				n := names[m]
+				people = append(people, map[string]string{"name": n.Name, "email": n.Email})
+			}
+		}
+		referredTotal = len(people)
 	}
 	var manager any
 	if mgr, ok := managers[member]; ok {
@@ -274,9 +305,20 @@ func (s *Server) myReferral(w http.ResponseWriter, r *http.Request) {
 	if cfg.PublicURL != "" && cfg.TenantID == tenant.String() {
 		link = cfg.PublicURL + "/signup?ref=" + url.QueryEscape(ref)
 	}
-	platformhttp.WriteData(w, http.StatusOK, map[string]any{
-		"code": code, "invite": invite, "link": link, "manager": manager, "referred": people, "signup_open": cfg.Enabled, "can_refer": s.lite.canRefer(ctx, member),
-	})
+	out := map[string]any{
+		"code": code, "invite": invite, "link": link, "manager": manager, "referred": people, "referred_total": referredTotal,
+		"signup_open": cfg.Enabled, "can_refer": true, "reward": nil,
+	}
+	if rewardOn {
+		// Mời CTV: the MOI-CTV campaign and its tier table, read only (edited on the campaign's Bảng hoa hồng).
+		program, err := s.referralProgramView(ctx, tenant)
+		if err != nil {
+			writeInternal(w, r, err)
+			return
+		}
+		out["reward"] = program
+	}
+	platformhttp.WriteData(w, http.StatusOK, out)
 }
 
 // The sales line, top to bottom: HOD → AM → TeamLead → (Publisher, DSA, TSA). Each member is managed by
@@ -303,6 +345,31 @@ func managerFits(roleCode, managerCode string) bool {
 		return false
 	}
 	return managerCode == want || (want == "team_lead" && managerCode == "am")
+}
+
+// managerForInvitee: who manages someone who signed up with referrer's code (owner, 2026-11-07). A TeamLead or AM
+// manages them; a Publisher / DSA / TSA hands them to their own manager (when that one fits a Publisher); a HOD, or a
+// member with no manager, leaves them with nobody — an admin assigns one. Who invited them is kept apart
+// (member_referrals), so the reward still goes to the referrer.
+func (s *Server) managerForInvitee(ctx context.Context, referrer uuid.UUID) uuid.UUID {
+	switch s.lite.memberRoleCode(ctx, referrer) {
+	case "team_lead", "am":
+		return referrer
+	case "publisher", "dsa", "tsa":
+		if s.lite.ensureReferral(ctx) != nil {
+			return uuid.Nil
+		}
+		var raw string
+		if err := s.lite.db.QueryRowContext(ctx, `SELECT manager_tenant_user_id FROM member_manager WHERE tenant_user_id = ?`, referrer.String()).Scan(&raw); err != nil {
+			return uuid.Nil
+		}
+		mgr, err := uuid.Parse(raw)
+		if err != nil || !managerFits("publisher", s.lite.memberRoleCode(ctx, mgr)) {
+			return uuid.Nil
+		}
+		return mgr
+	}
+	return uuid.Nil
 }
 
 // memberRoleCode is the code of the member's (single) role, or "".

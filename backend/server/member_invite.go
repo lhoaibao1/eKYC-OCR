@@ -79,17 +79,18 @@ func (l *liteDB) InviteToken(ctx context.Context, tenant, member uuid.UUID, rota
 	return "", errors.New("could not make an invite code")
 }
 
-// memberByInvite: the TeamLead / AM behind a live invite code, if they still hold that role.
-func (l *liteDB) memberByInvite(ctx context.Context, tenant uuid.UUID, token string) (uuid.UUID, bool, error) {
+// memberByInvite: the member behind a live invite code, if they still hold one of roles.
+func (l *liteDB) memberByInvite(ctx context.Context, tenant uuid.UUID, token string, roles []string) (uuid.UUID, bool, error) {
 	if err := l.ensureInvite(ctx); err != nil {
 		return uuid.Nil, false, err
 	}
+	in, roleArgs := rolesIn(roles)
 	var raw string
 	err := l.db.QueryRowContext(ctx, `
 SELECT i.tenant_user_id FROM member_invite i
 WHERE i.tenant_id = ? AND i.token = ? AND i.retired_at = 0 AND EXISTS (
   SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
-  WHERE ur.tenant_user_id = i.tenant_user_id AND r.code IN (?, ?))`, tenant.String(), token, referralRoles[0], referralRoles[1]).Scan(&raw)
+  WHERE ur.tenant_user_id = i.tenant_user_id AND r.code IN (`+in+`))`, append([]any{tenant.String(), token}, roleArgs...)...).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return uuid.Nil, false, nil
 	}
@@ -100,7 +101,8 @@ WHERE i.tenant_id = ? AND i.token = ? AND i.retired_at = 0 AND EXISTS (
 	return id, err == nil, err
 }
 
-// POST /account/referral/invite — a new invite code for the signed-in TeamLead / AM; the old link stops working.
+// POST /account/referral/invite — a new invite code for the signed-in member who may invite (TeamLead / AM, or any
+// member role with Mời CTV on); the old link stops working.
 func (s *Server) rotateMyInvite(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	tenant := s.tenantOf(r)
@@ -110,8 +112,8 @@ func (s *Server) rotateMyInvite(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, r, err)
 		return
 	}
-	if !s.lite.canRefer(ctx, member) {
-		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "only TeamLead and AM have an invite link")
+	if !s.lite.canRefer(ctx, member, s.referralRoles(ctx)) {
+		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "this role has no invite link")
 		return
 	}
 	if _, err := s.lite.InviteToken(ctx, tenant, member, true); err != nil {

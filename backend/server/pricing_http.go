@@ -70,7 +70,17 @@ func (s *Server) pricingCampaigns(ctx context.Context, tenant uuid.UUID) ([]pric
 		}
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Mời CTV (tiered table) has no Khoán / Chia: left off Khoán hoa hồng, Chia hoa hồng and the commission table.
+	kept := out[:0]
+	for _, c := range out {
+		if !s.tieredCampaign(ctx, c.id) {
+			kept = append(kept, c)
+		}
+	}
+	return kept, nil
 }
 
 // pricingFor: one person on one campaign level. price / split are the rows stored for exactly this level, so
@@ -295,6 +305,10 @@ func (s *Server) applyPricingChanges(ctx context.Context, tenant, member uuid.UU
 		name := s.campaignLabel(ctx, tenant, ch.Campaign)
 		if ch.Level != "" {
 			name += " · " + ch.Level
+		}
+		if !ch.Remove && s.tieredCampaign(ctx, ch.Campaign) {
+			problems = append(problems, who+name+": chiến dịch Mời CTV không khoán giá — người mời nhận đủ mức theo bảng")
+			continue
 		}
 		rate := &splitRate{Kind: ch.Kind, Amount: ch.Amount, First: ch.First}
 		if !ch.Split && s.campaignFirstBps(ctx, tenant, ch.Campaign) == 0 {

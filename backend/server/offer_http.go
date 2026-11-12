@@ -30,16 +30,43 @@ import (
 
 var offerSectionKeys = []string{"intro", "commission_policy", "conditions", "cookies", "cancel_reasons", "traffic_rules"}
 
-// offerRate is one commission level shown on the offer page and kept structured for later bonus rules:
-// a percent (rate_bps, 245 = 2.45 %) or a fixed amount in đồng (amount_minor). It does not change what an
-// order pays; that stays the campaign commission spec in Postgres.
+// offerRate is one commission level of the campaign's Bảng hoa hồng (what members are paid, commission_split.go
+// tableOwn): a percent (rate_bps, 245 = 2.45 %) or a fixed amount in đồng (amount_minor).
+// FromMinor / ToMinor: the order-value tier of the row, only on the Mời CTV campaign (owner, 2026-11-07: "đơn 1–5 tr
+// được 20k …"); 0 / 0 everywhere else. ToMinor 0 = no upper bound (top row only).
 type offerRate struct {
 	Label       string `json:"label"`
 	Channel     string `json:"channel"` // "", "web" or "app"
 	Kind        string `json:"kind"`    // "percent" or "fixed"
 	RateBps     int64  `json:"rate_bps"`
 	AmountMinor int64  `json:"amount_minor"`
+	FromMinor   int64  `json:"from_minor"`
+	ToMinor     int64  `json:"to_minor"`
 	Note        string `json:"note"`
+}
+
+// tieredTable: the table pays by order-value tiers (the Mời CTV campaign): some row has a "from".
+func tieredTable(table []offerRate) bool {
+	for _, r := range table {
+		if r.FromMinor > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// pickTier: the one row of a tiered table an order value falls in (from ≤ v ≤ to, to 0 = no cap). Shared by the
+// Mời CTV scan (an order below every tier waits) and orderLevel (which row pays), so both read the table alike.
+func pickTier(table []offerRate, v int64) (offerRate, bool) {
+	if v <= 0 {
+		return offerRate{}, false
+	}
+	for _, r := range table {
+		if r.FromMinor > 0 && v >= r.FromMinor && (r.ToMinor == 0 || v <= r.ToMinor) {
+			return r, true
+		}
+	}
+	return offerRate{}, false
 }
 
 const offerRateMax = 30
@@ -67,6 +94,9 @@ type campaignOffer struct {
 	// offer"): the tags the admin puts on it and the effect drawn inside it.
 	Highlights []string `json:"highlights"` // hot | featured | top_pay | new | fast_order | fast_approve | fast_pay
 	Effect     string   `json:"effect"`     // "" | fireworks | confetti
+	// Referral: this is the Mời CTV campaign (config/projects/<CODE>.json "referral"); its table rows carry order-value
+	// tiers (from_minor / to_minor). Set on reads only, never stored.
+	Referral bool `json:"referral"`
 }
 
 // The admin's card tags; the last three (owner, 2026-10-23: "sao k có 1 phút lên đơn này kia") say how quick the offer is.
@@ -250,7 +280,10 @@ func clip(value string, max int) (string, bool) {
 	return value, utf8.RuneCountInString(value) <= max
 }
 
-func (o campaignOffer) cleaned() (campaignOffer, error) {
+func (o campaignOffer) cleaned() (campaignOffer, error) { return o.cleanedFor(false) }
+
+// cleanedFor: the offer as saved; referral = the Mời CTV campaign, whose table is order-value tiers.
+func (o campaignOffer) cleanedFor(referral bool) (campaignOffer, error) {
 	out := emptyOffer()
 	var ok bool
 	for _, f := range []struct {
@@ -299,7 +332,18 @@ func (o campaignOffer) cleaned() (campaignOffer, error) {
 		if clean.Label == "" {
 			return out, errString("each commission level needs a label")
 		}
+		if !referral && (rate.FromMinor != 0 || rate.ToMinor != 0) {
+			return out, errString("Khoảng giá trị đơn chỉ dùng cho chiến dịch Mời CTV")
+		}
+		clean.FromMinor, clean.ToMinor = rate.FromMinor, rate.ToMinor
 		out.CommissionRates = append(out.CommissionRates, clean)
+	}
+	if referral {
+		tiers, err := cleanReferralTiers(out.CommissionRates)
+		if err != nil {
+			return out, err
+		}
+		out.CommissionRates = tiers
 	}
 	if len(o.Labels) > 5 {
 		return out, errString("at most 5 labels")
@@ -416,7 +460,8 @@ func (s *Server) putCampaignOffer(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, r, "invalid json")
 		return
 	}
-	clean, err := body.cleaned()
+	referral := s.isReferralCampaign(r.Context(), row.TenantID, row.ID)
+	clean, err := body.cleanedFor(referral)
 	if err != nil {
 		badRequest(w, r, err.Error())
 		return
@@ -433,6 +478,7 @@ func (s *Server) putCampaignOffer(w http.ResponseWriter, r *http.Request) {
 	}
 	// The table is what members are paid (commission_split.go tableOwn): unpaid orders follow a change at once.
 	s.recomputeAfterPricing(row.TenantID, []uuid.UUID{row.ID})
+	clean.Referral = referral
 	platformhttp.WriteData(w, http.StatusOK, clean)
 }
 
