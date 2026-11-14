@@ -263,6 +263,36 @@ Cách đọc mẫu trên:
 | `GET /api/v1/tenant/notifications`, `…/unread` | Hộp thư thông báo | `server.go` route `/notifications` |
 | `GET /api/v1/tenant/live` | Luồng SSE "dữ liệu đã đổi", để tải lại danh sách | `live.go` |
 
+### 3.5 Logo, icon, màn chờ (cho app tự build)
+
+`GET /api/v1/brand` — công khai, không cần đăng nhập, cache 5 phút. Mọi URL đều đầy đủ (`https://app.3rdvn.io.vn/...`).
+Ảnh lấy theo Cài đặt → Giao diện, nên đổi logo trên web là app nhận được mà không cần build lại. Nguồn: `brand_kit.go`.
+
+```json
+{ "data": {
+  "version": "a1b2c3d4e5f6",            // đổi khi bất kỳ ảnh/màu nào đổi → app tải lại ảnh
+  "name": "3RDHub Vietnam", "short_name": "3RDHub", "tagline": "",
+  "colors": { "accent": "", "splash_bg": "#21b8de", "theme": "#07060f" },
+  "logo": {
+    "full": "…",                         // logo chính (màn đăng nhập)
+    "wide": "…", "wide_dark": "…",       // logo ngang trên nền sáng / nền tối
+    "mark": "…", "mark_dark": "…",       // logo vuông trên nền sáng / nền tối
+    "topbar": "…", "favicon": "…"
+  },
+  "icon": { "1024": "…/api/v1/pwa/icon-1024.png", "512": "…", "192": "…", "180": "…", "96": "…", "48": "…" },
+  "splash": {
+    "image": "",                          // "" = dùng icon app
+    "background": "#21b8de", "size_percent": 60,
+    "rendered": "…/api/v1/pwa/boot-{w}-{h}-{scale}.png"   // màn chờ vẽ sẵn: w,h 200–1400 (point), scale 1–3
+  },
+  "mascot": { "wave": "…", "wink": "…", "cheer": "…", "check": "…", "cross": "…", "alert": "…", "wait": "…", "typing": "…", "laptop": "…" }
+} }
+```
+
+- Icon app: `GET /api/v1/pwa/icon-{size}.png`, size bất kỳ 48–1024, PNG vuông. Lúc build (Expo `icon`, `splash`) tải
+  bản 1024 về làm file trong dự án; lúc chạy dùng các URL `logo.*` / `mascot.*`.
+- Lưu ảnh kèm `version`; mở app gọi lại `/brand`, `version` khác thì tải lại.
+
 ---
 
 ## 4. Ví dụ gọi từ PWA: đăng nhập → tài khoản → danh sách chiến dịch

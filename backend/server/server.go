@@ -181,6 +181,7 @@ func (s *Server) Handler() http.Handler {
 		r.Get("/public/zalo-oa/token", s.sharedZaloOAToken)
 		r.Get("/doisoat/look", s.getDoisoatLook)
 		r.Get("/brand-assets/{name}", s.getBrandAsset)
+		r.Get("/brand", s.getBrandKit)
 		r.Get("/pwa/manifest.webmanifest", s.pwaManifest)
 		r.Get("/pwa/apple-touch-icon.png", s.pwaIcon)
 		r.Get("/pwa/favicon", s.pwaFavicon)
