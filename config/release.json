@@ -1,13 +1,23 @@
 {
   "desktop": {
-    "version": "2.1.24",
-    "date": "2026-11-13",
+    "version": "2.1.25",
+    "date": "2026-11-14",
     "notes": [
-      "Dự án → Cấu hình → Đồng bộ API: sửa ngay trên web (bật/tắt, mã merchant chọn từ danh sách ACCESSTRADE, từ/đến ngày, sub), lưu thẳng vào cấu hình, có lịch sử người sửa",
-      "Nút Kéo đơn ngay kéo đơn thật; Gọi thử đổi tên Xem trước (không ghi)",
-      "Link chết hiện trang thông báo thay cho mã lỗi; nút Ember không che nội dung; đường dẫn trang Tài khoản"
+      "Trạng thái đơn: mã đối tác chưa có trong bảng Trạng thái thì lấy theo nhãn trong cấu hình (Pending/Chờ duyệt, Approved/Đã duyệt, Rejected/Từ chối); bảng đã lưu trên web vẫn được ưu tiên",
+      "Sửa bảng trạng thái cho đúng thì đơn Đã duyệt lùi về được Chờ duyệt / Từ chối / Hủy nếu đơn chưa ghi hoa hồng; hết lỗi \"illegal status transition\" khi đồng bộ",
+      "Dự án Permate (Đồng bộ API): ô Merchant thành \"Mã offer\" khi cấu hình dùng {merchant_ids}",
+      "Thông tin khách hàng sửa trong app Đối soát (Tìm kiếm → Hồ sơ case → Sửa) hiện ở báo cáo HUB và không bị đồng bộ đối tác ghi đè"
     ],
     "history": [
+      {
+        "version": "2.1.24",
+        "date": "2026-11-13",
+        "notes": [
+          "Dự án → Cấu hình → Đồng bộ API: sửa ngay trên web (bật/tắt, mã merchant chọn từ danh sách ACCESSTRADE, từ/đến ngày, sub), lưu thẳng vào cấu hình, có lịch sử người sửa",
+          "Nút Kéo đơn ngay kéo đơn thật; Gọi thử đổi tên Xem trước (không ghi)",
+          "Link chết hiện trang thông báo thay cho mã lỗi; nút Ember không che nội dung; đường dẫn trang Tài khoản"
+        ]
+      },
       {
         "version": "2.1.23",
         "date": "2026-11-08",
@@ -223,15 +233,25 @@
     ]
   },
   "mobile": {
-    "version": "2.1.24",
-    "date": "2026-11-13",
+    "version": "2.1.25",
+    "date": "2026-11-14",
     "notes": [
-      "Mời CTV: link mời bằng mã nhân viên, bảng thưởng và danh sách người đã mời",
-      "Khoán hoa hồng: đơn vị % / đ theo chiến dịch",
-      "Nút hỗ trợ và Ember nằm thấp ở mép, không che số liệu; Ví xuống dòng thay vì cắt chữ; ô tìm kiếm Đơn hàng gọn lại",
-      "Link chết hiện trang thông báo thay cho mã lỗi"
+      "Trạng thái đơn: mã đối tác chưa có trong bảng Trạng thái thì lấy theo nhãn trong cấu hình (Pending/Chờ duyệt, Approved/Đã duyệt, Rejected/Từ chối); bảng đã lưu trên web vẫn được ưu tiên",
+      "Sửa bảng trạng thái cho đúng thì đơn Đã duyệt lùi về được Chờ duyệt / Từ chối / Hủy nếu đơn chưa ghi hoa hồng; hết lỗi \"illegal status transition\" khi đồng bộ",
+      "Dự án Permate (Đồng bộ API): ô Merchant thành \"Mã offer\" khi cấu hình dùng {merchant_ids}",
+      "Thông tin khách hàng sửa trong app Đối soát (Tìm kiếm → Hồ sơ case → Sửa) hiện ở báo cáo HUB và không bị đồng bộ đối tác ghi đè"
     ],
     "history": [
+      {
+        "version": "2.1.24",
+        "date": "2026-11-13",
+        "notes": [
+          "Mời CTV: link mời bằng mã nhân viên, bảng thưởng và danh sách người đã mời",
+          "Khoán hoa hồng: đơn vị % / đ theo chiến dịch",
+          "Nút hỗ trợ và Ember nằm thấp ở mép, không che số liệu; Ví xuống dòng thay vì cắt chữ; ô tìm kiếm Đơn hàng gọn lại",
+          "Link chết hiện trang thông báo thay cho mã lỗi"
+        ]
+      },
       {
         "version": "2.1.16",
         "date": "2026-11-05",
@@ -386,14 +406,14 @@
     ]
   },
   "mini": {
-    "version": "2.1.24",
+    "version": "2.1.25",
     "min": "2.1.1",
-    "date": "2026-11-13",
+    "date": "2026-11-14",
     "notes": [
-      "Mời CTV: link mời bằng mã nhân viên, bảng thưởng và danh sách người đã mời",
-      "Khoán hoa hồng: đơn vị % / đ theo chiến dịch",
-      "Nút hỗ trợ và Ember nằm thấp ở mép, không che số liệu; Ví xuống dòng thay vì cắt chữ; ô tìm kiếm Đơn hàng gọn lại",
-      "Link chết hiện trang thông báo thay cho mã lỗi"
+      "Trạng thái đơn: mã đối tác chưa có trong bảng Trạng thái thì lấy theo nhãn trong cấu hình (Pending/Chờ duyệt, Approved/Đã duyệt, Rejected/Từ chối); bảng đã lưu trên web vẫn được ưu tiên",
+      "Sửa bảng trạng thái cho đúng thì đơn Đã duyệt lùi về được Chờ duyệt / Từ chối / Hủy nếu đơn chưa ghi hoa hồng; hết lỗi \"illegal status transition\" khi đồng bộ",
+      "Dự án Permate (Đồng bộ API): ô Merchant thành \"Mã offer\" khi cấu hình dùng {merchant_ids}",
+      "Thông tin khách hàng sửa trong app Đối soát (Tìm kiếm → Hồ sơ case → Sửa) hiện ở báo cáo HUB và không bị đồng bộ đối tác ghi đè"
     ]
   }
 }
