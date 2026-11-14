@@ -68,7 +68,7 @@ const year = new Date().getFullYear()
         <footer class="app-footer">
           <span>© {{ year }} {{ brand }}. Mọi quyền được bảo lưu.</span>
           <nav aria-label="Liên kết chân trang">
-            <NuxtLink to="/privacy">Chính sách bảo mật</NuxtLink>
+            <NuxtLink to="/privacy">Bảo vệ dữ liệu cá nhân</NuxtLink>
             <NuxtLink to="/terms">Điều khoản sử dụng</NuxtLink>
           </nav>
         </footer>

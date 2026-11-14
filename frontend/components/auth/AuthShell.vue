@@ -45,7 +45,7 @@ const night = computed(() => feature("login_v2"))
       </template></slot>
       <footer v-if="night" class="login__foot">
         <span>© {{ year }} 3RDVN Technology</span>
-        <NuxtLink to="/privacy">Chính sách bảo mật</NuxtLink>
+        <NuxtLink to="/privacy">Bảo vệ dữ liệu cá nhân</NuxtLink>
         <NuxtLink to="/terms">Điều khoản sử dụng</NuxtLink>
         <a href="https://online.gov.vn/nen-tang/07af9ec2-8fb6-4bfa-93ed-b960a9d6f21d" target="_blank" rel="noopener" title="Đã xác nhận với Bộ Công Thương" class="login__bct">
           <img src="https://fileserver.online.gov.vn/uploads/Resources/iconxacnhan/DaThongBao.png" alt="Đã thông báo Bộ Công Thương" height="44" />

@@ -16,7 +16,7 @@ const key = ["/api/v1/tenant/legal"]
 const query = useQuery({ queryKey: key, queryFn: () => api<{ data: Payload }>("/api/v1/tenant/legal") })
 const origin = import.meta.client ? window.location.origin : ""
 const kinds: { key: Kind; label: string; path: string }[] = [
-  { key: "privacy", label: "Chính sách bảo mật", path: "/privacy" },
+  { key: "privacy", label: "Bảo vệ dữ liệu cá nhân", path: "/privacy" },
   { key: "terms", label: "Điều khoản sử dụng", path: "/terms" },
 ]
 const active = ref<Kind>("privacy")

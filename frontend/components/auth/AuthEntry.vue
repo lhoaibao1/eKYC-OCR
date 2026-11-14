@@ -68,7 +68,7 @@ const reset = useQuery({
       <SignUpPane v-else-if="tab === 'signup'" key="signup" :enabled="Boolean(signup.data.value?.data.enabled)" :ref-code="refCode" @back="select('login')" />
       <ForgotPane v-else key="forgot" :email="carryEmail" :enabled="Boolean(reset.data.value?.data.enabled)" @back="select('login')" />
     </section>
-    <p class="aul__legal">Tiếp tục nghĩa là bạn đồng ý <NuxtLink to="/terms">Điều khoản</NuxtLink> &amp; <NuxtLink to="/privacy">Chính sách</NuxtLink></p>
+    <p class="aul__legal">Tiếp tục nghĩa là bạn đồng ý <NuxtLink to="/terms">Điều khoản</NuxtLink> &amp; <NuxtLink to="/privacy">Chính sách bảo vệ dữ liệu cá nhân</NuxtLink></p>
     <AuSupport guest />
   </div>
   <AuthShell v-else>
@@ -96,7 +96,7 @@ const reset = useQuery({
           <ForgotPane v-else key="forgot" :email="carryEmail" :enabled="Boolean(reset.data.value?.data.enabled)" @back="select('login')" />
         </Transition>
       </div>
-      <p class="login__legal"><NuxtLink to="/privacy">Chính sách bảo mật</NuxtLink> · <NuxtLink to="/terms">Điều khoản sử dụng</NuxtLink></p>
+      <p class="login__legal"><NuxtLink to="/privacy">Bảo vệ dữ liệu cá nhân</NuxtLink> · <NuxtLink to="/terms">Điều khoản sử dụng</NuxtLink></p>
     </div>
   </AuthShell>
 </template>
