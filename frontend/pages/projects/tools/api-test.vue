@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { useQuery } from "@tanstack/vue-query"
-import { Play, RefreshCw } from "lucide-vue-next"
+import { Download, Play, RefreshCw } from "lucide-vue-next"
 import { api } from "~/lib/api/client"
 import { errorMessage } from "~/lib/feedback"
 import { formatMinor } from "~/lib/format/money"
+import { pullNow, pullSummary } from "~/lib/pullNow"
 import { ago, hubStatusLabel, stamp, type IntegrationRow } from "~/lib/integration"
 import { toast } from "~/stores/toast"
 import "~/assets/integration.css"
@@ -40,12 +41,35 @@ async function run() {
     running.value = false
   }
 }
+// Kéo đơn ngay (owner, 2026-11-13, sync_tren_web): next to the preview, the real pull of the chosen project.
+const { feature } = useFeatures()
+const syncWeb = computed(() => feature("sync_tren_web"))
+const onUat = import.meta.client && location.host.startsWith("uat-")
+const pulling = ref(false)
+const pullLine = ref("")
+watch(project, () => { pullLine.value = "" })
+async function pull() {
+  if (!project.value || pulling.value) return
+  pulling.value = true
+  pullLine.value = ""
+  try {
+    const res = await pullNow(project.value)
+    pullLine.value = pullSummary(res)
+    toast({ tone: res.failed ? "error" : "success", title: pullLine.value })
+    await list.refetch()
+  } catch (err) {
+    toast({ tone: "error", title: errorMessage(err, err instanceof Error ? err.message : "Không kéo được đơn") })
+  } finally {
+    pulling.value = false
+  }
+}
 const outcome: Record<string, [string, string]> = { new: ["Mới — sẽ thêm", "ok"], change: ["Sẽ cập nhật", "warn"], same: ["Đã có, không đổi", "idle"], locked: ["Đơn đã chốt bị đổi", "bad"], error: ["Không nhập được", "bad"] }
 const statusList = computed(() => Object.entries(result.value?.statuses ?? {}).sort((a, b) => b[1] - a[1]))
 </script>
 <template>
   <div class="itg">
-    <PageHeader eyebrow="Dự án · nguồn đơn" title="Test API nhà quảng cáo" description="Gọi API của nhà quảng cáo bằng key và cấu hình đang lưu, xem từng đơn sẽ vào HUB thế nào. Chỉ đọc: không ghi đơn, không đổi cấu hình." />
+    <PageHeader v-if="syncWeb" eyebrow="Dự án · nguồn đơn" title="Xem trước API nhà quảng cáo" description="Xem trước (không ghi): đọc API của nhà quảng cáo bằng key và cấu hình đang lưu, xem từng đơn sẽ vào HUB thế nào. Kéo đơn ngay: kéo đơn thật về HUB như lượt đồng bộ tự động." />
+    <PageHeader v-else eyebrow="Dự án · nguồn đơn" title="Test API nhà quảng cáo" description="Gọi API của nhà quảng cáo bằng key và cấu hình đang lưu, xem từng đơn sẽ vào HUB thế nào. Chỉ đọc: không ghi đơn, không đổi cấu hình." />
     <SourceTabs />
 
     <section class="nova-card itg-card">
@@ -54,8 +78,11 @@ const statusList = computed(() => Object.entries(result.value?.statuses ?? {}).s
         <div class="itg-seg" aria-label="Khoảng thời gian">
           <button v-for="d in [1, 2, 7]" :key="d" type="button" :aria-pressed="days === d" @click="days = d">{{ d === 1 ? "24 giờ" : `${d} ngày` }}</button>
         </div>
-        <Button type="button" :disabled="!project || running" @click="run"><Play :size="15" /> Gọi thử API</Button>
+        <Button type="button" :disabled="!project || running || onUat" @click="run"><Play :size="15" /> {{ syncWeb ? "Xem trước (không ghi)" : "Gọi thử API" }}</Button>
+        <Button v-if="syncWeb && row?.sync_on" type="button" variant="outline" :disabled="pulling || onUat" @click="pull"><Download :size="15" /> Kéo đơn ngay</Button>
       </div>
+      <p v-if="pullLine" class="itg-note itg-note--ok" style="margin-top: 10px">{{ pullLine }}</p>
+      <p v-if="syncWeb && onUat" class="itg-muted" style="margin-top: 10px">UAT không gọi API đối tác: Xem trước và Kéo đơn ngay chỉ chạy trên Prod.</p>
       <p v-if="list.data.value && !withApi.length" class="itg-muted" style="margin-top: 10px">Chưa có dự án nào đọc API đối tác.</p>
       <div v-if="row" class="at-sync">
         <span class="itg-chip" :class="{ 'itg-chip--off': !row.sync_on }">Đồng bộ tự động {{ row.sync_on ? "đang bật, 2–3 phút một lượt" : "đang tắt" }}</span>

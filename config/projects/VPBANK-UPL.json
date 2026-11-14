@@ -71,9 +71,9 @@
     ]
   },
   "sync": {
-    "enabled": false,
+    "enabled": true,
     "source": "json",
-    "since": "2026-11-04",
+    "since": "2026-11-01",
     "member_sub": "var3",
     "click_sub": "var2",
     "api": {
@@ -89,7 +89,9 @@
         "start_date": "{since}",
         "end_date": "{until}",
         "timezone": "UTC+07:00",
-        "offer_ids": []
+        "offer_ids": [
+          2847
+        ]
       },
       "order_field": "conversion_id",
       "status_field": "status",
@@ -98,7 +100,8 @@
       "time_field": "postback_time",
       "time_format": "local_vn",
       "max_days": 29
-    }
+    },
+    "merchant": ""
   },
   "statuses": {
     "values": [

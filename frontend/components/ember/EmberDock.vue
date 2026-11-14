@@ -24,7 +24,7 @@ function trapDock(e:KeyboardEvent){if(e.key!=='Tab'||e.defaultPrevented)return;c
 watch(open,async value=>{await nextTick();if(value)document.querySelector<HTMLElement>('.ember-panel .ec-header button')?.focus();else document.querySelector<HTMLElement>('.ember-bubble')?.focus()})
 watch(eligible,v=>{if(!v)close()})
 watch(()=>route.path,()=>{chat.value?.stop()})
-onMounted(()=>{measure();try{const p=JSON.parse(localStorage.getItem('ember-position')||'null');position.value={x:p?.side==='left'?12:window.innerWidth-76,y:p?.fraction?viewport.value.height*p.fraction:viewport.value.height*.45}}catch{position.value.x=window.innerWidth-76}measure();window.addEventListener('resize',measure);window.visualViewport?.addEventListener('resize',measure);window.visualViewport?.addEventListener('scroll',measure);window.addEventListener('keydown',key)})
+onMounted(()=>{measure();try{const p=JSON.parse(localStorage.getItem('ember-position')||'null');position.value={x:p?.side==='left'?12:window.innerWidth-76,y:p?.fraction?viewport.value.height*p.fraction:viewport.value.height-(viewport.value.width<=767?250:150)}}catch{position.value.x=window.innerWidth-76}measure();window.addEventListener('resize',measure);window.visualViewport?.addEventListener('resize',measure);window.visualViewport?.addEventListener('scroll',measure);window.addEventListener('keydown',key)})
 onBeforeUnmount(()=>{window.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('scroll',measure);window.removeEventListener('keydown',key)})
 </script>
 <template>

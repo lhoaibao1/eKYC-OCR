@@ -185,6 +185,9 @@ type syncTestResult struct {
 }
 
 func (s *Server) testPartnerSync(w http.ResponseWriter, r *http.Request) {
+	if uatOffline(w, r) { // owner, 2026-11-13: UAT never calls a partner with the real keys
+		return
+	}
 	tenant, id, ok := s.syncProjectFor(w, r)
 	if !ok {
 		return

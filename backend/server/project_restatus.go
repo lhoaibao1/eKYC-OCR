@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -171,7 +172,7 @@ func (s *Server) applyStoredStatus(ctx context.Context, tenant, id uuid.UUID, ma
 	if row.Status == desired && params["_biz_status"] == biz {
 		return "unchanged", nil
 	}
-	if (row.Status == "paid" || row.Status == "approved") && row.Status != desired {
+	if row.Status == "paid" && row.Status != desired {
 		return "blocked", nil
 	}
 	if !apply {
@@ -179,13 +180,23 @@ func (s *Server) applyStoredStatus(ctx context.Context, tenant, id uuid.UUID, ma
 	}
 	patch := map[string]string{"_biz_status": biz}
 	if row.Status != desired {
-		camp, err := s.campaignRow(ctx, tenant, row.CampaignID)
-		if err != nil {
-			return "", err
+		if row.Status == "approved" {
+			// Approved → another status (owner, 2026-11-13: a map set right must take effect, "đổi xong đéo ăn"):
+			// only while nothing was booked on the order; otherwise it stays and is listed as blocked.
+			_, err = s.unapproveUnbooked(ctx, q, row, desired, "")
+		} else {
+			var camp dbgen.GetCampaignByTokenHashRow
+			if camp, err = s.campaignRow(ctx, tenant, row.CampaignID); err != nil {
+				return "", err
+			}
+			payout := row.AdvertiserPayout
+			in := integration.Normalized{ExternalOrderID: row.ExternalOrderID, Status: desired, SaleAmount: row.SaleAmount, AdvertiserPayout: &payout, CustomerGroup: row.CustomerGroup, Params: patch}
+			_, err = s.applyOrder(ctx, q, camp, in)
 		}
-		payout := row.AdvertiserPayout
-		in := integration.Normalized{ExternalOrderID: row.ExternalOrderID, Status: desired, SaleAmount: row.SaleAmount, AdvertiserPayout: &payout, CustomerGroup: row.CustomerGroup, Params: patch}
-		if _, err := s.applyOrder(ctx, q, camp, in); err != nil {
+		if errors.Is(err, errOrderConflict) {
+			return "blocked", nil
+		}
+		if err != nil {
 			return "", err
 		}
 	}

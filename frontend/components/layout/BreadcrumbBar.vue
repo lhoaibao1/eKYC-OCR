@@ -14,6 +14,7 @@ const home = computed(() => (props.plane === "control" ? "/control/dashboard" : 
   <nav class="hidden min-w-0 items-center gap-1 text-sm sm:flex" aria-label="Đường dẫn">
     <NuxtLink :to="home" class="text-muted hover:text-foreground">{{ plane === "control" ? "Điều hành" : "3RDHub Vietnam" }}</NuxtLink>
     <span class="text-muted">/</span>
-    <span class="truncate font-medium">{{ current?.label ?? "Trang" }}</span>
+    <!-- Account pages are not in the menu: they read "Tài khoản", not "Trang" (Prod review, 2026-11-12). -->
+    <span class="truncate font-medium">{{ current?.label ?? (route.path.startsWith("/account") ? "Tài khoản" : "Trang") }}</span>
   </nav>
 </template>

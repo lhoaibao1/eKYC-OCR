@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -42,6 +43,17 @@ func (s *Server) PartnerProbe(ctx context.Context, tenantSlug, code, apiURL stri
 	}
 	until := time.Now()
 	since := until.AddDate(0, 0, -days)
+	// PROBE_NO_OFFERS=1 (owner, 2026-11-13: VPBank UPL had orders at Permate but the sync read 0 — its offer_ids were
+	// empty): ask without the offer filter so the answer shows every offer id of the account.
+	if os.Getenv("PROBE_NO_OFFERS") == "1" {
+		body := map[string]any{}
+		for k, v := range cfg.API.Body {
+			if k != "offer_ids" {
+				body[k] = v
+			}
+		}
+		cfg.API.Body = body
+	}
 	rows, err := fetchGenericPages(ctx, nil, profile, key, cfg, since, until, false)
 	if err != nil {
 		return "", err
@@ -78,6 +90,27 @@ func (s *Server) PartnerProbe(ctx context.Context, tenantSlug, code, apiURL stri
 		}
 	}
 	count := map[string]int{}
+	// PROBE_FIELDS=1: the field names of one order and the values of its sub / var / click fields (where the member
+	// code and click id travel), never names or phone numbers.
+	fields := ""
+	if os.Getenv("PROBE_FIELDS") == "1" && len(rows) > 0 {
+		if m := rows[0]; m != nil {
+			names := make([]string, 0, len(m))
+			for k, v := range m {
+				lk := strings.ToLower(k)
+				if lk == "unique_id" || lk == "event_id" || strings.Contains(lk, "sub") || strings.HasPrefix(lk, "var") || strings.Contains(lk, "click") || strings.Contains(lk, "offer") {
+					names = append(names, fmt.Sprintf("%s=%v", k, v))
+				} else {
+					names = append(names, k)
+				}
+			}
+			sort.Strings(names)
+			fields = "fields: " + strings.Join(names, ", ") + "\n"
+			for _, r := range rows {
+				fields += fmt.Sprintf("  conversion_id=%v visit_time=%v ip=%v status=%v\n", r["conversion_id"], r["visit_time"], ipPrefix(fmt.Sprint(r["visit_ip"])), r[cfg.API.StatusField])
+			}
+		}
+	}
 	for _, r := range rows {
 		k := fmt.Sprintf("offer %v (%v) · %v", jsonPath(r, "offer_id"), jsonPath(r, "offer_name"), jsonPath(r, cfg.API.StatusField))
 		count[k]++
@@ -89,8 +122,18 @@ func (s *Server) PartnerProbe(ctx context.Context, tenantSlug, code, apiURL stri
 	sort.Strings(keys)
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s via %s: %d rows in %d days\n", code, profile.APIURL, len(rows), days)
+	b.WriteString(fields)
 	for _, k := range keys {
 		fmt.Fprintf(&b, "  %4d  %s\n", count[k], k)
 	}
 	return b.String(), nil
+}
+
+// ipPrefix keeps the first two parts of an IPv4 address (enough to match a click, not to identify a person).
+func ipPrefix(ip string) string {
+	p := strings.Split(ip, ".")
+	if len(p) < 2 {
+		return "?"
+	}
+	return p[0] + "." + p[1] + ".x.x"
 }

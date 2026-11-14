@@ -34,9 +34,34 @@ func (s *Server) projectStatuses(ctx context.Context, tenant, project uuid.UUID)
 		out.GroupField = ""
 		if f.Statuses != nil {
 			out.GroupField = f.Statuses.GroupField
+			// A partner value the web map does not cover yet takes the status its label names (owner, 2026-11-13:
+			// VPBank UPL "0" fell to the default instead of "Pending (Permate status 0)"). The web map always wins.
+			for _, v := range f.Statuses.Values {
+				if _, ok := out.Map[v.Value]; ok || v.Value == "" {
+					continue
+				}
+				if st := statusFromLabel(v.Label); st != "" {
+					out.Map[v.Value] = st
+				}
+			}
 		}
 	}
 	return out
+}
+
+// statusFromLabel: "Approved (Permate status 1)" → approved; only a label that starts with a clear word counts.
+func statusFromLabel(label string) string {
+	l := strings.ToLower(strings.TrimSpace(label))
+	for _, w := range []struct{ prefix, status string }{
+		{"approved", "approved"}, {"approve", "approved"}, {"đã duyệt", "approved"}, {"duyệt", "approved"},
+		{"rejected", "rejected"}, {"reject", "rejected"}, {"từ chối", "rejected"},
+		{"pending", "pending"}, {"chờ", "pending"},
+	} {
+		if strings.HasPrefix(l, w.prefix) {
+			return w.status
+		}
+	}
+	return ""
 }
 
 func (s *Server) storedProjectStatuses(ctx context.Context, tenant, project uuid.UUID) projectStatusMap {

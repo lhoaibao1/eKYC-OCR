@@ -32,10 +32,26 @@ import (
 	dbgen "github.com/3rdvn/affiliate-saas/sql/generated"
 )
 
+// deadLink answers a short link that is switched off or whose campaign is paused. A customer opening it in a browser
+// gets a small page in Vietnamese, not the API's JSON (Prod review, 2026-11-12: 92 such visits in 3 days); API
+// callers still get the JSON error. Status stays 404.
+func deadLink(w http.ResponseWriter, r *http.Request, reason string) {
+	if !strings.Contains(r.Header.Get("Accept"), "text/html") {
+		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", reason)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNotFound)
+	_, _ = io.WriteString(w, deadLinkPage)
+}
+
+const deadLinkPage = `<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Link không còn hoạt động</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f6f4fb;color:#1c1630;font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}main{max-width:420px;margin:24px;padding:32px 28px;background:#fff;border:1px solid #e4dff0;border-radius:18px;text-align:center}h1{margin:0 0 8px;font-size:20px}p{margin:0;color:#655d78}@media(prefers-color-scheme:dark){body{background:#0b0914;color:#f4f2fb}main{background:#120b22;border-color:#281c40}p{color:#9b96b0}}</style></head><body><main><h1>Link không còn hoạt động</h1><p>Chương trình này đã tạm dừng hoặc link đã được tắt. Bạn vui lòng liên hệ người đã gửi link để nhận link mới.</p></main></body></html>`
+
 func (s *Server) trackClick(w http.ResponseWriter, r *http.Request) {
 	link, err := s.lite.trackingLinkByCode(r.Context(), chi.URLParam(r, "code"))
 	if err != nil || link.Status != "active" {
-		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", "tracking link not found")
+		deadLink(w, r, "tracking link not found")
 		return
 	}
 	ok, err := s.moduleOn(r.Context(), link.TenantID, "tracking")
@@ -45,7 +61,7 @@ func (s *Server) trackClick(w http.ResponseWriter, r *http.Request) {
 	}
 	camp, err := s.q.GetCampaign(r.Context(), dbgen.GetCampaignParams{ID: link.CampaignID, TenantID: link.TenantID})
 	if err != nil || camp.Status != "active" {
-		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", "campaign is not active")
+		deadLink(w, r, "campaign is not active")
 		return
 	}
 	publicID, err := click.NewPublicID()
@@ -553,6 +569,10 @@ func (s *Server) applyOrder(ctx context.Context, q *dbgen.Queries, camp dbgen.Ge
 			}
 		}
 	}
+	// The partner moves an approved order back (to pending, hold or rejected): follow it while nothing was booked.
+	if existing.Status == conversion.Approved && (in.Status == conversion.Pending || in.Status == conversion.Hold || in.Status == conversion.Rejected) {
+		return s.unapproveUnbooked(ctx, q, existing, in.Status, mergeLeadParams(existing.Metadata, in.Params))
+	}
 	if !conversion.CanTransition(existing.Status, in.Status) {
 		return nil, errors.New("illegal status transition")
 	}
@@ -754,26 +774,12 @@ func (s *Server) reverseApproved(ctx context.Context, q *dbgen.Queries, row dbge
 // cancelUnbooked: an approved order with no earnings becomes cancelled with nothing owed — refused (errOrderConflict)
 // while a member statement holding it is locked, paid or on a payment order.
 func (s *Server) cancelUnbooked(ctx context.Context, q *dbgen.Queries, row dbgen.Conversion) (map[string]any, error) {
-	db := q.Conn()
-	var hasItems, hasLines bool
-	if err := db.QueryRow(ctx, `SELECT to_regclass('member_statement_items') IS NOT NULL, to_regclass('payment_order_statement_lines') IS NOT NULL`).Scan(&hasItems, &hasLines); err != nil {
+	if held, err := onHeldStatement(ctx, q, row.ID); err != nil {
 		return nil, err
+	} else if held {
+		return nil, errOrderConflict
 	}
-	if hasItems {
-		onOrder := "false"
-		if hasLines {
-			onOrder = "EXISTS (SELECT 1 FROM payment_order_statement_lines l WHERE l.statement_id = ms.id)"
-		}
-		var held bool
-		if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM member_statement_items i JOIN member_statements ms ON ms.id = i.statement_id
-WHERE i.conversion_id = $1 AND (ms.status = 'locked' OR ms.paid_at IS NOT NULL OR ms.paid_order IS NOT NULL OR `+onOrder+`))`, row.ID).Scan(&held); err != nil {
-			return nil, err
-		}
-		if held {
-			return nil, errOrderConflict
-		}
-	}
-	tag, err := db.Exec(ctx, `UPDATE conversions SET status = 'cancelled', publisher_commission = 0, network_revenue = 0, advertiser_payout = 0, updated_at = now()
+	tag, err := q.Conn().Exec(ctx, `UPDATE conversions SET status = 'cancelled', publisher_commission = 0, network_revenue = 0, advertiser_payout = 0, updated_at = now()
 WHERE id = $1 AND tenant_id = $2 AND status = 'approved'`, row.ID, row.TenantID)
 	if err != nil {
 		return nil, err
@@ -782,6 +788,71 @@ WHERE id = $1 AND tenant_id = $2 AND status = 'approved'`, row.ID, row.TenantID)
 		return nil, errors.New("could not cancel conversion")
 	}
 	return map[string]any{"id": row.ID, "status": conversion.Cancelled, "idempotent": false}, nil
+}
+
+// unapproveUnbooked: an approved order goes back to pending / hold / rejected / cancelled when the partner (or a
+// changed status map) says so — only while nothing was booked on it: no earning rows, no commission in the ledger,
+// not on a locked / paid member statement (owner, 2026-11-13: VPBank UPL orders stayed "Đã duyệt" after the map
+// was set right to 0 Chờ duyệt — "đổi xong đéo ăn"). Otherwise errOrderConflict, and the order stays as it is.
+// metadata: the order's new metadata ("" keeps it).
+func (s *Server) unapproveUnbooked(ctx context.Context, q *dbgen.Queries, row dbgen.Conversion, to, metadata string) (map[string]any, error) {
+	if row.Status != conversion.Approved {
+		return nil, errOrderConflict
+	}
+	var booked bool
+	if err := q.Conn().QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM earnings WHERE tenant_id = $1 AND conversion_id = $2)
+OR EXISTS (SELECT 1 FROM ledger_entries WHERE tenant_id = $1 AND conversion_id = $2)`, row.TenantID, row.ID).Scan(&booked); err != nil {
+		return nil, err
+	}
+	if booked {
+		return nil, errOrderConflict
+	}
+	if to == conversion.Cancelled {
+		return s.cancelUnbooked(ctx, q, row)
+	}
+	if held, err := onHeldStatement(ctx, q, row.ID); err != nil {
+		return nil, err
+	} else if held {
+		return nil, errOrderConflict
+	}
+	money := ""
+	if to == conversion.Rejected {
+		money = ", publisher_commission = 0, network_revenue = 0, advertiser_payout = 0"
+	}
+	if metadata == "" {
+		metadata = row.Metadata
+	}
+	tag, err := q.Conn().Exec(ctx, `UPDATE conversions SET status = $3, metadata = $4, approved_at = NULL, updated_at = now()`+money+`
+WHERE id = $1 AND tenant_id = $2 AND status = 'approved'`, row.ID, row.TenantID, to, metadata)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() != 1 {
+		return nil, errOrderConflict
+	}
+	return map[string]any{"id": row.ID, "status": to, "idempotent": false}, nil
+}
+
+// onHeldStatement: the order sits on a member statement that is locked, paid or on a payment order.
+func onHeldStatement(ctx context.Context, q *dbgen.Queries, id uuid.UUID) (bool, error) {
+	db := q.Conn()
+	var hasItems, hasLines bool
+	if err := db.QueryRow(ctx, `SELECT to_regclass('member_statement_items') IS NOT NULL, to_regclass('payment_order_statement_lines') IS NOT NULL`).Scan(&hasItems, &hasLines); err != nil {
+		return false, err
+	}
+	if hasItems {
+		onOrder := "false"
+		if hasLines {
+			onOrder = "EXISTS (SELECT 1 FROM payment_order_statement_lines l WHERE l.statement_id = ms.id)"
+		}
+		var held bool
+		if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM member_statement_items i JOIN member_statements ms ON ms.id = i.statement_id
+WHERE i.conversion_id = $1 AND (ms.status = 'locked' OR ms.paid_at IS NOT NULL OR ms.paid_order IS NOT NULL OR `+onOrder+`))`, id).Scan(&held); err != nil {
+			return false, err
+		}
+		return held, nil
+	}
+	return false, nil
 }
 
 func (s *Server) listConversions(w http.ResponseWriter, r *http.Request) {

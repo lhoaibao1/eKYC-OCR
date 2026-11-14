@@ -75,7 +75,7 @@ html.phone input[type="search"]::-webkit-search-decoration, html.phone input[typ
 html.au-scrolled .au-bar { background: rgba(7, 6, 15, .9); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
 .au-bar > :last-child { padding-bottom: 10px; }
 .au-search { flex: 1; display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 14px; border-radius: 16px; background: var(--au-glass-bg); border: 1px solid var(--au-glass-line); box-shadow: var(--au-glass-shadow); color: var(--au-muted); }
-.au-search input { flex: 1; min-width: 0; height: 100%; border: 0 !important; background: transparent !important; outline: none; box-shadow: none !important; padding: 0 !important; font: inherit; font-size: 15px !important; color: var(--au-text) !important; }
+html .au-search input, html[data-theme-ready="1"] .hub-astra .au-search input { flex: 1; min-width: 0; height: 100%; border: 0 !important; background: transparent !important; outline: none; box-shadow: none !important; padding: 0 !important; font: inherit; font-size: 15px !important; color: var(--au-text) !important; }
 .au-search input::placeholder { color: var(--au-muted); }
 .au-tools { display: flex; gap: 8px; padding: 0 16px 10px; }
 .au-chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 0 16px 10px; }

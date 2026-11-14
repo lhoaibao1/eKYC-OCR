@@ -294,6 +294,9 @@ func (s *Server) Handler() http.Handler {
 				r.Get("/reconcile/commission-people", s.commissionPeople)
 				r.Get("/reconcile/conversions", s.reconcileConversions)
 				r.Post("/reconcile/conversions", s.createManualCase)
+				r.Patch("/reconcile/conversions/{id}", s.editCase)
+				r.Get("/reconcile/cases/{id}/edits", s.caseEdits)
+				r.Get("/reconcile/search", s.reconcileSearch)
 				r.Post("/reconcile/payments", s.recordPartnerPayments)
 				r.Delete("/reconcile/payments/{id}", s.deletePartnerPayment)
 				r.Get("/finance/receipts", s.listReceipts)
@@ -519,6 +522,8 @@ func (s *Server) Handler() http.Handler {
 				r.Get("/projects/{id}/sync", s.getPartnerSync)
 				r.Put("/projects/{id}/sync", s.putPartnerSync)
 				r.Post("/projects/{id}/sync/run", s.runPartnerSyncNow)
+				r.Get("/projects/{id}/sync/merchants", s.syncMerchants)
+				r.Patch("/projects/{id}/config/sync", s.patchProjectSyncConfig)
 				r.Post("/projects/{id}/sync/preview", s.previewPartnerSync)
 				r.Post("/projects/{id}/sync/test", s.testPartnerSync)
 				r.Post("/campaigns/{id}/postback-test", s.testPostback)
@@ -803,6 +808,12 @@ func badRequest(w http.ResponseWriter, r *http.Request, msg string) {
 }
 
 func writeInternal(w http.ResponseWriter, r *http.Request, err error) {
+	// The person left the page before the answer: not a failure of ours, so no ERROR line and no 500 in the log
+	// (Prod review, 2026-11-12). 499 = client closed the request.
+	if errors.Is(err, context.Canceled) && r.Context().Err() != nil {
+		w.WriteHeader(499)
+		return
+	}
 	slog.Default().Error("request failed", "err", err.Error(), "request_id", platformhttp.RequestID(r.Context()))
 	platformhttp.WriteError(w, r, http.StatusInternalServerError, "internal", "internal error")
 }

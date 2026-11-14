@@ -35,9 +35,9 @@ onMounted(() => {
   try {
     const saved = JSON.parse(localStorage.getItem("hub_fab") || "null") as { side?: "left" | "right"; y?: number } | null
     if (saved?.side) side.value = saved.side
-    y.value = saved?.y ?? Math.round(vh.value * 0.66)
+    y.value = saved?.y ?? Math.max(80, vh.value - 175)
   } catch {
-    y.value = Math.round(vh.value * 0.66)
+    y.value = Math.max(80, vh.value - 175)
   }
   window.addEventListener("resize", measure)
 })

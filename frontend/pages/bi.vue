@@ -13,6 +13,7 @@ import BiSettings from "~/components/bi/BiSettings.vue"
 import BiCaseDetail from "~/components/bi/BiCaseDetail.vue"
 import BiNotifications from "~/components/bi/BiNotifications.vue"
 import BiConversions from "~/components/bi/BiConversions.vue"
+import BiSearch from "~/components/bi/BiSearch.vue"
 import BiLoadBar from "~/components/bi/BiLoadBar.vue"
 import BiSplash from "~/components/bi/BiSplash.vue"
 import { deviceBiometric, devicePasskey, passkeySupported } from "~/lib/passkey"
@@ -75,6 +76,8 @@ const PAGES = computed(() => [
   ...(data.value?.can_assign?[{key:"chua-gan",icon:UserPlus,label:"Gán Publisher"}]:[]),
   { key: "chi-tiet", icon: Table2, label: "Chi tiết case" },
   { key: "conversion", icon: ListTree, label: "Conversion" },
+  // Tìm kiếm (owner, 2026-11-14): đúng mã mới hiện, bấm xem chi tiết và sửa case ở đây.
+  { key: "tim-kiem", icon: Search, label: "Tìm kiếm" },
   ...(canManage.value ? [
     { key: "tien-ve", icon: ArrowDownToLine, label: "Tiền về", group: "Thu từ đối tác" },
     { key: "bien-ban", icon: FileCheck2, label: "Biên bản đối soát" },
@@ -596,6 +599,7 @@ async function removePayment(p: Payment) {
           <BiCommissionTable v-else-if="page === 'bang-hoa-hong'" />
           <BiOrders v-else-if="page === 'lenh-chi'" />
           <BiSettings v-else-if="page === 'cai-dat'" :can-appearance="canSettings" :can-orders="canManage && canSettings" />
+          <BiSearch v-else-if="page === 'tim-kiem'" />
           <BiConversions v-else-if="page === 'conversion'" :campaigns="(data?.campaigns ?? []).map((x) => ({ code: x.code, name: x.name }))" />
           <BiPayoutPlans v-else-if="page === 'lich-chi'" />
 

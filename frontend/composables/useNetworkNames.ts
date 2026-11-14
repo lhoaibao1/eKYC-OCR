@@ -5,12 +5,17 @@ import { shortId } from "~/lib/affiliate/present"
 type Named = { id: string; name: string; advertiser_id?: string }
 
 export function useNetworkNames() {
+  // Each list is asked for only by someone allowed to read it: members opening Tổng quan / Đơn hàng / Tạo link made
+  // 3.300 refused calls in 3 days (Prod review, 2026-11-12). Without the list a name falls back to the short id.
+  const { can } = useAccess()
   const advertisers = useQuery({
+    enabled: () => can("advertisers.read"),
     queryKey: ["/api/v1/advertisers"],
     queryFn: () => api<{ data: Named[] }>("/api/v1/advertisers"),
     staleTime: 30_000,
   })
   const projects = useQuery({
+    enabled: () => can("projects.read"),
     queryKey: ["/api/v1/projects"],
     queryFn: () => api<{ data: Named[] }>("/api/v1/projects"),
     staleTime: 30_000,
@@ -21,6 +26,7 @@ export function useNetworkNames() {
     staleTime: 30_000,
   })
   const publishers = useQuery({
+    enabled: () => can("publishers.read"),
     queryKey: ["/api/v1/publishers"],
     queryFn: () => api<{ data: Named[] }>("/api/v1/publishers"),
     staleTime: 30_000,

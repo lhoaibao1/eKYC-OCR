@@ -40,6 +40,11 @@ phía dưới là hiện trạng và việc còn dở lúc bàn giao — đọc 
   bản phát hành (hàm `ensure…` chạy lúc khởi động) hoặc hỏi trước.
 - File chủ sản phẩm gửi có thông tin người thật (tên, số tài khoản…): chỉ đọc phần cần, không chép ra nơi khác.
 - Không bịa số liệu chiến dịch, sao, lượt tham gia, số tiền.
+- **`config/projects/*.json` có thể bị web Prod sửa** (owner, 2026-11-13, hạng mục `sync_tren_web`): Dự án → Cấu hình →
+  Đồng bộ API ghi thẳng 6 khoá của khối `sync` (enabled, merchant, since, until, member_sub, click_sub; ai sửa ghi ở
+  audit `project.sync.update`). Trước khi sửa tay hoặc commit các file này: **đọc lại file ngay lúc đó** (`git diff`
+  xem web đã đổi gì), không giữ bản cũ mở trong editor rồi ghi đè. File tạm `.<MÃ>.tmp*` là của trình ghi web
+  (đã `.gitignore`). Test không bao giờ ghi vào thư mục thật — chép sang thư mục tạm.
 
 ## 3. Máy và cách chạy
 

@@ -110,12 +110,17 @@ func loadProjectConfigs() map[string]*projectConfig {
 }
 
 func readProjectConfig(f string) *projectConfig {
-	c := &projectConfig{file: f}
 	raw, err := os.ReadFile(f)
 	if err != nil {
-		c.err = err
-		return c
+		return &projectConfig{file: f, err: err}
 	}
+	return parseProjectConfig(f, raw)
+}
+
+// parseProjectConfig reads one file's bytes the way the loader does (unknown keys refused, then validate); the web
+// writer (project_config_write.go) checks a new version with it before the file is replaced.
+func parseProjectConfig(f string, raw []byte) *projectConfig {
+	c := &projectConfig{file: f}
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(c); err != nil {
@@ -225,9 +230,20 @@ func (s *Server) getProjectConfig(w http.ResponseWriter, r *http.Request) {
 		platformhttp.WriteData(w, http.StatusOK, map[string]any{"file": "", "config": nil})
 		return
 	}
-	out := map[string]any{"file": c.file, "config": c}
+	out := map[string]any{"file": c.file, "config": c, "uat": UATMode}
 	if c.err != nil {
 		out["error"] = c.err.Error()
+	}
+	// owner, 2026-11-13 (sync_tren_web): the stamp the editor sends back, whether this person may edit the sync
+	// block here, and the last web edit.
+	if s.featureOn(r.Context(), syncWebFeature) && !DoisoatApp {
+		out["stamp"] = fileStamp(c.file)
+		out["editable"] = s.syncEditable(r, c)
+		// Merchant holds the partner's offer ids (Permate "offer_ids": "{merchant_ids}").
+		out["merchant_ids"] = c.Sync != nil && c.Sync.Source == "json" && usesMerchantIDs(c.Sync.API)
+		if last := s.syncLastEdit(r.Context(), tenant, id); last != nil {
+			out["last_edit"] = last
+		}
 	}
 	platformhttp.WriteData(w, http.StatusOK, out)
 }

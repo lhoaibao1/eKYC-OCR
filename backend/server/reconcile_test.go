@@ -379,18 +379,19 @@ func TestReconcileReadPermissionScopeAndApprovedOnly(t *testing.T) {
 	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM earnings WHERE conversion_id=$1`, mapped).Scan(&earningsCount); err != nil || earningsCount != 1 {
 		t.Fatal("duplicate earnings", earningsCount, err)
 	}
-	// A unit-wide base change must report locked orders, then apply to still-open ones when enabled again.
+	// A unit-wide base change must report locked orders (booked or paid), then apply to still-open ones when enabled
+	// again. An approved order nothing was booked on follows the change (owner, 2026-11-13: a fixed map must take effect).
 	statuses[1].Base = "hold"
 	statuses[1].Label = "Tên do quản trị đặt"
 	statuses[1].Color = "pink"
 	rr := saveStatuses(statuses)
-	if rr.Code != 200 || !strings.Contains(rr.Body.String(), `"blocked":3`) {
+	if rr.Code != 200 || !strings.Contains(rr.Body.String(), `"blocked":2`) || !strings.Contains(rr.Body.String(), `"updated":1`) {
 		t.Fatal("locked orders silently rewritten", rr.Body.String())
 	}
 	fresh := addStored("hold", "custom_disbursed", true)
 	statuses[1].Base = "approved"
 	rr = saveStatuses(statuses)
-	if rr.Code != 200 || !strings.Contains(rr.Body.String(), `"updated":1`) {
+	if rr.Code != 200 || !strings.Contains(rr.Body.String(), `"updated":2`) {
 		t.Fatal("unit setting not applied to existing lead", rr.Body.String())
 	}
 	var status string

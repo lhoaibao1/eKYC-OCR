@@ -66,3 +66,6 @@ commission/release.json
 commission/promote.log
 commission/rollback
 commission/prod-fix-*
+
+# Temp files of the web editor of project config files (owner, 2026-11-13; project_config_write.go)
+config/projects/.*.tmp*

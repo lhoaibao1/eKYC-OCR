@@ -102,7 +102,7 @@
   "sync": {
     "enabled": true,
     "source": "accesstrade",
-    "merchant": "HOMECREDIT CASH LOAN--607",
+    "merchant": "homecredit_cashloan",
     "since": "2026-10-10",
     "member_sub": "sub1",
     "click_sub": "aff_sub",

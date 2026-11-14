@@ -752,6 +752,20 @@ func (s *Server) auditTenant(r *http.Request, action, target string) error {
 	})
 }
 
+// auditTenantMeta: auditTenant with metadata (owner, 2026-11-13: who changed a project's sync settings and what).
+func (s *Server) auditTenantMeta(r *http.Request, action, target string, meta any) error {
+	raw, err := json.Marshal(meta)
+	if err != nil || meta == nil {
+		raw = []byte("{}")
+	}
+	actor, _ := platformhttp.UserID(r.Context())
+	tenantID, _ := platformhttp.TenantID(r.Context())
+	return s.q.InsertTenantAudit(r.Context(), dbgen.InsertTenantAuditParams{
+		TenantID: tenantID, ActorUserID: pgUUID(actor), Action: action, Target: target, Metadata: string(raw),
+		RequestID: platformhttp.RequestID(r.Context()),
+	})
+}
+
 type surfaceError struct {
 	status int
 	code   string

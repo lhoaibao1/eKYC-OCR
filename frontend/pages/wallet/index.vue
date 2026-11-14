@@ -308,4 +308,6 @@ watch(histTab, () => histPager.reset())
 .mw-acts { display: grid; grid-template-columns: 1fr 1.4fr; gap: 10px; }
 .mw-tax { margin: 6px 0 0; font-size: .85rem; color: var(--hub-muted, var(--color-body-subtle)); }
 .mw-tax b { color: var(--hub-text, var(--color-heading)); }
+/* Phone history: a long period / status wraps to a second line instead of "…" (Prod review, 2026-11-12). */
+.mw2 .au-row__main b, .mw2 .au-row__main small { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
 </style>

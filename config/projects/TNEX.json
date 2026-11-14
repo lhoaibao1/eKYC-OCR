@@ -101,9 +101,9 @@
     ]
   },
   "sync": {
-    "enabled": false,
+    "enabled": true,
     "source": "accesstrade",
-    "merchant": "TNEX VAY--902",
+    "merchant": "tnex_vay",
     "since": "2026-11-06",
     "member_sub": "sub1",
     "click_sub": "aff_sub",

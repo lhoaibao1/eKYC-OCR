@@ -356,11 +356,17 @@ func leadValues(fields []leadField, fmap map[string]string, metadata string, mas
 		return out
 	}
 	for _, f := range fields {
-		v := ""
-		if m := fmap[f.Key]; m != "" {
+		// A value typed in Đối soát (Sửa case) wins over the partner's; " " means emptied by hand.
+		v, edited := meta.Params[caseEditPrefix+f.Key]
+		v = strings.TrimSpace(v)
+		if edited {
+			if v == "" {
+				continue
+			}
+		} else if m := fmap[f.Key]; m != "" {
 			v = strings.TrimSpace(meta.Params[m])
 		}
-		if v == "" {
+		if v == "" && !edited {
 			v = strings.TrimSpace(meta.Params[f.Key])
 		}
 		if v == "" {

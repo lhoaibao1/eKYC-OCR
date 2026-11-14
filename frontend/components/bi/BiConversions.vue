@@ -11,13 +11,13 @@ import { useMyColumns } from "~/composables/useMyColumns"
 import { api } from "~/lib/api/client"
 import { errorMessage } from "~/lib/feedback"
 import { toast } from "~/stores/toast"
-import { day, full } from "~/lib/bi"
-import { baseStatusLabels, useOrderStatuses } from "~/composables/useOrderStatuses"
+import { full } from "~/lib/bi"
+import { useOrderStatuses } from "~/composables/useOrderStatuses"
+import { STATUS_OPTS, caseFields, when, type Conv } from "./caseFields"
 
 // Tab Conversion (owner, 2026-10-31: "đầy đủ thông tin của lead/dữ liệu … có thêm case thủ công nha vì có nhiều đơn
 // lost phải update thủ công lên"): every order in reach, any status, with the standard lead fields; a row opens the
 // details pane with Lịch sử xử lý; an admin adds a lost order by hand (backend reconcile_conversions.go).
-type Conv = { id: string; order: string; campaign_code: string; campaign_name: string; project_name: string; partner: string; sale_name: string; status: string; biz_status?: string; sale_amount: number; created_at: string; approved_at?: string; lead: Record<string, string>; params?: Record<string, string>; manual: boolean; manual_note?: string }
 type Res = { items: Conv[]; total: number; fields: { key: string; label: string }[]; can_create: boolean }
 const props = defineProps<{ campaigns: { code: string; name: string }[] }>()
 const client = useQueryClient()
@@ -49,26 +49,11 @@ const convCols = useMyColumns("ds.conversions", () => {
     ...(res.value?.fields ?? []).map((f) => ({ key: `lead.${f.key}`, label: f.label, show: present.has(f.key) })),
   ]
 })
-const STATUS_OPTS = [...["pending", "hold", "approved", "paid", "rejected", "cancelled"].map((v) => ({ value: v, label: v === "paid" ? "Đã giải ngân" : baseStatusLabels[v]?.split(" (")[0] ?? v }))]
 const statusName = (c: Conv) => statuses.label(c.biz_status) || STATUS_OPTS.find((o) => o.value === c.status)?.label || c.status
-const when = (iso?: string) => (iso ? day(iso) : "—")
 
 const detailId = ref("")
 const detail = computed(() => res.value?.items.find((c) => c.id === detailId.value) ?? null)
-const detailFields = computed(() => {
-  const c = detail.value
-  if (!c) return []
-  const base = [
-    { label: "Chiến dịch", value: `${c.campaign_code} — ${c.campaign_name}` }, { label: "Dự án", value: c.project_name }, { label: "Đối tác", value: c.partner },
-    { label: "Sale", value: c.sale_name }, { label: "Trạng thái", value: statusName(c) }, { label: "Giải ngân", value: full(c.sale_amount) },
-    { label: "Ngày tạo", value: when(c.created_at) }, { label: "Ngày giải ngân", value: when(c.approved_at) },
-  ]
-  if (c.manual) base.push({ label: "Thủ công", value: c.manual_note || "Có" })
-  const lead = (res.value?.fields ?? []).filter((f) => c.lead[f.key]).map((f) => ({ label: f.label, value: c.lead[f.key]! }))
-  const shown = new Set((res.value?.fields ?? []).map((f) => f.key))
-  const extra = Object.entries(c.params ?? {}).filter(([k]) => !shown.has(k) && !k.startsWith("manual")).map(([k, v]) => ({ label: k, value: v }))
-  return [...base, ...lead, ...extra]
-})
+const detailFields = computed(() => (detail.value ? caseFields(detail.value, res.value?.fields ?? [], statusName(detail.value)) : []))
 
 // Thêm case thủ công
 const pubs = useQuery({ queryKey: ["/api/v1/tenant/reconcile/publishers"], queryFn: () => api<{ data: { id: string; name: string; code?: string }[] }>("/api/v1/tenant/reconcile/publishers"), enabled: computed(() => !!res.value?.can_create) })

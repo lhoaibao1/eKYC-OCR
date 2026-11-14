@@ -1,14 +1,23 @@
 {
   "desktop": {
-    "version": "2.1.23",
-    "date": "2026-11-08",
+    "version": "2.1.24",
+    "date": "2026-11-13",
     "notes": [
-      "Chiến dịch Mời CTV: mọi thành viên có link mời; người được mời định danh xong và có đơn giải ngân đầu tiên đạt bậc thì người mời được lên 1 đơn Đã duyệt, hoa hồng theo bậc trong Bảng hoa hồng (Đơn từ / Đơn đến). Mời không giới hạn số người",
-      "Cài đặt → Chia sẻ link: mẫu tiêu đề / mô tả / ảnh cho link chiến dịch, đặt riêng từng chiến dịch, xem trước kiểu thẻ Zalo",
-      "Thẻ chia sẻ ghi đủ link (kể cả ?ref=…)",
-      "Huỷ được đơn đã duyệt khi chưa ghi thu nhập (trừ đơn đã chốt / đã chi)"
+      "Dự án → Cấu hình → Đồng bộ API: sửa ngay trên web (bật/tắt, mã merchant chọn từ danh sách ACCESSTRADE, từ/đến ngày, sub), lưu thẳng vào cấu hình, có lịch sử người sửa",
+      "Nút Kéo đơn ngay kéo đơn thật; Gọi thử đổi tên Xem trước (không ghi)",
+      "Link chết hiện trang thông báo thay cho mã lỗi; nút Ember không che nội dung; đường dẫn trang Tài khoản"
     ],
     "history": [
+      {
+        "version": "2.1.23",
+        "date": "2026-11-08",
+        "notes": [
+          "Chiến dịch Mời CTV: mọi thành viên có link mời; người được mời định danh xong và có đơn giải ngân đầu tiên đạt bậc thì người mời được lên 1 đơn Đã duyệt, hoa hồng theo bậc trong Bảng hoa hồng (Đơn từ / Đơn đến). Mời không giới hạn số người",
+          "Cài đặt → Chia sẻ link: mẫu tiêu đề / mô tả / ảnh cho link chiến dịch, đặt riêng từng chiến dịch, xem trước kiểu thẻ Zalo",
+          "Thẻ chia sẻ ghi đủ link (kể cả ?ref=…)",
+          "Huỷ được đơn đã duyệt khi chưa ghi thu nhập (trừ đơn đã chốt / đã chi)"
+        ]
+      },
       {
         "version": "2.1.22",
         "date": "2026-11-07",
@@ -214,12 +223,22 @@
     ]
   },
   "mobile": {
-    "version": "2.1.16",
-    "date": "2026-11-05",
+    "version": "2.1.24",
+    "date": "2026-11-13",
     "notes": [
-      "Báo mất đơn: bấm vào phiếu xem chi tiết và Lịch sử xử lý; hiện người báo"
+      "Mời CTV: link mời bằng mã nhân viên, bảng thưởng và danh sách người đã mời",
+      "Khoán hoa hồng: đơn vị % / đ theo chiến dịch",
+      "Nút hỗ trợ và Ember nằm thấp ở mép, không che số liệu; Ví xuống dòng thay vì cắt chữ; ô tìm kiếm Đơn hàng gọn lại",
+      "Link chết hiện trang thông báo thay cho mã lỗi"
     ],
     "history": [
+      {
+        "version": "2.1.16",
+        "date": "2026-11-05",
+        "notes": [
+          "Báo mất đơn: bấm vào phiếu xem chi tiết và Lịch sử xử lý; hiện người báo"
+        ]
+      },
       {
         "version": "2.1.15",
         "date": "2026-11-04",
@@ -367,11 +386,14 @@
     ]
   },
   "mini": {
-    "version": "2.1.16",
+    "version": "2.1.24",
     "min": "2.1.1",
-    "date": "2026-11-05",
+    "date": "2026-11-13",
     "notes": [
-      "Báo mất đơn: bấm vào phiếu xem chi tiết và Lịch sử xử lý; hiện người báo"
+      "Mời CTV: link mời bằng mã nhân viên, bảng thưởng và danh sách người đã mời",
+      "Khoán hoa hồng: đơn vị % / đ theo chiến dịch",
+      "Nút hỗ trợ và Ember nằm thấp ở mép, không che số liệu; Ví xuống dòng thay vì cắt chữ; ô tìm kiếm Đơn hàng gọn lại",
+      "Link chết hiện trang thông báo thay cho mã lỗi"
     ]
   }
 }

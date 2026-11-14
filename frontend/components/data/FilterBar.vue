@@ -31,17 +31,19 @@ watch(
   },
 )
 
-function optionsQuery(path: string, enabled: boolean) {
+// A filter's options are loaded only by someone allowed to read that list (Prod review, 2026-11-12).
+const { can } = useAccess()
+function optionsQuery(path: string, enabled: boolean, permission = "") {
   return useQuery({
     queryKey: [path],
-    enabled,
+    enabled: () => enabled && can(permission),
     queryFn: () => api<{ data: Record<string, unknown>[] }>(path),
   })
 }
 const campaignQuery = optionsQuery("/api/v1/campaigns", props.campaigns)
-const projectQuery = optionsQuery("/api/v1/projects", props.projects)
-const publisherQuery = optionsQuery("/api/v1/publishers", props.publishers)
-const advertiserQuery = optionsQuery("/api/v1/advertisers", props.advertisers)
+const projectQuery = optionsQuery("/api/v1/projects", props.projects, "projects.read")
+const publisherQuery = optionsQuery("/api/v1/publishers", props.publishers, "publishers.read")
+const advertiserQuery = optionsQuery("/api/v1/advertisers", props.advertisers, "advertisers.read")
 
 function toOptions(rows: Record<string, unknown>[] | undefined): SelectOption[] {
   return (rows ?? [])

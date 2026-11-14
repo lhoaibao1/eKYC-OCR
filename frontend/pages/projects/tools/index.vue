@@ -16,6 +16,7 @@ const order = { bad: 0, warn: 1, ok: 2, idle: 3 }
 const rows = computed(() => (query.data.value?.data ?? []).map((r) => ({ ...r, health: healthOf(r) })).sort((a, b) => order[a.health.tone] - order[b.health.tone] || a.project.localeCompare(b.project, "vi")))
 const count = (tone: string) => rows.value.filter((r) => r.health.tone === tone).length
 const shown = computed(() => rows.value.filter((r) => (filter.value === "all" || r.health.tone === filter.value) && (!q.value.trim() || fold(`${r.project} ${r.advertiser} ${r.code ?? ""} ${r.partner ?? ""}`).includes(fold(q.value.trim())))))
+const { feature } = useFeatures()
 const sourceLabel = (s?: string) => (s === "accesstrade" ? "API ACCESSTRADE" : s === "json" ? "API đối tác" : "")
 </script>
 <template>
@@ -72,7 +73,7 @@ const sourceLabel = (s?: string) => (s === "accesstrade" ? "API ACCESSTRADE" : s
               <td class="num">{{ r.orders_7d.toLocaleString("vi-VN") }}<small v-if="r.last_order_at">mới nhất {{ ago(r.last_order_at) }}</small></td>
               <td>
                 <div class="itg-actions ov-actions">
-                  <NuxtLink v-if="r.sync_source" title="Test API đối tác (chỉ đọc)" :to="{ path: '/partner/projects/tools/api-test', query: { project: r.project_id } }"><Zap :size="14" /> API</NuxtLink>
+                  <NuxtLink v-if="r.sync_source" :title="feature('sync_tren_web') ? 'Xem trước API đối tác (không ghi)' : 'Test API đối tác (chỉ đọc)'" :to="{ path: '/partner/projects/tools/api-test', query: { project: r.project_id } }"><Zap :size="14" /> API</NuxtLink>
                   <NuxtLink v-if="r.campaign_id" title="Thử postback (không ghi)" :to="{ path: '/partner/projects/tools/postback-test', query: { campaign: r.campaign_id } }"><Target :size="14" /> Postback</NuxtLink>
                 </div>
               </td>

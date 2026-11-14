@@ -9,11 +9,13 @@ const carry = computed(() => {
   for (const k of ["project", "campaign"]) if (typeof route.query[k] === "string") q[k] = route.query[k] as string
   return q
 })
-const tabs = [
+// owner, 2026-11-13 (sync_tren_web): "call thử là thử đéo gì" — the read-only API page is named for what it does.
+const { feature } = useFeatures()
+const tabs = computed(() => [
   { to: "/partner/projects/tools", label: "Tình trạng nguồn đơn", icon: Activity },
-  { to: "/partner/projects/tools/api-test", label: "Test API nhà quảng cáo", icon: Zap },
+  { to: "/partner/projects/tools/api-test", label: feature("sync_tren_web") ? "Xem trước API (không ghi)" : "Test API nhà quảng cáo", icon: Zap },
   { to: "/partner/projects/tools/postback-test", label: "Thử postback nhận đơn", icon: Target },
-]
+])
 </script>
 <template>
   <nav class="itg-tabs" aria-label="Công cụ nguồn đơn">

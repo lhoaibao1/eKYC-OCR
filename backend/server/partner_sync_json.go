@@ -259,19 +259,63 @@ func netReason(err error) string {
 }
 
 // fillBody puts the {since} {until} {merchant} … values into body text, also inside nested objects
-// (Scaleo: "filters": {"offers": "{merchant}"}).
-func fillBody(v any, r *strings.Replacer) any {
+// (Scaleo: "filters": {"offers": "{merchant}"}). A value that is exactly "{merchant_ids}" becomes the list of numbers
+// typed in Merchant (owner, 2026-11-13: Permate takes "offer_ids": [2847]; the offer is now set on the web, not in
+// the file — typing 2847 in Merchant did nothing before).
+func fillBody(v any, r *strings.Replacer, ids []any) any {
 	switch t := v.(type) {
 	case string:
+		if t == merchantIDsToken {
+			return ids
+		}
 		return r.Replace(t)
 	case map[string]any:
 		out := make(map[string]any, len(t))
 		for k, x := range t {
-			out[k] = fillBody(x, r)
+			out[k] = fillBody(x, r, ids)
 		}
 		return out
 	}
 	return v
+}
+
+const merchantIDsToken = "{merchant_ids}"
+
+// usesMerchantIDs: the API body takes its offer ids from Merchant.
+func usesMerchantIDs(c genericSyncConfig) bool {
+	var walk func(v any) bool
+	walk = func(v any) bool {
+		switch t := v.(type) {
+		case string:
+			return t == merchantIDsToken
+		case map[string]any:
+			for _, x := range t {
+				if walk(x) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for _, v := range c.Body {
+		if walk(v) {
+			return true
+		}
+	}
+	return false
+}
+
+// merchantIDs: "2847, 2848" → [2847 2848]; nil when the text is not a list of numbers.
+func merchantIDs(text string) []any {
+	var out []any
+	for _, part := range strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ';' || r == ' ' }) {
+		n, err := strconv.ParseInt(part, 10, 64)
+		if err != nil || n <= 0 {
+			return nil
+		}
+		out = append(out, n)
+	}
+	return out
 }
 
 func fetchGenericSync(ctx context.Context, client *http.Client, profile advertiserProfile, key string, cfg partnerSyncConfig, since, until time.Time) ([]map[string]any, error) {
@@ -380,8 +424,13 @@ func fetchGenericPages(ctx context.Context, client *http.Client, profile adverti
 		if c.Method == http.MethodPost {
 			method = http.MethodPost
 			body := map[string]any{}
+			ids := merchantIDs(cfg.Merchant)
+			if usesMerchantIDs(c) && len(ids) == 0 {
+				// An empty offer list makes the partner answer "no orders" (VPBank UPL, 2026-11-13) — say so instead.
+				return nil, errors.New("Chưa nhập mã offer ở ô Merchant (số, nhiều mã cách nhau dấu phẩy)")
+			}
 			for k, v := range c.Body {
-				body[k] = fillBody(v, replacer)
+				body[k] = fillBody(v, replacer, ids)
 			}
 			if c.PageParam != "" {
 				body[c.PageParam] = page
@@ -646,6 +695,9 @@ func normalizeGenericRowsWith(rows []map[string]any, c genericSyncConfig, added 
 
 // Preview reads a single page and never creates conversions or earnings.
 func (s *Server) previewPartnerSync(w http.ResponseWriter, r *http.Request) {
+	if uatOffline(w, r) { // owner, 2026-11-13: UAT never calls a partner with the real keys
+		return
+	}
 	tenant, id, ok := s.syncProjectFor(w, r)
 	if !ok {
 		return
@@ -712,6 +764,9 @@ func (s *Server) previewPartnerSync(w http.ResponseWriter, r *http.Request) {
 // across all pages the partner returns (with counts), so the owner picks and assigns them from a list. Only the
 // status values leave the server; nothing is imported.
 func (s *Server) partnerStatusValues(w http.ResponseWriter, r *http.Request) {
+	if uatOffline(w, r) { // owner, 2026-11-13: UAT never calls a partner with the real keys
+		return
+	}
 	tenant, id, ok := s.syncProjectFor(w, r)
 	if !ok {
 		return

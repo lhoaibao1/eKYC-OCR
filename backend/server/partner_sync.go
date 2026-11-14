@@ -130,7 +130,9 @@ func (s *Server) getPartnerSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c, profile := s.partnerSyncView(r.Context(), tenantID, id)
-	platformhttp.WriteData(w, http.StatusOK, map[string]any{"config": c, "connection": map[string]any{"url": profile.APIURL, "auth": profile.APIAuth, "has_key": profile.HasAPIKey}})
+	running, last := syncWebRunInfo(tenantID, id)
+	platformhttp.WriteData(w, http.StatusOK, map[string]any{"config": c, "connection": map[string]any{"url": profile.APIURL, "auth": profile.APIAuth, "has_key": profile.HasAPIKey},
+		"running": running, "last_result": last})
 }
 
 // PUT /projects/{id}/sync
@@ -154,33 +156,11 @@ func (s *Server) putPartnerSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.API = body.API
-	c.Merchant = strings.TrimSpace(body.Merchant)
-	c.Since = strings.TrimSpace(body.Since)
-	c.Until = strings.TrimSpace(body.Until)
-	if c.Since != "" {
-		if _, err := time.Parse("2006-01-02", c.Since); err != nil {
-			badRequest(w, r, "Ngày bắt đầu dạng YYYY-MM-DD")
-			return
-		}
-	}
-	if c.Until != "" {
-		if _, err := time.Parse("2006-01-02", c.Until); err != nil {
-			badRequest(w, r, "Ngày kết thúc dạng YYYY-MM-DD")
-			return
-		}
-		if c.Since != "" && c.Until < c.Since {
-			badRequest(w, r, "Ngày kết thúc phải từ ngày bắt đầu trở đi")
-			return
-		}
-	}
-	okSub := func(v string) bool {
-		return v == "" || v == "sub1" || v == "sub2" || v == "sub3" || v == "sub4" || v == "aff_sub" || v == "utm_source" || v == "utm_medium" || v == "utm_campaign" || v == "utm_content" || v == "utm_term"
-	}
-	if c.Source == "accesstrade" && (!okSub(body.MemberSub) || !okSub(body.ClickSub)) {
-		badRequest(w, r, "invalid parameter")
+	c.Merchant, c.Since, c.Until, c.MemberSub, c.ClickSub = body.Merchant, body.Since, body.Until, body.MemberSub, body.ClickSub
+	if err := cleanSyncFields(&c); err != nil {
+		badRequest(w, r, err.Error())
 		return
 	}
-	c.MemberSub, c.ClickSub = strings.TrimSpace(body.MemberSub), strings.TrimSpace(body.ClickSub)
 	c.OnlyField = strings.TrimSpace(body.OnlyField)
 	c.OnlyValues = nil
 	for _, v := range body.OnlyValues {
@@ -204,10 +184,6 @@ func (s *Server) putPartnerSync(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if c.Enabled && c.Source == "accesstrade" && c.Merchant == "" {
-		badRequest(w, r, "Nhập mã merchant của đối tác")
-		return
-	}
 	if err := s.savePartnerSync(r.Context(), tenantID, id, c); err != nil {
 		writeInternal(w, r, err)
 		return
@@ -215,26 +191,51 @@ func (s *Server) putPartnerSync(w http.ResponseWriter, r *http.Request) {
 	platformhttp.WriteData(w, http.StatusOK, c)
 }
 
-// POST /projects/{id}/sync/run
-func (s *Server) runPartnerSyncNow(w http.ResponseWriter, r *http.Request) {
-	tenantID, id, ok := s.syncProjectFor(w, r)
-	if !ok {
-		return
+// cleanSyncFields trims and checks the sync fields a person may type: merchant, dates, member / click parameter
+// (owner, 2026-11-13: shared by the old SQLite form and the web editor of config/projects/<CODE>.json).
+func cleanSyncFields(c *partnerSyncConfig) error {
+	c.Merchant = strings.TrimSpace(c.Merchant)
+	c.Since = strings.TrimSpace(c.Since)
+	c.Until = strings.TrimSpace(c.Until)
+	c.MemberSub, c.ClickSub = strings.TrimSpace(c.MemberSub), strings.TrimSpace(c.ClickSub)
+	if c.Since != "" {
+		if _, err := time.Parse("2006-01-02", c.Since); err != nil {
+			return errors.New("Ngày bắt đầu dạng YYYY-MM-DD")
+		}
 	}
-	// A sync that is off (e.g. FE Credit: the partner does not want its list API called) is never run by hand.
-	if cfg, _ := s.partnerSyncView(r.Context(), tenantID, id); !cfg.Enabled {
-		badRequest(w, r, "Đồng bộ API của dự án này đang tắt")
-		return
+	if c.Until != "" {
+		if _, err := time.Parse("2006-01-02", c.Until); err != nil {
+			return errors.New("Ngày kết thúc dạng YYYY-MM-DD")
+		}
+		if c.Since != "" && c.Until < c.Since {
+			return errors.New("Ngày kết thúc phải từ ngày bắt đầu trở đi")
+		}
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Minute)
-	defer cancel()
-	res, err := s.syncProject(ctx, tenantID, id)
-	if err != nil {
-		badRequest(w, r, err.Error())
-		return
+	if c.Source == "accesstrade" && (!okSyncSub(c.MemberSub) || !okSyncSub(c.ClickSub)) {
+		return errors.New("invalid parameter")
 	}
-	platformhttp.WriteData(w, http.StatusOK, res)
+	if len(c.Merchant) > 200 || len(c.MemberSub) > 100 || len(c.ClickSub) > 100 {
+		return errors.New("Giá trị quá dài")
+	}
+	if c.Enabled && c.Source == "accesstrade" && c.Merchant == "" {
+		return errors.New("Nhập mã merchant của đối tác")
+	}
+	if c.Source == "json" && usesMerchantIDs(c.API) && (c.Merchant != "" || c.Enabled) && merchantIDs(c.Merchant) == nil {
+		return errors.New("Merchant của dự án này là mã offer của đối tác: số, nhiều mã cách nhau dấu phẩy (VD 2847)")
+	}
+	return nil
 }
+
+// okSyncSub: the ACCESSTRADE parameters a member code or click id can travel in.
+func okSyncSub(v string) bool {
+	switch v {
+	case "", "sub1", "sub2", "sub3", "sub4", "aff_sub", "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term":
+		return true
+	}
+	return false
+}
+
+// POST /projects/{id}/sync/run: runPartnerSyncNow in sync_web.go.
 
 type syncResult struct {
 	Fetched    int    `json:"fetched"`
@@ -265,6 +266,9 @@ func partnerSyncRange(cfg partnerSyncConfig, now time.Time) (time.Time, time.Tim
 	return since, until
 }
 
+// errSyncBusy: another pull of the same project holds its advisory lock (the loop, a postback ring or a person).
+var errSyncBusy = errors.New("Dự án đang đồng bộ (tự động hoặc người khác bấm), hãy đợi lượt hiện tại xong")
+
 func (s *Server) syncProject(ctx context.Context, tenant, project uuid.UUID) (syncResult, error) {
 	var res syncResult
 	// Manual and scheduled pulls must not import the same project's orders concurrently.
@@ -279,7 +283,7 @@ func (s *Server) syncProject(ctx context.Context, tenant, project uuid.UUID) (sy
 		return res, err
 	}
 	if !locked {
-		return res, errors.New("Dự án đang đồng bộ, hãy đợi lượt hiện tại xong")
+		return res, errSyncBusy
 	}
 	defer func() {
 		unlock, cancel := context.WithTimeout(context.Background(), 5*time.Second)

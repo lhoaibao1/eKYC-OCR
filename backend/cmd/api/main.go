@@ -267,6 +267,22 @@ func main() {
 		fmt.Println("postback token set for", *code)
 		os.Exit(0)
 	}
+	if len(os.Args) > 1 && os.Args[1] == "at-merchants" {
+		fs := flag.NewFlagSet("at-merchants", flag.ContinueOnError)
+		tenantSlug := fs.String("tenant", "dev-north", "unit slug")
+		code := fs.String("campaign", "", "any ACCESSTRADE campaign code (its advertiser's key is used)")
+		days := fs.Int("days", 30, "days back")
+		if err := fs.Parse(os.Args[2:]); err != nil {
+			os.Exit(2)
+		}
+		out, err := srv.AccesstradeMerchants(ctx, *tenantSlug, *code, *days)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "at-merchants:", err)
+			os.Exit(1)
+		}
+		fmt.Print(out)
+		os.Exit(0)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "partner-probe" {
 		fs := flag.NewFlagSet("partner-probe", flag.ContinueOnError)
 		tenantSlug := fs.String("tenant", "dev-north", "unit slug")

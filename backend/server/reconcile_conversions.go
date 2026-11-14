@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/3rdvn/affiliate-saas/backend/internal/commission"
@@ -43,33 +45,17 @@ func (s *Server) reconcileConversions(w http.ResponseWriter, r *http.Request) {
 	search := strings.ToLower(strings.TrimSpace(q.Get("q")))
 	status := strings.TrimSpace(q.Get("status"))
 	campaign := strings.ToUpper(strings.TrimSpace(q.Get("campaign")))
-	rows, err := s.pool.Query(ctx, `
-SELECT c.id, c.campaign_id, c.publisher_id, c.project_id, COALESCE(c.external_order_id, ''), upper(cp.slug), cp.name, pr.name, COALESCE(a.name, ''),
-  COALESCE(p.name, ''), c.status, c.sale_amount, c.created_at, c.approved_at, COALESCE(c.metadata, '{}')
-FROM conversions c
-JOIN campaigns cp ON cp.id = c.campaign_id
-JOIN projects pr ON pr.id = c.project_id
-LEFT JOIN advertisers a ON a.id = pr.advertiser_id
-LEFT JOIN publishers p ON p.id = c.publisher_id
+	rows, err := s.pool.Query(ctx, reconcileConvSelect+`
 WHERE c.tenant_id = $1 AND ($2 = '' OR c.status = $2) AND ($3 = '' OR upper(cp.slug) = $3)
 ORDER BY c.created_at DESC, c.id`, tenant, status, campaign)
 	if err != nil {
 		writeInternal(w, r, err)
 		return
 	}
-	type conv struct {
-		id, campaign, project                          uuid.UUID
-		pub                                            pgtype.UUID
-		order, code, campName, projName, partner, sale string
-		status, meta                                   string
-		amount                                         int64
-		created                                        time.Time
-		approved                                       *time.Time
-	}
-	var list []conv
+	var list []reconcileConvRow
 	for rows.Next() {
-		var c conv
-		if err := rows.Scan(&c.id, &c.campaign, &c.pub, &c.project, &c.order, &c.code, &c.campName, &c.projName, &c.partner, &c.sale, &c.status, &c.amount, &c.created, &c.approved, &c.meta); err != nil {
+		var c reconcileConvRow
+		if err := c.scan(rows); err != nil {
 			rows.Close()
 			writeInternal(w, r, err)
 			return
@@ -91,41 +77,12 @@ ORDER BY c.created_at DESC, c.id`, tenant, status, campaign)
 	from := min((page-1)*size, total)
 	to := min(from+size, total)
 	fields := s.leadFields(ctx, tenant)
-	maps := map[uuid.UUID]map[string]string{}
-	out := make([]map[string]any, 0, to-from)
-	for _, c := range list[from:to] {
-		fmap, ok := maps[c.campaign]
-		if !ok {
-			fmap = s.campaignFieldMap(ctx, tenant, c.campaign)
-			maps[c.campaign] = fmap
-		}
-		var m struct {
-			Params map[string]string `json:"params"`
-		}
-		_ = json.Unmarshal([]byte(c.meta), &m)
-		item := map[string]any{"id": c.id, "order": c.order, "campaign_code": c.code, "campaign_name": c.campName, "project_name": c.projName,
-			"partner": c.partner, "sale_name": c.sale, "status": c.status, "biz_status": m.Params["_biz_status"], "sale_amount": c.amount,
-			"created_at": c.created, "lead": leadValues(fields, fmap, c.meta, !scope.All), "manual": m.Params["manual"] == "1",
-			"manual_note": m.Params["manual_note"]}
-		if c.approved != nil {
-			item["approved_at"] = *c.approved
-		}
-		if scope.All { // the partner's raw parameters, for whoever sees the whole unit
-			extra := map[string]string{}
-			for k, v := range m.Params {
-				if !strings.HasPrefix(k, "_") && v != "" {
-					extra[k] = v
-				}
-			}
-			item["params"] = extra
-		}
-		out = append(out, item)
-	}
+	out := s.reconcileConvItems(ctx, tenant, scope.All, fields, list[from:to])
 	cols := make([]map[string]string, 0, len(fields))
 	for _, f := range fields {
 		cols = append(cols, map[string]string{"key": f.Key, "label": f.Label})
 	}
-	platformhttp.WriteData(w, http.StatusOK, map[string]any{"items": out, "total": total, "page": page, "size": size, "fields": cols, "can_create": s.canManualCase(r)})
+	platformhttp.WriteData(w, http.StatusOK, map[string]any{"items": out, "total": total, "page": page, "size": size, "fields": cols, "can_create": s.canManualCase(r), "can_edit": s.canManualCase(r)})
 }
 
 // canManualCase: only an admin of the whole unit adds a case by hand.
@@ -261,4 +218,69 @@ func (s *Server) createManualCase(w http.ResponseWriter, r *http.Request) {
 	s.financeAudit(ctx, tenant, "finance.case.manual", id.String(), map[string]any{"order": order, "campaign": body.Campaign, "sale_amount": body.SaleAmount, "note": note})
 	s.dsNotify(tenant, s.dsFinanceTeam(ctx, tenant), "manual_case", "Case thủ công "+order+" ("+strings.ToUpper(body.Campaign)+")", note, "conversion")
 	platformhttp.WriteData(w, http.StatusCreated, map[string]any{"id": id})
+}
+
+const reconcileConvSelect = `
+SELECT c.id, c.campaign_id, c.publisher_id, c.project_id, COALESCE(c.external_order_id, ''), upper(cp.slug), cp.name, pr.name, COALESCE(a.name, ''),
+  COALESCE(p.name, ''), c.status, c.sale_amount, c.created_at, c.approved_at, COALESCE(c.metadata, '{}'),
+  c.advertiser_payout, c.publisher_commission, c.updated_at
+FROM conversions c
+JOIN campaigns cp ON cp.id = c.campaign_id
+JOIN projects pr ON pr.id = c.project_id
+LEFT JOIN advertisers a ON a.id = pr.advertiser_id
+LEFT JOIN publishers p ON p.id = c.publisher_id`
+
+type reconcileConvRow struct {
+	id, campaign, project                          uuid.UUID
+	pub                                            pgtype.UUID
+	order, code, campName, projName, partner, sale string
+	status, meta                                   string
+	amount, payout, pubComm                        int64
+	created, updated                               time.Time
+	approved                                       *time.Time
+}
+
+func (c *reconcileConvRow) scan(rows pgx.Rows) error {
+	return rows.Scan(&c.id, &c.campaign, &c.pub, &c.project, &c.order, &c.code, &c.campName, &c.projName, &c.partner, &c.sale, &c.status, &c.amount, &c.created, &c.approved, &c.meta, &c.payout, &c.pubComm, &c.updated)
+}
+
+// reconcileConvItems: the rows as the Conversion / Tìm kiếm pages show them; wholeUnit sees unmasked lead fields and
+// the partner's raw parameters.
+func (s *Server) reconcileConvItems(ctx context.Context, tenant uuid.UUID, wholeUnit bool, fields []leadField, list []reconcileConvRow) []map[string]any {
+	codes := s.publisherCodes(ctx, tenant)
+	maps := map[uuid.UUID]map[string]string{}
+	out := make([]map[string]any, 0, len(list))
+	for _, c := range list {
+		fmap, ok := maps[c.campaign]
+		if !ok {
+			fmap = s.campaignFieldMap(ctx, tenant, c.campaign)
+			maps[c.campaign] = fmap
+		}
+		var m struct {
+			Params map[string]string `json:"params"`
+		}
+		_ = json.Unmarshal([]byte(c.meta), &m)
+		item := map[string]any{"id": c.id, "order": c.order, "campaign_code": c.code, "campaign_name": c.campName, "project_name": c.projName,
+			"partner": c.partner, "sale_name": c.sale, "status": c.status, "biz_status": m.Params["_biz_status"], "sale_amount": c.amount,
+			"created_at": c.created, "lead": leadValues(fields, fmap, c.meta, !wholeUnit), "manual": m.Params["manual"] == "1",
+			"manual_note": m.Params["manual_note"], "advertiser_payout": c.payout, "publisher_commission": c.pubComm, "updated_at": c.updated,
+			"source": m.Params["sync_source"]}
+		if c.pub.Valid {
+			item["sale_code"] = codes[uuid.UUID(c.pub.Bytes)]
+		}
+		if c.approved != nil {
+			item["approved_at"] = *c.approved
+		}
+		if wholeUnit { // the partner's raw parameters, for whoever sees the whole unit
+			extra := map[string]string{}
+			for k, v := range m.Params {
+				if !strings.HasPrefix(k, "_") && v != "" {
+					extra[k] = v
+				}
+			}
+			item["params"] = extra
+		}
+		out = append(out, item)
+	}
+	return out
 }
