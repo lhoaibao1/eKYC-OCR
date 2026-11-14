@@ -83,21 +83,20 @@ func (s *Server) unusedAssets(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	var out []string
-	for _, dir := range []string{s.brandDir(), s.offerArtDir()} {
-		entries, err := os.ReadDir(dir)
+	for _, a := range []fileArea{areaBrand, areaArt} { // listed from RustFS in files-mode "only"
+		entries, err := s.listArea(ctx, a)
 		if err != nil {
 			continue
 		}
 		for _, e := range entries {
-			name := e.Name()
-			if e.IsDir() || !uploadName.MatchString(name) || strings.Contains(refs, strings.TrimSuffix(name, filepath.Ext(name))) {
+			name := e.Name
+			if !uploadName.MatchString(name) || strings.Contains(refs, strings.TrimSuffix(name, filepath.Ext(name))) {
 				continue
 			}
-			info, err := e.Info()
-			if err != nil || time.Since(info.ModTime()) < 24*time.Hour {
+			if time.Since(e.Mod) < 24*time.Hour {
 				continue
 			}
-			out = append(out, filepath.Join(dir, name))
+			out = append(out, filepath.Join(a.dir(s), name))
 		}
 	}
 	return out, nil

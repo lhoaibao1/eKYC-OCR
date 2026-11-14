@@ -24,6 +24,12 @@ import (
 // Writing keeps the local copy as before (the rollback) and puts the same file on RustFS; a failed upload is only
 // logged and the hourly sync puts it up later. Reading comes from RustFS once secrets/files-mode says on
 // (after files-sync + files-verify), and falls back to the local copy whenever RustFS cannot answer.
+//
+// RustFS only (owner, 2026-11-14: "xài RustFS mà trong code vẫn còn 1 đống?"): files-mode "only" drops the local
+// copy — putFile writes RustFS alone (a failed upload is an error, nothing is kept half-stored), and after
+// `bin/api files-drop-local` the data folders hold only HUB's eKYC key. Avatars and the asset sweep then look files
+// up on RustFS (fileStamp / listArea), the nightly backup packs them from RustFS, and scripts/uat-refresh copies them
+// to UAT with `bin/api files-export`. Rollback: files-mode "on" + `bin/api files-export data` + restart.
 type fileArea struct {
 	key    string // folder in the bucket
 	public bool
@@ -59,15 +65,22 @@ var (
 	storeOnce sync.Once
 	storeC    *s3Client
 	storeRead bool
+	storeOnly bool // files-mode "only": no local copy
 )
 
 // store: the RustFS client (nil when not configured) and whether reads come from it.
 func (s *Server) store() (*s3Client, bool) {
 	storeOnce.Do(func() {
 		storeC = loadS3()
-		// The read switch: S3_FILES=on, or the word "on" in secrets/files-mode (rollback: "off").
-		mode, _ := os.ReadFile("secrets/files-mode")
-		storeRead = storeC != nil && (s3Setting("S3_FILES") == "on" || strings.TrimSpace(string(mode)) == "on")
+		// The read switch: S3_FILES=on, or the word "on" in secrets/files-mode (rollback: "off"); "only" also stops
+		// keeping the local copy.
+		raw, _ := os.ReadFile("secrets/files-mode")
+		mode := strings.TrimSpace(string(raw))
+		if v := s3Setting("S3_FILES"); v != "" {
+			mode = v
+		}
+		storeRead = storeC != nil && (mode == "on" || mode == "only")
+		storeOnly = storeC != nil && mode == "only"
 	})
 	return storeC, storeRead
 }
@@ -89,8 +102,21 @@ func s3Setting(k string) string {
 	return ""
 }
 
-// putFile writes a file locally (as before) and to RustFS.
+// filesOnlyOnStore: files-mode "only" — RustFS holds the files, the disk keeps no copy.
+func (s *Server) filesOnlyOnStore() bool {
+	c, _ := s.store()
+	return c != nil && storeOnly
+}
+
+// putFile writes a file locally (as before) and to RustFS; with files-mode "only" to RustFS alone.
 func (s *Server) putFile(ctx context.Context, a fileArea, name string, data []byte, perm os.FileMode) error {
+	if s.filesOnlyOnStore() {
+		if err := s.uploadFile(ctx, a, name, data); err != nil {
+			return err
+		}
+		s.noteStamp(a, filepath.Base(name), time.Now(), true)
+		return nil
+	}
 	dir := a.dir(s)
 	mode := os.FileMode(0o750)
 	if !a.public {
@@ -108,29 +134,35 @@ func (s *Server) putFile(ctx context.Context, a fileArea, name string, data []by
 		_ = os.Remove(tmp)
 		return err
 	}
-	s.uploadFile(ctx, a, name, data)
+	_ = s.uploadFile(ctx, a, name, data)
 	return nil
 }
 
-func (s *Server) uploadFile(ctx context.Context, a fileArea, name string, data []byte) {
+func (s *Server) uploadFile(ctx context.Context, a fileArea, name string, data []byte) error {
 	c, _ := s.store()
 	if c == nil {
-		return
+		return nil
 	}
 	body := data
 	if a.seal {
 		sealed, err := s.sealSecret(data)
 		if err != nil {
 			log.Printf("filestore seal %s/%s: %v", a.key, name, err)
-			return
+			return err
 		}
 		body = sealed
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 	defer cancel()
 	if err := c.Put(ctx, a.bucket(), a.objectKey(name), body, "application/octet-stream"); err != nil {
-		s.storageAlert("upload", "File chưa lên được RustFS", fmt.Sprintf("File %s/%s chưa lưu được lên RustFS (%v). File vẫn có trên đĩa và người dùng vẫn xem được; HUB tự thử lại mỗi giờ.", a.key, name, trim(err.Error(), 200)))
+		if storeOnly {
+			s.storageAlert("upload", "File không lưu được lên RustFS", fmt.Sprintf("File %s/%s không lưu được lên RustFS (%v); người dùng được báo lỗi và phải tải lại. Kiểm tra RustFS (container 3rdvn-storage).", a.key, name, trim(err.Error(), 200)))
+		} else {
+			s.storageAlert("upload", "File chưa lên được RustFS", fmt.Sprintf("File %s/%s chưa lưu được lên RustFS (%v). File vẫn có trên đĩa và người dùng vẫn xem được; HUB tự thử lại mỗi giờ.", a.key, name, trim(err.Error(), 200)))
+		}
+		return err
 	}
+	return nil
 }
 
 var errFileNotFound = os.ErrNotExist
@@ -186,6 +218,7 @@ func serveBytes(w http.ResponseWriter, r *http.Request, name string, mod time.Ti
 // deleteFile removes a file locally and on RustFS.
 func (s *Server) deleteFile(ctx context.Context, a fileArea, name string) {
 	_ = os.Remove(filepath.Join(a.dir(s), filepath.Base(name)))
+	s.noteStamp(a, filepath.Base(name), time.Time{}, false)
 	if c, _ := s.store(); c != nil {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()

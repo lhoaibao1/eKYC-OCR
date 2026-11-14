@@ -89,7 +89,7 @@ func (s *Server) runBackup(ctx context.Context) (backupResult, error) {
 	}
 	lite = nil
 	// 3. Files
-	files, err := tarDirs(backupDirs)
+	files, err := tarDirs(backupDirs, s.storedFilesForBackup(ctx))
 	if err != nil {
 		return res, fmt.Errorf("files: %w", err)
 	}
@@ -123,11 +123,13 @@ func pgDump(ctx context.Context) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// tarDirs packs the directories (missing ones skipped) into a .tar.gz, leaving out HUB's own key.
-func tarDirs(dirs []string) ([]byte, error) {
+// tarDirs packs the directories (missing ones skipped) into a .tar.gz, leaving out HUB's own key; more adds files
+// that are not on disk (RustFS only), under names the disk walk did not already use.
+func tarDirs(dirs []string, more ...func(add func(name string, mod time.Time, data []byte) error) error) ([]byte, error) {
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
+	seen := map[string]bool{}
 	for _, dir := range dirs {
 		if _, err := os.Stat(dir); err != nil {
 			continue
@@ -145,6 +147,7 @@ func tarDirs(dirs []string) ([]byte, error) {
 				return err
 			}
 			hdr.Name = filepath.ToSlash(path)
+			seen[hdr.Name] = true
 			if err := tw.WriteHeader(hdr); err != nil {
 				return err
 			}
@@ -159,6 +162,25 @@ func tarDirs(dirs []string) ([]byte, error) {
 			return nil, err
 		}
 	}
+	add := func(name string, mod time.Time, data []byte) error {
+		if seen[name] {
+			return nil
+		}
+		seen[name] = true
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: int64(len(data)), ModTime: mod, Typeflag: tar.TypeReg}); err != nil {
+			return err
+		}
+		_, err := tw.Write(data)
+		return err
+	}
+	for _, m := range more {
+		if m == nil {
+			continue
+		}
+		if err := m(add); err != nil {
+			return nil, err
+		}
+	}
 	if err := tw.Close(); err != nil {
 		return nil, err
 	}
@@ -166,6 +188,32 @@ func tarDirs(dirs []string) ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+// storedFilesForBackup: in files-mode "only" the files live on RustFS alone, so the backup packs them from there
+// (every area, as the local copy held them: data/<area folder>/<name>); nil otherwise.
+func (s *Server) storedFilesForBackup(ctx context.Context) func(add func(string, time.Time, []byte) error) error {
+	if !s.filesOnlyOnStore() {
+		return nil
+	}
+	return func(add func(string, time.Time, []byte) error) error {
+		for _, a := range fileAreas {
+			list, err := s.listArea(ctx, a)
+			if err != nil {
+				return fmt.Errorf("%s: %w", a.key, err)
+			}
+			for _, f := range list {
+				data, _, err := s.getFile(ctx, a, f.Name)
+				if err != nil {
+					return fmt.Errorf("%s/%s: %w", a.key, f.Name, err)
+				}
+				if err := add("data/"+filepath.Base(a.dir(s))+"/"+f.Name, f.Mod, data); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
 }
 
 // pruneBackups keeps the newest backupKeep days, plus each month's first day for a year.

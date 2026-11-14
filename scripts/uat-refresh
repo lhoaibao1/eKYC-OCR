@@ -18,6 +18,11 @@ sudo -u postgres createdb -O affiliate_saas hub_uat
 pg_dump "$PROD_DB" --no-owner --no-privileges | psql -q -v ON_ERROR_STOP=1 "$UAT_DB" >/dev/null
 echo "- chép file (ảnh thương hiệu, chiến dịch, định danh, hợp đồng)"
 rsync -a --delete --exclude 'hub.sqlite*' --exclude 'backup*' --exclude 'diagnostics' --exclude '*.log' --exclude '.web-version' --exclude 'redis' --exclude 'qdrant' "$REPO/data/" "$UAT/data/"
+# Prod with files-mode "only" keeps its files on RustFS alone (owner, 2026-11-14): copy them out to UAT's data folder.
+if [ "$(cat "$REPO/secrets/files-mode" 2>/dev/null | tr -d '[:space:]')" = only ]; then
+  echo "- chép file từ RustFS"
+  (cd "$REPO" && set -a && . ./.env && set +a && ./bin/api files-export "$UAT/data")
+fi
 echo "- chép SQLite"
 python3 -c "import sqlite3; s=sqlite3.connect('$REPO/data/hub.sqlite'); d=sqlite3.connect('$UAT/data/hub.sqlite.new'); s.backup(d); d.close(); s.close()"
 mv "$UAT/data/hub.sqlite.new" "$UAT/data/hub.sqlite"

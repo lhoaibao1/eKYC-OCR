@@ -159,8 +159,9 @@ func (c *s3Client) List(ctx context.Context, bucket, prefix string) ([]string, e
 }
 
 type s3Object struct {
-	Key  string `xml:"Key"`
-	Size int64  `xml:"Size"`
+	Key      string    `xml:"Key"`
+	Size     int64     `xml:"Size"`
+	Modified time.Time `xml:"LastModified"`
 }
 
 // ListObjects returns every object (key and size) under prefix.

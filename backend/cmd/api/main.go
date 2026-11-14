@@ -144,6 +144,28 @@ func main() {
 		}
 		os.Exit(0)
 	}
+	// RustFS only (owner, 2026-11-14): drop the local copies RustFS already holds byte for byte (files-mode "only"
+	// first), or write every stored file into a data folder (UAT refresh, rollback to the disk copy).
+	if len(os.Args) > 1 && os.Args[1] == "files-drop-local" {
+		reps, err := srv.DropLocalFiles(ctx)
+		for _, r := range reps {
+			fmt.Printf("%-13s removed=%d kept=%d %v\n", r.Area, r.Removed, len(r.Kept), r.Kept)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "files-drop-local:", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	if len(os.Args) > 2 && os.Args[1] == "files-export" {
+		n, err := srv.ExportFiles(ctx, os.Args[2])
+		fmt.Printf("files-export: %d files written to %s\n", n, os.Args[2])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "files-export:", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "storage-alert-test" {
 		srv.StorageAlertTest()
 		srv.WaitNotifications(60 * time.Second)

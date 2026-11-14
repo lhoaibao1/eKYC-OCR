@@ -12,7 +12,6 @@ import (
 	_ "image/png"
 	"io"
 	"net/http"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -40,11 +39,11 @@ func (s *Server) avatarPath(user uuid.UUID) string {
 
 // avatarURL is the person's own photo (versioned by its age so a new one shows at once), or "" for the mascot.
 func (s *Server) avatarURL(user uuid.UUID) string {
-	st, err := os.Stat(s.avatarPath(user))
-	if err != nil {
+	at, ok := s.fileStamp(areaAvatars, user.String()+".jpg")
+	if !ok {
 		return ""
 	}
-	return fmt.Sprintf("/api/v1/avatars/%s?v=%d", user, st.ModTime().Unix())
+	return fmt.Sprintf("/api/v1/avatars/%s?v=%d", user, at.Unix())
 }
 
 // squareAvatar cuts the middle square out of a photo, scales it and flattens it on white (a transparent PNG has no
