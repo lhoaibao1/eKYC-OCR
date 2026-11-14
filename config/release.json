@@ -1,14 +1,21 @@
 {
   "desktop": {
-    "version": "2.1.25",
+    "version": "2.1.26",
     "date": "2026-11-14",
     "notes": [
-      "Trạng thái đơn: mã đối tác chưa có trong bảng Trạng thái thì lấy theo nhãn trong cấu hình (Pending/Chờ duyệt, Approved/Đã duyệt, Rejected/Từ chối); bảng đã lưu trên web vẫn được ưu tiên",
-      "Sửa bảng trạng thái cho đúng thì đơn Đã duyệt lùi về được Chờ duyệt / Từ chối / Hủy nếu đơn chưa ghi hoa hồng; hết lỗi \"illegal status transition\" khi đồng bộ",
-      "Dự án Permate (Đồng bộ API): ô Merchant thành \"Mã offer\" khi cấu hình dùng {merchant_ids}",
-      "Thông tin khách hàng sửa trong app Đối soát (Tìm kiếm → Hồ sơ case → Sửa) hiện ở báo cáo HUB và không bị đồng bộ đối tác ghi đè"
+      "Lưu file chỉ trên RustFS: ảnh, CCCD, hợp đồng không còn giữ bản trên ổ đĩa VPS; sao lưu ban đêm lấy file từ RustFS"
     ],
     "history": [
+      {
+        "version": "2.1.25",
+        "date": "2026-11-14",
+        "notes": [
+          "Trạng thái đơn: mã đối tác chưa có trong bảng Trạng thái thì lấy theo nhãn trong cấu hình (Pending/Chờ duyệt, Approved/Đã duyệt, Rejected/Từ chối); bảng đã lưu trên web vẫn được ưu tiên",
+          "Sửa bảng trạng thái cho đúng thì đơn Đã duyệt lùi về được Chờ duyệt / Từ chối / Hủy nếu đơn chưa ghi hoa hồng; hết lỗi \"illegal status transition\" khi đồng bộ",
+          "Dự án Permate (Đồng bộ API): ô Merchant thành \"Mã offer\" khi cấu hình dùng {merchant_ids}",
+          "Thông tin khách hàng sửa trong app Đối soát (Tìm kiếm → Hồ sơ case → Sửa) hiện ở báo cáo HUB và không bị đồng bộ đối tác ghi đè"
+        ]
+      },
       {
         "version": "2.1.24",
         "date": "2026-11-13",
@@ -233,15 +240,22 @@
     ]
   },
   "mobile": {
-    "version": "2.1.25",
+    "version": "2.1.26",
     "date": "2026-11-14",
     "notes": [
-      "Trạng thái đơn: mã đối tác chưa có trong bảng Trạng thái thì lấy theo nhãn trong cấu hình (Pending/Chờ duyệt, Approved/Đã duyệt, Rejected/Từ chối); bảng đã lưu trên web vẫn được ưu tiên",
-      "Sửa bảng trạng thái cho đúng thì đơn Đã duyệt lùi về được Chờ duyệt / Từ chối / Hủy nếu đơn chưa ghi hoa hồng; hết lỗi \"illegal status transition\" khi đồng bộ",
-      "Dự án Permate (Đồng bộ API): ô Merchant thành \"Mã offer\" khi cấu hình dùng {merchant_ids}",
-      "Thông tin khách hàng sửa trong app Đối soát (Tìm kiếm → Hồ sơ case → Sửa) hiện ở báo cáo HUB và không bị đồng bộ đối tác ghi đè"
+      "Lưu file chỉ trên RustFS: ảnh, CCCD, hợp đồng không còn giữ bản trên ổ đĩa VPS; sao lưu ban đêm lấy file từ RustFS"
     ],
     "history": [
+      {
+        "version": "2.1.25",
+        "date": "2026-11-14",
+        "notes": [
+          "Trạng thái đơn: mã đối tác chưa có trong bảng Trạng thái thì lấy theo nhãn trong cấu hình (Pending/Chờ duyệt, Approved/Đã duyệt, Rejected/Từ chối); bảng đã lưu trên web vẫn được ưu tiên",
+          "Sửa bảng trạng thái cho đúng thì đơn Đã duyệt lùi về được Chờ duyệt / Từ chối / Hủy nếu đơn chưa ghi hoa hồng; hết lỗi \"illegal status transition\" khi đồng bộ",
+          "Dự án Permate (Đồng bộ API): ô Merchant thành \"Mã offer\" khi cấu hình dùng {merchant_ids}",
+          "Thông tin khách hàng sửa trong app Đối soát (Tìm kiếm → Hồ sơ case → Sửa) hiện ở báo cáo HUB và không bị đồng bộ đối tác ghi đè"
+        ]
+      },
       {
         "version": "2.1.24",
         "date": "2026-11-13",
@@ -406,14 +420,11 @@
     ]
   },
   "mini": {
-    "version": "2.1.25",
+    "version": "2.1.26",
     "min": "2.1.1",
     "date": "2026-11-14",
     "notes": [
-      "Trạng thái đơn: mã đối tác chưa có trong bảng Trạng thái thì lấy theo nhãn trong cấu hình (Pending/Chờ duyệt, Approved/Đã duyệt, Rejected/Từ chối); bảng đã lưu trên web vẫn được ưu tiên",
-      "Sửa bảng trạng thái cho đúng thì đơn Đã duyệt lùi về được Chờ duyệt / Từ chối / Hủy nếu đơn chưa ghi hoa hồng; hết lỗi \"illegal status transition\" khi đồng bộ",
-      "Dự án Permate (Đồng bộ API): ô Merchant thành \"Mã offer\" khi cấu hình dùng {merchant_ids}",
-      "Thông tin khách hàng sửa trong app Đối soát (Tìm kiếm → Hồ sơ case → Sửa) hiện ở báo cáo HUB và không bị đồng bộ đối tác ghi đè"
+      "Lưu file chỉ trên RustFS: ảnh, CCCD, hợp đồng không còn giữ bản trên ổ đĩa VPS; sao lưu ban đêm lấy file từ RustFS"
     ]
   }
 }
