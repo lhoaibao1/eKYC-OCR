@@ -1,13 +1,21 @@
 {
   "desktop": {
-    "version": "2.1.27",
+    "version": "2.1.28",
     "date": "2026-11-15",
     "notes": [
-      "Điều khoản sử dụng và Chính sách bảo vệ dữ liệu cá nhân viết lại theo Luật Bảo vệ dữ liệu cá nhân 2025, Nghị định 356/2025/NĐ-CP và Luật Thương mại điện tử 2025",
-      "Xin đồng ý xử lý dữ liệu cá nhân (hạng mục dong_y_du_lieu): trang đồng ý trước khi vào app, ô đồng ý ở eKYC và khi khai tài khoản ngân hàng; mỗi lần đồng ý được lưu làm bằng chứng",
-      "API GET /api/v1/brand cho app tự build: logo sáng/tối, icon các cỡ, màn chờ, mascot, mã phiên bản"
+      "Logo ở đầu các trang Điều khoản, Bảo vệ dữ liệu, Đồng ý, đăng nhập, eKYC, hợp đồng và trong API /api/v1/brand được cắt viền trống, hiển thị rõ",
+      "Bật xin đồng ý xử lý dữ liệu cá nhân (Nghị định 356): trang đồng ý trước khi vào app, ô đồng ý ở eKYC và khi khai tài khoản ngân hàng"
     ],
     "history": [
+      {
+        "version": "2.1.27",
+        "date": "2026-11-15",
+        "notes": [
+          "Điều khoản sử dụng và Chính sách bảo vệ dữ liệu cá nhân viết lại theo Luật Bảo vệ dữ liệu cá nhân 2025, Nghị định 356/2025/NĐ-CP và Luật Thương mại điện tử 2025",
+          "Xin đồng ý xử lý dữ liệu cá nhân (hạng mục dong_y_du_lieu): trang đồng ý trước khi vào app, ô đồng ý ở eKYC và khi khai tài khoản ngân hàng; mỗi lần đồng ý được lưu làm bằng chứng",
+          "API GET /api/v1/brand cho app tự build: logo sáng/tối, icon các cỡ, màn chờ, mascot, mã phiên bản"
+        ]
+      },
       {
         "version": "2.1.26",
         "date": "2026-11-14",
@@ -249,14 +257,22 @@
     ]
   },
   "mobile": {
-    "version": "2.1.27",
+    "version": "2.1.28",
     "date": "2026-11-15",
     "notes": [
-      "Điều khoản sử dụng và Chính sách bảo vệ dữ liệu cá nhân viết lại theo Luật Bảo vệ dữ liệu cá nhân 2025, Nghị định 356/2025/NĐ-CP và Luật Thương mại điện tử 2025",
-      "Xin đồng ý xử lý dữ liệu cá nhân (hạng mục dong_y_du_lieu): trang đồng ý trước khi vào app, ô đồng ý ở eKYC và khi khai tài khoản ngân hàng; mỗi lần đồng ý được lưu làm bằng chứng",
-      "API GET /api/v1/brand cho app tự build: logo sáng/tối, icon các cỡ, màn chờ, mascot, mã phiên bản"
+      "Logo ở đầu các trang Điều khoản, Bảo vệ dữ liệu, Đồng ý, đăng nhập, eKYC, hợp đồng và trong API /api/v1/brand được cắt viền trống, hiển thị rõ",
+      "Bật xin đồng ý xử lý dữ liệu cá nhân (Nghị định 356): trang đồng ý trước khi vào app, ô đồng ý ở eKYC và khi khai tài khoản ngân hàng"
     ],
     "history": [
+      {
+        "version": "2.1.27",
+        "date": "2026-11-15",
+        "notes": [
+          "Điều khoản sử dụng và Chính sách bảo vệ dữ liệu cá nhân viết lại theo Luật Bảo vệ dữ liệu cá nhân 2025, Nghị định 356/2025/NĐ-CP và Luật Thương mại điện tử 2025",
+          "Xin đồng ý xử lý dữ liệu cá nhân (hạng mục dong_y_du_lieu): trang đồng ý trước khi vào app, ô đồng ý ở eKYC và khi khai tài khoản ngân hàng; mỗi lần đồng ý được lưu làm bằng chứng",
+          "API GET /api/v1/brand cho app tự build: logo sáng/tối, icon các cỡ, màn chờ, mascot, mã phiên bản"
+        ]
+      },
       {
         "version": "2.1.26",
         "date": "2026-11-14",
@@ -438,13 +454,12 @@
     ]
   },
   "mini": {
-    "version": "2.1.27",
+    "version": "2.1.28",
     "min": "2.1.1",
     "date": "2026-11-15",
     "notes": [
-      "Điều khoản sử dụng và Chính sách bảo vệ dữ liệu cá nhân viết lại theo Luật Bảo vệ dữ liệu cá nhân 2025, Nghị định 356/2025/NĐ-CP và Luật Thương mại điện tử 2025",
-      "Xin đồng ý xử lý dữ liệu cá nhân (hạng mục dong_y_du_lieu): trang đồng ý trước khi vào app, ô đồng ý ở eKYC và khi khai tài khoản ngân hàng; mỗi lần đồng ý được lưu làm bằng chứng",
-      "API GET /api/v1/brand cho app tự build: logo sáng/tối, icon các cỡ, màn chờ, mascot, mã phiên bản"
+      "Logo ở đầu các trang Điều khoản, Bảo vệ dữ liệu, Đồng ý, đăng nhập, eKYC, hợp đồng và trong API /api/v1/brand được cắt viền trống, hiển thị rõ",
+      "Bật xin đồng ý xử lý dữ liệu cá nhân (Nghị định 356): trang đồng ý trước khi vào app, ô đồng ý ở eKYC và khi khai tài khoản ngân hàng"
     ]
   }
 }
