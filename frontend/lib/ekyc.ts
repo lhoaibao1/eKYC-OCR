@@ -58,7 +58,7 @@ export async function ekyc<T>(path: string, token: string, init: { method?: stri
   return payload as T
 }
 
-export type Me = { name: string; email: string; status: string; note: string; brand: string; return_url: string }
+export type Me = { name: string; email: string; status: string; note: string; brand: string; return_url: string; consent_needed?: boolean }
 export type Challenge = { id: string; steps: Action[]; seconds: number }
 export type Action = "left" | "right" | "up" | "down" | "blink" | "smile" | "mouth"
 export const actionLabel: Record<Action, string> = {

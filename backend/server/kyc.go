@@ -366,6 +366,17 @@ func (s *Server) submitKYC(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, r, "each photo must be 6 MB or smaller")
 		return
 	}
+	// Face photos and card images are sensitive data: the eKYC site asks with an unticked box (consent.go).
+	if s.needConsent(ctx, uid, consentBiometric) {
+		if r.FormValue("consent") != "1" {
+			badRequest(w, r, "Vui lòng đánh dấu đồng ý cho xử lý ảnh giấy tờ và dữ liệu sinh trắc học (dữ liệu cá nhân nhạy cảm) trước khi gửi")
+			return
+		}
+		if err := s.recordConsent(r, uid, consentBiometric, "ekyc"); err != nil {
+			writeInternal(w, r, err)
+			return
+		}
+	}
 	k, fromQR := parseCCCDQR(r.FormValue("qr"))
 	if !fromQR { // read from the card photos (OCR) and checked by the person; the admin checks it against the photos
 		k = kycRecord{

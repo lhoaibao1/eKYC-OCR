@@ -353,6 +353,8 @@ func (s *Server) Handler() http.Handler {
 				r.Post("/finance/orders/{id}/paid", s.payPaymentOrder)
 				r.Post("/account/referral/invite", s.rotateMyInvite)
 				r.Put("/account", s.putAccount)
+				r.Get("/account/consents", s.myConsents) // Sự đồng ý xử lý dữ liệu cá nhân (consent.go)
+				r.Post("/account/consents", s.giveConsent)
 				r.Get("/contract", s.getContract)
 				r.Get("/contract/file", s.contractFile)
 				r.Post("/contract/handoff", s.contractHandoff)

@@ -28,5 +28,11 @@
     "title": "Sửa đồng bộ API trên web + Kéo đơn ngay",
     "desktop": "Dự án → tab Cấu hình, phần Đồng bộ API: nút Sửa để bật/tắt đồng bộ, chọn mã merchant (danh sách merchant ACCESSTRADE thật sự trả về), đổi Từ ngày / Đến ngày, Mã thành viên ở, Mã click ở — lưu thẳng vào file cấu hình của dự án, có hỏi lại và ghi ai sửa lúc nào. Nút Kéo đơn ngay kéo đơn thật về HUB (chạy nền, báo kết quả N đơn mới / cập nhật / không đổi). Nút Gọi thử API đổi tên thành Xem trước (không ghi).",
     "mobile": ""
+  },
+  {
+    "key": "dong_y_du_lieu",
+    "title": "Xin đồng ý xử lý dữ liệu cá nhân (Nghị định 356)",
+    "desktop": "Trước khi vào app, mọi người đánh dấu đồng ý Điều khoản sử dụng và Chính sách bảo vệ dữ liệu cá nhân (hỏi lại khi văn bản có bản mới). Ở trang eKYC phải đánh dấu đồng ý xử lý ảnh giấy tờ và sinh trắc học trước khi gửi; khi khai hoặc đổi tài khoản ngân hàng phải đánh dấu đồng ý xử lý thông tin tài khoản. Ô đồng ý không chọn sẵn; mỗi lần đồng ý được lưu kèm thời điểm, phiên bản văn bản, IP, trình duyệt.",
+    "mobile": "Như bản Desktop: trang đồng ý trước khi vào app, ô đồng ý ở eKYC và khi khai tài khoản ngân hàng."
   }
 ]

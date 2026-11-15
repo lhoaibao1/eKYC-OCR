@@ -51,6 +51,10 @@ const back = ref<File | null>(null)
 const form = reactive<CardData>({ id_number: "", old_id_number: "", full_name: "", date_of_birth: "", gender: "", address: "", issue_date: "" })
 const qr = ref("")
 const reading = ref("")
+// Nghị định 356 (owner, 2026-11-15): card images and face photos are sensitive data — an unticked box, sent with the
+// photos and recorded by the server (backend/server/consent.go).
+const agreed = ref(false)
+const privacyURL = computed(() => { try { return new URL(me.value?.return_url || "").origin + "/privacy" } catch { return "/privacy" } })
 function begin() {
   warmUpOcr()
   step.value = "front"
@@ -148,6 +152,7 @@ async function gotFace(face: FaceResult) {
     face.steps.forEach((b, i) => b && body.append(`step_${i}`, b, `step_${i}.jpg`))
     body.append("challenge_id", face.challengeId)
     body.append("timings", JSON.stringify(face.timings))
+    if (agreed.value) body.append("consent", "1")
     await ekyc("submit", token.value, { method: "POST", form: body })
     closeSession()
     step.value = "done"
@@ -281,8 +286,12 @@ watch(token, (t) => {
           <li><i>2</i><span><b>Kiểm tra</b> thông tin hệ thống đọc từ thẻ</span></li>
           <li><i>3</i><span><b>Xác thực khuôn mặt</b> theo yêu cầu ngẫu nhiên</span></li>
         </ol>
-        <button type="button" class="ek-btn" @click="begin">Bắt đầu</button>
-        <button v-if="desktop" type="button" class="ek-btn ek-btn--ghost" :disabled="phoneBusy" @click="toPhone">
+        <label v-if="me.consent_needed" class="ep-consent">
+          <input v-model="agreed" type="checkbox" />
+          <span>Tôi đồng ý để {{ me.brand || "chúng tôi" }} xử lý <b>ảnh hai mặt CCCD, thông tin trên thẻ, ảnh chân dung và dữ liệu sinh trắc học khuôn mặt</b> — là <b>dữ liệu cá nhân nhạy cảm</b> — để xác thực danh tính người làm tiếp thị liên kết, theo <a :href="privacyURL" target="_blank" rel="noopener">Chính sách bảo vệ dữ liệu cá nhân</a>. Tôi có thể rút lại sự đồng ý bất cứ lúc nào.</span>
+        </label>
+        <button type="button" class="ek-btn" :disabled="me.consent_needed && !agreed" @click="begin">Bắt đầu</button>
+        <button v-if="desktop" type="button" class="ek-btn ek-btn--ghost" :disabled="phoneBusy || (me.consent_needed && !agreed)" @click="toPhone">
           <Smartphone :size="18" /> Làm trên điện thoại (quét QR)
         </button>
         <p class="ep-muted"><LockKeyhole :size="13" /> Ảnh được mã hóa khi lưu, chỉ bộ phận duyệt hồ sơ xem được.</p>
@@ -416,4 +425,7 @@ watch(token, (t) => {
 @keyframes ep-pulse { from { transform: scale(.7); opacity: .9; } to { transform: scale(1.25); opacity: 0; } }
 @keyframes ep-glitch { 0%, 92%, 100% { transform: none; } 93% { transform: translate(-3px, 1px) skewX(-8deg); } 95% { transform: translate(3px, -1px) skewX(6deg); } 97% { transform: translate(-1px, 0); } }
 @media (prefers-reduced-motion: reduce) { .ep-gone, .ep-gone-ring, .ep-gone-code, .ep-gone-bot > :deep(.mascot) { animation: none; } }
+.ep-consent { display: flex; gap: 10px; align-items: flex-start; margin: 4px 0 14px; padding: 12px; border: 1px solid rgba(127, 140, 170, .35); border-radius: 12px; font-size: 13px; line-height: 1.55; text-align: left; cursor: pointer; }
+.ep-consent input { flex: none; width: 18px; height: 18px; margin-top: 2px; accent-color: currentColor; }
+.ep-consent a { text-decoration: underline; }
 </style>

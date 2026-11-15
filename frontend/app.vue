@@ -18,7 +18,7 @@ watchEffect(()=>{if(import.meta.client)document.documentElement.classList.toggle
     <NuxtLayout>
       <NuxtPage />
     </NuxtLayout>
-    <EmberDock v-if="!reportHost" />
+    <EmberDock v-if="!reportHost && route.path !== '/account/consent'" />
     <Toaster />
     <ConfirmHost />
     <MascotStage v-if="!reportHost" />

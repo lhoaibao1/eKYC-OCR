@@ -346,6 +346,7 @@ func (s *Server) ekycMe(w http.ResponseWriter, r *http.Request) {
 		"phone_active": phone, "phone_step": step,
 		"name": user.DisplayName, "email": user.Email, "status": k.Status, "note": k.Note,
 		"brand": look.ProductName, "return_url": s.appBase(r) + "/account/identity?done=1",
+		"consent_needed": s.needConsent(ctx, uid, consentBiometric), // the unticked box before sending (consent.go)
 	})
 }
 

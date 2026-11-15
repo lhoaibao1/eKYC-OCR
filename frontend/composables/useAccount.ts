@@ -16,6 +16,7 @@ export type Account = {
   contract_signed: boolean
   contract_note: string
   api_key_prefix: string
+  consent_bank_needed?: boolean // the bank details still need the person's consent (backend/server/consent.go)
 }
 
 export function emptyAccount(): Account {
@@ -48,6 +49,8 @@ export function useAccount() {
     Object.assign(form, emptyAccount(), res.data)
     pending.value = false
   }
+  // The unticked "đồng ý xử lý thông tin tài khoản ngân hàng" box on the payment page (Nghị định 356).
+  const consentBank = ref(false)
   async function save() {
     const body = { ...form }
     const res = await api<{ data: Account }>("/api/v1/tenant/account", {
@@ -66,10 +69,11 @@ export function useAccount() {
         tax_code: body.tax_code,
         contract_signed: body.contract_signed,
         contract_note: body.contract_note,
+        consent_bank: consentBank.value,
       },
     })
     Object.assign(form, res.data)
     await session.load(true)
   }
-  return { form, pending, load, save }
+  return { form, pending, load, save, consentBank }
 }

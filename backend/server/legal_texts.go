@@ -72,7 +72,9 @@ Chúng tôi không bán dữ liệu cá nhân và không dùng dữ liệu của
 
 ## 4. Căn cứ xử lý và sự đồng ý
 - Phần lớn dữ liệu được xử lý để **thực hiện thỏa thuận** giữa bạn và chúng tôi (Điều khoản sử dụng và hợp đồng dịch vụ) và để **thực hiện nghĩa vụ theo luật** (thuế, kế toán, thương mại điện tử).
-- Với dữ liệu nhạy cảm (ảnh chân dung, sinh trắc học, tài khoản ngân hàng), chúng tôi xin sự **đồng ý riêng** của bạn ở bước định danh và bước khai tài khoản nhận tiền; không có ô đồng ý nào được chọn sẵn.
+- Trước khi dùng ứng dụng, bạn đánh dấu đồng ý Điều khoản sử dụng và việc xử lý dữ liệu cá nhân theo Chính sách này; khi văn bản có bản mới, bạn được hỏi lại.
+- Với dữ liệu nhạy cảm (ảnh giấy tờ, ảnh chân dung, sinh trắc học, tài khoản ngân hàng), chúng tôi xin sự **đồng ý riêng** của bạn ở bước định danh và khi bạn khai hoặc đổi tài khoản nhận tiền.
+- Không có ô đồng ý nào được chọn sẵn. Mỗi lần đồng ý được lưu kèm thời điểm, phiên bản văn bản, địa chỉ IP và trình duyệt để làm bằng chứng.
 - Bạn có thể rút lại sự đồng ý bất cứ lúc nào (mục 7). Việc rút lại không làm mất hiệu lực các xử lý đã thực hiện trước đó, và không áp dụng với dữ liệu chúng tôi buộc phải giữ theo luật.
 
 ## 5. Chia sẻ dữ liệu

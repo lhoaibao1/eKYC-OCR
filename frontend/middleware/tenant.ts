@@ -16,6 +16,12 @@ export default defineNuxtRouteMiddleware(async (to) => {
   if (!tenant.context) await tenant.load(true)
   // Still unknown (unreachable): no gate below can be decided, so none closes the page.
   if (!tenant.context) return
+  // Before anything else: agree to the terms and the processing of personal data (Nghị định 356, owner 2026-11-15).
+  if (tenant.context?.consent_required) {
+    if (to.path !== "/account/consent") return navigateTo("/account/consent")
+    return
+  }
+  if (to.path === "/account/consent") return navigateTo("/dashboard")
   // A member who has to identify themselves goes straight to the eKYC site with a fresh one-time link; after
   // sending it they use the app normally while it waits for approval.
   if (tenant.context?.kyc_required && import.meta.client) {

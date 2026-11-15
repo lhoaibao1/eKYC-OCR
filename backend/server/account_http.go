@@ -65,16 +65,21 @@ func (s *Server) getAccount(w http.ResponseWriter, r *http.Request) {
 		"contract_note":       profile.ContractNote,
 		"api_key_prefix":      prefix,
 		"has_password":        !s.passwordUnknown(r.Context(), uid),
+		"consent_bank_needed": s.needConsent(r.Context(), uid, consentBank),
 	})
 }
 
 func (s *Server) putAccount(w http.ResponseWriter, r *http.Request) {
 	uid, _ := platformhttp.UserID(r.Context())
-	var body accountProfile
-	if err := platformhttp.Decode(r, &body); err != nil {
+	var in struct {
+		accountProfile
+		ConsentBank bool `json:"consent_bank"` // the unticked box next to the bank account (consent.go)
+	}
+	if err := platformhttp.Decode(r, &in); err != nil {
 		badRequest(w, r, "invalid json")
 		return
 	}
+	body := in.accountProfile
 	body.DisplayName = strings.TrimSpace(body.DisplayName)
 	body.Phone = strings.TrimSpace(body.Phone)
 	body.BankName = strings.TrimSpace(body.BankName)
@@ -118,6 +123,19 @@ func (s *Server) putAccount(w http.ResponseWriter, r *http.Request) {
 	if body.ContractSigned && (body.IDNumber == "" || body.Address == "" || body.Phone == "") {
 		badRequest(w, r, "cần số điện thoại, CCCD và địa chỉ trước khi xác nhận hợp đồng")
 		return
+	}
+	// Bank details are sensitive data: new or changed ones need the person's own consent (consent.go).
+	if cur, _, err := s.lite.Account(r.Context(), uid); err == nil && body.BankAccountNumber != "" &&
+		(cur.BankAccountNumber != body.BankAccountNumber || cur.BankName != body.BankName || cur.BankAccountName != body.BankAccountName) &&
+		s.needConsent(r.Context(), uid, consentBank) {
+		if !in.ConsentBank {
+			badRequest(w, r, "Vui lòng đánh dấu đồng ý cho xử lý thông tin tài khoản ngân hàng (dữ liệu cá nhân nhạy cảm) trước khi lưu")
+			return
+		}
+		if err := s.recordConsent(r, uid, consentBank, "khai_ngan_hang"); err != nil {
+			writeInternal(w, r, err)
+			return
+		}
 	}
 	// Identity comes from eKYC: once sent, the person cannot change it here.
 	if k, _, err := s.lite.KYC(r.Context(), uid); err == nil && (k.Status == "pending" || k.Status == "approved") {

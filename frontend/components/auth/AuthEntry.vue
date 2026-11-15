@@ -68,7 +68,7 @@ const reset = useQuery({
       <SignUpPane v-else-if="tab === 'signup'" key="signup" :enabled="Boolean(signup.data.value?.data.enabled)" :ref-code="refCode" @back="select('login')" />
       <ForgotPane v-else key="forgot" :email="carryEmail" :enabled="Boolean(reset.data.value?.data.enabled)" @back="select('login')" />
     </section>
-    <p class="aul__legal">Tiếp tục nghĩa là bạn đồng ý <NuxtLink to="/terms">Điều khoản</NuxtLink> &amp; <NuxtLink to="/privacy">Chính sách bảo vệ dữ liệu cá nhân</NuxtLink></p>
+    <p class="aul__legal"><NuxtLink to="/terms">Điều khoản sử dụng</NuxtLink> · <NuxtLink to="/privacy">Bảo vệ dữ liệu cá nhân</NuxtLink></p>
     <AuSupport guest />
   </div>
   <AuthShell v-else>

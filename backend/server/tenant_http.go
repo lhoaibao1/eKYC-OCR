@@ -98,6 +98,7 @@ func (s *Server) tenantContext(w http.ResponseWriter, r *http.Request) {
 		payload["role_name"] = roleName
 		payload["role_code"] = s.lite.memberRoleCode(r.Context(), member)
 		payload["me"] = s.memberLine(r.Context(), tenantID, member)
+		payload["consent_required"] = s.consentRequired(r)
 		payload["kyc_required"] = s.kycRequired(r)
 		payload["ekyc_enabled"] = s.ekycEnabled(r.Context(), tenantID)
 		payload["twofa_mode"] = s.twofaMode(r.Context())

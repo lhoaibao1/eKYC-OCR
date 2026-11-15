@@ -15,6 +15,7 @@ type Context = {
   me?: { rd_code: string; team_lead_name: string; am_name: string; team_size: number }
   kyc_required?: boolean
   payment_required?: boolean
+  consent_required?: boolean // the terms + data consent page comes first (pages/account/consent.vue)
   ekyc_enabled?: boolean
   identity_required?: boolean
   twofa_required?: boolean
