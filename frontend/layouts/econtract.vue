@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { trimLogo } from "~/lib/trimLogo"
 // The contract site's own frame (econtract.…): light, one column, the brand on top. Nothing here leads into the app
 // except the "Quay lại" button the page shows after signing.
 const look = useAppearance()
-const logo = computed(() => look.data.value?.data.sidebar_logo_url || "")
+const logo = computed(() => trimLogo(look.data.value?.data.sidebar_logo_url))
 const brand = computed(() => look.data.value?.data.product_name || "3RDHub Vietnam")
 useHead({
   title: "Hợp đồng điện tử",

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { trimLogo } from "~/lib/trimLogo"
 import { useQuery } from "@tanstack/vue-query"
 import { api } from "~/lib/api/client"
 
@@ -7,7 +8,7 @@ import { api } from "~/lib/api/client"
 // texts in backend/server/legal_texts.go).
 const props = defineProps<{ kind: "privacy" | "terms" }>()
 const look = useAppearance()
-const logo = computed(() => look.data.value?.data.sidebar_logo_url || look.data.value?.data.logo_url || "")
+const logo = computed(() => trimLogo(look.data.value?.data.sidebar_logo_url || look.data.value?.data.logo_url))
 const brand = computed(() => look.data.value?.data.product_name || "3RDHub Vietnam")
 const query = useQuery({
   queryKey: ["legal", props.kind],

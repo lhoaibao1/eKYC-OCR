@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { trimLogo } from "~/lib/trimLogo"
 import { ShieldCheck } from "lucide-vue-next"
 import { api } from "~/lib/api/client"
 import { errorMessage } from "~/lib/feedback"
@@ -13,7 +14,7 @@ definePageMeta({ layout: "default", middleware: ["tenant"] })
 const tenant = useTenantStore()
 const look = useAppearance()
 const brand = computed(() => look.data.value?.data.product_name || "3RDHub Vietnam")
-const logo = computed(() => look.data.value?.data.sidebar_logo_url || look.data.value?.data.logo_url || "")
+const logo = computed(() => trimLogo(look.data.value?.data.sidebar_logo_url || look.data.value?.data.logo_url))
 const terms = ref(false)
 const data = ref(false)
 const busy = ref(false)

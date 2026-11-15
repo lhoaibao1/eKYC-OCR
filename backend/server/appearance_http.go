@@ -309,6 +309,9 @@ func (s *Server) getBrandAsset(w http.ResponseWriter, r *http.Request) {
 	// Every upload gets a new random name, so a URL never changes content: browsers and the Cloudflare edge
 	// may keep it for a year.
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	if s.serveTrimmed(w, r, name) { // ?trim=1: margins cut (image_trim.go)
+		return
+	}
 	if !s.serveFile(w, r, areaBrand, name) {
 		w.Header().Del("Cache-Control")
 		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", "not found")

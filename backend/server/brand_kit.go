@@ -63,6 +63,13 @@ func (s *Server) getBrandKit(w http.ResponseWriter, r *http.Request) {
 		}
 		return base + u
 	}
+	// Logos come with their empty margins cut (image_trim.go), so the app can size them by their drawing.
+	logo := func(u string) string {
+		if u == "" || !strings.HasPrefix(u, "/api/v1/brand-assets/") {
+			return abs(u)
+		}
+		return abs(u) + "?trim=1"
+	}
 	or := func(a, b string) string {
 		if a != "" {
 			return a
@@ -77,12 +84,12 @@ func (s *Server) getBrandKit(w http.ResponseWriter, r *http.Request) {
 		Tagline:   ap.Tagline,
 		Colors:    brandColors{Accent: ap.Accent, SplashBg: app.SplashBg, Theme: pwaThemeColor},
 		Logo: brandLogos{
-			Full:     abs(ap.LogoURL),
-			Wide:     abs(or(ap.SidebarLogo, ap.LogoURL)),
-			WideDark: abs(or(ap.SidebarDark, or(ap.SidebarLogo, ap.LogoURL))),
-			Mark:     abs(ap.SidebarMark),
-			MarkDark: abs(or(ap.MarkDark, ap.SidebarMark)),
-			Topbar:   abs(or(ap.TopbarLogo, ap.LogoURL)),
+			Full:     logo(ap.LogoURL),
+			Wide:     logo(or(ap.SidebarLogo, ap.LogoURL)),
+			WideDark: logo(or(ap.SidebarDark, or(ap.SidebarLogo, ap.LogoURL))),
+			Mark:     logo(ap.SidebarMark),
+			MarkDark: logo(or(ap.MarkDark, ap.SidebarMark)),
+			Topbar:   logo(or(ap.TopbarLogo, ap.LogoURL)),
 			Favicon:  abs(ap.FaviconURL),
 		},
 		Icon: map[string]string{},

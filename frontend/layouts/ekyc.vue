@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { trimLogo } from "~/lib/trimLogo"
 // The eKYC site's own frame, built for a phone first: dark, full height, one column, the brand on top, room for
 // the notch and the home bar. No backdrop blur anywhere — it is slow on phones, it hides the camera behind it
 // and it traps fixed-position children (the full-screen camera) inside the card.
 const look = useAppearance()
-const logo = computed(() => look.data.value?.data.sidebar_logo_dark_url || look.data.value?.data.sidebar_logo_url || "")
+const logo = computed(() => trimLogo(look.data.value?.data.sidebar_logo_dark_url || look.data.value?.data.sidebar_logo_url))
 const brand = computed(() => look.data.value?.data.product_name || "3RDHub Vietnam")
 useHead({
   title: "Xác minh danh tính · eKYC",
