@@ -409,6 +409,16 @@ func (s *Server) orderLevel(ctx context.Context, tenant, project, campaign uuid.
 	}
 	field := s.projectBilling(ctx, tenant, project).CategoryField
 	if field == "" {
+		// The project's config file maps a partner field to Sản phẩm (lead_fields.product): that names the level
+		// (owner, 2026-11-16: VPBank UPL event_id 3232 → ETB, 3225 → NTB, "map bonus theo sản phẩm").
+		// A value that names no level keeps the first level, as before.
+		if c := s.projectConfigOK(ctx, tenant, project); c != nil {
+			if l := match(params[strings.TrimSpace(c.LeadFields["product"])]); l != "" {
+				return l
+			}
+		}
+	}
+	if field == "" {
 		// The partner sends nothing that tells the levels apart (Lotte DS NTB / Hiện hữu, Shinhan Normal / Đủ chứng
 		// từ): the first level counts until someone sets the order's own (owner, 2026-10-10: "mặc định Normal"). It
 		// used to be no level at all, so every member price by level was ignored.

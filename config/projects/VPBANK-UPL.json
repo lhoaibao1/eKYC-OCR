@@ -3,7 +3,7 @@
   "name": "VPBank - Vay tín chấp",
   "partner": "permate",
   "document": "Permate — macro postback Permate (backend/server/templates/permate-postback.json), giống VPBANK-FINEX",
-  "note": "Postback theo đúng macro Permate như VPBANK-FINEX (owner, 2026-11-04): mã click = {unique_id}. Link pmrevo pm_cid=1ca734a1555549dfba50 phải gắn như FINEX: aff_sub={click_id} (Permate trả lại ở {unique_id}), var2={click_id}, var3={member_code}; var1=3RDHubVietnam cố định nên mã NV nằm ở var3. Offer id chưa biết nên đồng bộ API tắt (sync.enabled=false, offer_ids rỗng) — điền offer id thật trước khi bật. Trạng thái API: 0 = chờ, 1 = duyệt, 2 = từ chối.",
+  "note": "Postback theo đúng macro Permate như VPBANK-FINEX (owner, 2026-11-04): mã click = {unique_id}. Link pmrevo pm_cid=1ca734a1555549dfba50: Permate chỉ trả lại var1 (aff_sub, var2, var3, unique_id đều trống — kiểm 2026-11-16), nên mã click đi ở var1={click_id} (sync.click_sub=var1); var2={click_id}, var3={member_code} giữ phòng khi Permate trả thêm. Đơn không có mã click: gán theo giờ vào trang + IP (memberByVisit). Trạng thái API: 0 = chờ, 1 = duyệt, 2 = từ chối. Sản phẩm = event_id (owner, 2026-11-16): 3232 → ETB, 3225 → NTB (mã gốc giữ ở _orig_event_id).",
   "report": "orders",
   "postback": {
     "fields": {
@@ -75,7 +75,7 @@
     "source": "json",
     "since": "2026-11-01",
     "member_sub": "var3",
-    "click_sub": "var2",
+    "click_sub": "var1",
     "api": {
       "endpoint": "/v1/report/external/partner/conversions",
       "method": "POST",
@@ -101,7 +101,19 @@
       "time_format": "local_vn",
       "max_days": 29
     },
-    "merchant": ""
+    "merchant": "",
+    "rewrites": [
+      {
+        "field": "event_id",
+        "from": "3232",
+        "to": "ETB"
+      },
+      {
+        "field": "event_id",
+        "from": "3225",
+        "to": "NTB"
+      }
+    ]
   },
   "statuses": {
     "values": [
@@ -127,6 +139,7 @@
     "sub_id": "var3",
     "partner_status": "status",
     "lead_time": "postback_time",
-    "reason": "postback_message"
+    "reason": "postback_message",
+    "product": "event_id"
   }
 }

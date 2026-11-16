@@ -1,12 +1,19 @@
 {
   "desktop": {
-    "version": "2.1.28",
-    "date": "2026-11-15",
+    "version": "2.1.29",
+    "date": "2026-11-16",
     "notes": [
-      "Logo ở đầu các trang Điều khoản, Bảo vệ dữ liệu, Đồng ý, đăng nhập, eKYC, hợp đồng và trong API /api/v1/brand được cắt viền trống, hiển thị rõ",
-      "Bật xin đồng ý xử lý dữ liệu cá nhân (Nghị định 356): trang đồng ý trước khi vào app, ô đồng ý ở eKYC và khi khai tài khoản ngân hàng"
+      "VPBank Vay tín chấp: đơn về từ Permate không kèm mã thành viên nay được tự gán theo giờ bấm link và IP; trường hợp nhiều người cùng lúc để Gán đơn tay."
     ],
     "history": [
+      {
+        "version": "2.1.28",
+        "date": "2026-11-15",
+        "notes": [
+          "Logo ở đầu các trang Điều khoản, Bảo vệ dữ liệu, Đồng ý, đăng nhập, eKYC, hợp đồng và trong API /api/v1/brand được cắt viền trống, hiển thị rõ",
+          "Bật xin đồng ý xử lý dữ liệu cá nhân (Nghị định 356): trang đồng ý trước khi vào app, ô đồng ý ở eKYC và khi khai tài khoản ngân hàng"
+        ]
+      },
       {
         "version": "2.1.27",
         "date": "2026-11-15",

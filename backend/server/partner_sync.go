@@ -10,6 +10,8 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -661,6 +663,35 @@ func (c partnerSyncConfig) memberFor(raw string, codes map[string]uuid.UUID) (uu
 	return pub, ok
 }
 
+// clickIDIn finds HUB's click id in a partner row (owner, 2026-11-16: "đảm bảo đơn từ Permate sẽ không bị mất
+// publisher nữa … có đối tác để kéo api về nữa"). The configured parameter first, as before; else any parameter whose
+// value carries a click id ("clk_" + 32 hex, alone or inside a longer sub such as "3RDHubVietnam_clk_…"), because
+// partners keep some of our subs and silently drop others (Permate's pmrevo links return var1 only). A click id found
+// that way counts only when HUB recorded that click on this campaign.
+func (s *Server) clickIDIn(ctx context.Context, tenant, campaign uuid.UUID, params map[string]string, sub string) string {
+	if sub != "" {
+		if v := strings.TrimSpace(params[sub]); strings.HasPrefix(v, "clk_") {
+			return v
+		}
+	}
+	keys := make([]string, 0, len(params))
+	for k := range params {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		for _, id := range clickIDPattern.FindAllString(params[k], 3) {
+			var one int
+			if s.pool.QueryRow(ctx, `SELECT 1 FROM clicks WHERE tenant_id = $1 AND campaign_id = $2 AND public_id = $3`, tenant, campaign, id).Scan(&one) == nil {
+				return id
+			}
+		}
+	}
+	return ""
+}
+
+var clickIDPattern = regexp.MustCompile(`clk_[0-9a-f]{32}`)
+
 // memberByClickTime: an order that came back without its member code (owner, 2026-10-08: links copied without
 // their tail; ACCESSTRADE does not return our aff_sub) belongs to the one member whose HUB click on this campaign is
 // within a minute of the partner's click time (Vietnam time). Two or more members in that minute: nobody.
@@ -686,6 +717,54 @@ func (s *Server) memberByClickTime(ctx context.Context, tenant, campaign uuid.UU
 		return uuid.Nil
 	}
 	return found[0]
+}
+
+// memberByVisit: an order whose partner row carries no member code and no click id, only when and from where the
+// customer arrived at the partner (Permate: visit_time in Vietnam time, visit_ip). It belongs to the one member
+// with a HUB click on this campaign from that address within three minutes; when the address does not match (the
+// partner often sees the customer's IPv6, HUB their IPv4), to the one member with a click within a minute — the
+// rule memberByClickTime already applies. Two or more members: nobody (left for Gán đơn).
+func (s *Server) memberByVisit(ctx context.Context, tenant, campaign uuid.UUID, visitTime, visitIP string) uuid.UUID {
+	var t time.Time
+	var err error
+	for _, layout := range []string{"2006-01-02 15:04:05", "2006-01-02T15:04:05"} {
+		if t, err = time.ParseInLocation(layout, strings.TrimSpace(visitTime), vnLocation()); err == nil {
+			break
+		}
+	}
+	if err != nil {
+		return uuid.Nil
+	}
+	one := func(window time.Duration, ip string) uuid.UUID {
+		q := `SELECT DISTINCT publisher_id FROM clicks WHERE tenant_id = $1 AND campaign_id = $2 AND occurred_at BETWEEN $3 AND $4 AND publisher_id IS NOT NULL`
+		args := []any{tenant, campaign, t.Add(-window), t.Add(window)}
+		if ip != "" {
+			q += ` AND ip = $5`
+			args = append(args, ip)
+		}
+		rows, err := s.pool.Query(ctx, q, args...)
+		if err != nil {
+			return uuid.Nil
+		}
+		defer rows.Close()
+		var found []uuid.UUID
+		for rows.Next() {
+			var id uuid.UUID
+			if rows.Scan(&id) == nil {
+				found = append(found, id)
+			}
+		}
+		if len(found) != 1 {
+			return uuid.Nil
+		}
+		return found[0]
+	}
+	if ip := strings.TrimSpace(visitIP); ip != "" {
+		if pub := one(3*time.Minute, ip); pub != uuid.Nil {
+			return pub
+		}
+	}
+	return one(time.Minute, "")
 }
 
 // agentMark: the unit's mark before the member code in partner agent codes (and in links: {agent_code}).
@@ -758,12 +837,14 @@ func (s *Server) importTransaction(ctx context.Context, tenant, campID uuid.UUID
 	}
 	params["sub_id"] = params[cfg.MemberSub]
 	pub, _ := cfg.memberFor(params[cfg.MemberSub], codes)
-	clickID := ""
-	if cfg.ClickSub != "" && strings.HasPrefix(params[cfg.ClickSub], "clk_") {
-		clickID = params[cfg.ClickSub]
-	}
+	clickID := s.clickIDIn(ctx, tenant, campID, params, cfg.ClickSub)
 	if pub == uuid.Nil && clickID == "" {
 		pub = s.memberByClickTime(ctx, tenant, campID, params["click_time"])
+	}
+	if pub == uuid.Nil && clickID == "" {
+		// Permate (JSON source) names the visit, not the click (owner, 2026-11-16: VPBank UPL orders kept arriving with
+		// no Publisher — Permate returns none of aff_sub / var2 / var3 on that link).
+		pub = s.memberByVisit(ctx, tenant, campID, params["visit_time"], params["visit_ip"])
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {

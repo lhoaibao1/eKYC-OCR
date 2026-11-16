@@ -107,7 +107,9 @@ func (s *Server) PartnerProbe(ctx context.Context, tenantSlug, code, apiURL stri
 			sort.Strings(names)
 			fields = "fields: " + strings.Join(names, ", ") + "\n"
 			for _, r := range rows {
-				fields += fmt.Sprintf("  conversion_id=%v visit_time=%v ip=%v status=%v\n", r["conversion_id"], r["visit_time"], ipPrefix(fmt.Sprint(r["visit_ip"])), r[cfg.API.StatusField])
+				// var1–var3, the click id and the money fields too (owner, 2026-11-16: VPBank UPL orders kept coming in
+				// with no member and no value — which links still lack the member code, and what Permate pays).
+				fields += fmt.Sprintf("  conversion_id=%v visit_time=%v ip=%v status=%v var1=%v var2=%v var3=%v unique_id=%v revenue=%v total_revenue=%v sale=%v\n", r["conversion_id"], r["visit_time"], ipPrefix(fmt.Sprint(r["visit_ip"])), r[cfg.API.StatusField], r["var1"], r["var2"], r["var3"], r["unique_id"], r["revenue"], r["total_revenue"], r["sale_value"])
 			}
 		}
 	}

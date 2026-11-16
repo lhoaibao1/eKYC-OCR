@@ -390,9 +390,8 @@ func (s *Server) planTransaction(ctx context.Context, tenant, campID uuid.UUID, 
 		return row
 	}
 	pub, _ := cfg.memberFor(params[cfg.MemberSub], codes)
-	clickID := ""
-	if cfg.ClickSub != "" && strings.HasPrefix(params[cfg.ClickSub], "clk_") {
-		clickID = params[cfg.ClickSub]
+	clickID := s.clickIDIn(ctx, tenant, campID, params, cfg.ClickSub)
+	if clickID != "" {
 		var p pgtype.UUID
 		if s.pool.QueryRow(ctx, `SELECT publisher_id FROM clicks WHERE tenant_id = $1 AND public_id = $2`, tenant, clickID).Scan(&p) == nil && p.Valid {
 			pub = uuid.UUID(p.Bytes)
@@ -403,6 +402,9 @@ func (s *Server) planTransaction(ctx context.Context, tenant, campID uuid.UUID, 
 	}
 	if pub == uuid.Nil && clickID == "" {
 		pub = s.memberByClickTime(ctx, tenant, campID, params["click_time"])
+	}
+	if pub == uuid.Nil && clickID == "" { // same as the sync (partner_sync.go memberByVisit)
+		pub = s.memberByVisit(ctx, tenant, campID, params["visit_time"], params["visit_ip"])
 	}
 	if row.OrderID == "" {
 		row.Note = "Đơn không có mã"

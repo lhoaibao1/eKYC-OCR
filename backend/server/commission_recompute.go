@@ -75,6 +75,11 @@ WHERE c.tenant_id = $1 AND c.campaign_id = $2 AND c.status IN ('approved', 'paid
 
 // repriceOpenOrders sets the member commission of a campaign's pending / held orders from today's prices.
 func (s *Server) repriceOpenOrders(ctx context.Context, tenant, project, campaign uuid.UUID, spec commission.Spec) (int, error) {
+	return s.repriceOpen(ctx, tenant, project, campaign, spec, uuid.Nil)
+}
+
+// repriceOpen: repriceOpenOrders for the whole campaign (only = uuid.Nil) or for one order.
+func (s *Server) repriceOpen(ctx context.Context, tenant, project, campaign uuid.UUID, spec commission.Spec, only uuid.UUID) (int, error) {
 	// Repricing is not a change of the order: Ngày cập nhật (updated_at) stays (owner, 2026-10-23).
 	// With no booked commission (auto earnings off) approved orders carry only this number too, so they follow the
 	// prices the same way (owner, 2026-10-23: Tổng quan showed the campaign's default 3 % for FE, not Khoán hoa hồng).
@@ -85,7 +90,8 @@ func (s *Server) repriceOpenOrders(ctx context.Context, tenant, project, campaig
 	rows, err := s.pool.Query(ctx, `SELECT c.id, c.publisher_id, c.sale_amount, c.advertiser_payout, c.publisher_commission, c.network_revenue, c.customer_group, c.metadata, coalesce(p.group_code, '')
 FROM conversions c JOIN publishers p ON p.id = c.publisher_id
 WHERE c.tenant_id = $1 AND c.campaign_id = $2 AND c.status = ANY($3) AND c.publisher_id IS NOT NULL
-  AND NOT EXISTS (SELECT 1 FROM earnings e WHERE e.conversion_id = c.id AND e.status = 'settled')`, tenant, campaign, statuses)
+  AND ($4 = '00000000-0000-0000-0000-000000000000'::uuid OR c.id = $4)
+  AND NOT EXISTS (SELECT 1 FROM earnings e WHERE e.conversion_id = c.id AND e.status = 'settled')`, tenant, campaign, statuses, only)
 	if err != nil {
 		return 0, err
 	}
@@ -130,8 +136,11 @@ WHERE c.tenant_id = $1 AND c.campaign_id = $2 AND c.status = ANY($3) AND c.publi
 
 // repriceOrder works one approved order out again from today's prices, splits and payout plan.
 func (s *Server) repriceOrder(ctx context.Context, tenant, campaign, project uuid.UUID, spec commission.Spec, conv uuid.UUID) (bool, error) {
-	if !s.autoEarnings(ctx, tenant) { // no booked commission to reprice (money_http.go → postEarning)
-		return false, nil
+	if !s.autoEarnings(ctx, tenant) {
+		// No booked commission (Prod pays by Excel): the order carries only its commission number, which still has to
+		// follow a new order value or price (owner, 2026-11-16: VPBank UPL value typed in Đối soát, commission stayed 0).
+		n, err := s.repriceOpen(ctx, tenant, project, campaign, spec, conv)
+		return n > 0, err
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
