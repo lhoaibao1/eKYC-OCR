@@ -20,6 +20,10 @@ serialises jobs and caps memory.
 go vet ./backend/server/ ./backend/cmd/api/
 scripts/heavy go build -o bin/api ./backend/cmd/api
 
+# Pre-deploy checks (deploy-uat runs --quick; CI in .github/workflows only vets/builds/typechecks)
+scripts/check --quick        # go vet + go.mod tidy
+scripts/check --test         # + money/auth tests on the *_test database
+
 # Tests — only against the *_test database (TEST_DATABASE_URL from .env). Never let tests see DATABASE_URL.
 set -a; . ./.env; set +a; unset DATABASE_URL
 scripts/heavy go test ./backend/server/ -run 'Reconcile|Wallet' -count=1   # targeted (full suite ≈15 min)
@@ -78,14 +82,20 @@ partner API). `backend/internal/*` holds smaller domain packages (rbac, conversi
   unit; otherwise publishers in the person's line). Roles are fixed (8, line HOD → AM → TeamLead → members); members
   see only their own money.
 - **Per-project partner mapping** lives in `config/projects/<CODE>.json` (campaign code = slug, used in URLs).
-- Private files are sealed on disk and mirrored to RustFS via `filestore.go` (`putFile`/`getFile`, file areas).
+- **Files live on RustFS only** (since 2026-11-14, `secrets/files-mode` = `only`): always go through `filestore.go`
+  `putFile`/`getFile`/`deleteFile`/`listArea`/`fileStamp` with a file area — never read `data/<area>/` from disk
+  (it holds only the eKYC key `data/kyc/key`). Private areas are sealed. Backups pack files from RustFS;
+  `bin/api files-export DIR` copies them out (used by `scripts/uat-refresh`; UAT itself has no RustFS and stays on disk).
+- **Legal texts + consent:** `legal_texts.go` must describe what the app really does (data collected, recipients,
+  retention). `consent.go` records consent per purpose (Nghị định 356); bumping `legalUpdated` re-asks everyone.
+  Route gate order in `middleware/tenant.ts`: consent → eKYC → identity → payment → 2FA.
 - Comments name the owner's request and date ("owner, 2026-10-30: …") — keep that style; it records why.
 
 **Frontend** — `frontend/`, Nuxt 4 SPA (`ssr: false`), Vue + Pinia + TanStack Query, Tailwind plus theme CSS in
 `public/astra`, `public/themes`. Page files stay put; their URLs are remapped by `lib/routeMoves.ts` (menu folders:
 `/report`, `/partner`, `/payment`, `/user_manager`, `/setting`). Menu = `lib/navigation.ts` + saved layout
 (`composables/useNavLayout.ts`); visibility = `composables/useAccess.ts`; route gate = `middleware/tenant.ts`.
-Phones get their own "VIP Aurora" UI (`usePhone()`), PWA install gate and a separate build (:3422). Host middlewares
+Phones get their own "VIP Aurora" UI (`usePhone()`) and a separate build (:3422); there is no install gate any more. Host middlewares
 (`*-host.global.ts`) turn the same app into the ekyc / econtract / doisoat sites. Nitro plugins in `server/` inject
 per-path share meta and brand tags.
 
@@ -97,5 +107,7 @@ per-path share meta and brand tags.
 ## Verifying UI
 
 No admin password is available; screenshot pages with the CDP harness against a built web server and mocked
-`/api/v1` responses (headless shell at `/tmp/3rdvn-browser/browsers/chromium_headless_shell-*`). Clear the browser
-profile between builds — the service worker caches old bundles.
+`/api/v1` responses (headless shell at `/tmp/3rdvn-browser/browsers/chromium_headless_shell-*`, playwright-core in
+`/tmp/3rdvn-browser/node_modules`). Clear the browser profile between builds — the service worker caches old bundles.
+Trap: the UAT web on `127.0.0.1:3421` proxies `/api` to the **Prod** API (Nitro route rule); check UAT data through
+`https://uat-app.3rdvn.io.vn` or mock every `/api` call.

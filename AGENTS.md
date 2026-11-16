@@ -33,6 +33,13 @@ phía dưới là hiện trạng và việc còn dở lúc bàn giao — đọc 
 
 ## 2. An toàn
 
+- **Luồng UAT thử tách hệ thống** (owner, 2026-11-15: “Viết .md và tạm tách thêm 1 luồng UAT nữa để cho claude làm thử”):
+  worktree `/opt/3rdvn-worktrees/network-lab`, nhánh `claude/network-split-uat`, runtime `/opt/3rdvn-network-lab`,
+  API `3710`, web `3720`, DB `network_lab_uat` và DB test `network_lab_uat_test`. Đọc `docs/NETWORK-LAB-CLAUDE.md`.
+  Luồng này thử mô hình Admin giữ nghiệp vụ, HUB gọi API Admin, Partner cung cấp API đối tác; chưa thay đổi hợp đồng
+  nghiệp vụ của Prod. Dùng `scripts/network-lab` / `scripts/deploy-network-lab` trong worktree đó; không dùng các
+  script deploy/promote/refresh UAT hiện hành cho thử nghiệm này. Giữ nguyên UAT chính, Prod và URL postback thật.
+
 - Không in ra secret: `.env`, `secrets/*`, token Zalo bot, khóa OA, mật khẩu. Không rotate secret, không đổi mật khẩu.
 - Không đụng: `/opt/3rdvn-hub-demo`, nginx site khác, Cloudflare, PM2 legacy, DB legacy.
 - Không `git reset --hard`, không `git clean`, không xóa file lạ — working tree cố ý bẩn. Chỉ commit khi được bảo.
