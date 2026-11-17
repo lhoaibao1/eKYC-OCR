@@ -12,8 +12,10 @@ OLD='https://pmrevo.com/ql?pm_cid=1ca734a1555549dfba50&var1=3RDHubVietnam&var2={
 NEW='https://pmrevo.com/ql?pm_cid=1ca734a1555549dfba50&var1={click_id}&var2={click_id}&var3={member_code}&utm_source={utm_source}&utm_medium={utm_medium}&utm_campaign={utm_campaign}&utm_content={utm_content}&utm_term={utm_term}'
 psql "$DATABASE_URL" -X -A -c "COPY (SELECT id, destination_url FROM campaigns WHERE slug='VPBANK-UPL') TO STDOUT WITH CSV" > "$BK/campaign.csv"
 cp data/hub.sqlite "$BK/hub.sqlite"
-psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -v old="$OLD" -v new="$NEW" \
-  -c "UPDATE campaigns SET destination_url = :'new', updated_at = now() WHERE slug='VPBANK-UPL' AND destination_url = :'old'"
+# psql expands :'var' only in SQL read from stdin or a file, not in -c.
+psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -v old="$OLD" -v new="$NEW" <<'SQL'
+UPDATE campaigns SET destination_url = :'new', updated_at = now() WHERE slug='VPBANK-UPL' AND destination_url = :'old';
+SQL
 python3 - "$OLD" "$NEW" <<'PY'
 import sqlite3, sys
 db = sqlite3.connect("data/hub.sqlite")
