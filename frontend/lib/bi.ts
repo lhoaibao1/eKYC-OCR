@@ -7,6 +7,8 @@ export type BiRow = {
   partner_owed?: number; partner_got?: number; partner_left?: number
   sale_name: string; tl_name?: string; am_name?: string; mine_total: number; mine_paid: number; mine_ready: number; mine_later: number
   status?:string; biz_status?:string; status_label?:string; status_color?:string; mine_unpaid?: number; commission_state?: "paid" | "partial" | "unpaid" | "none"
+  /** Admin only: the whole commission by who gets it (owner, 2026-11-16). */
+  level?: string; pub_bonus?: number; tl_bonus?: number; am_bonus?: number; hod_bonus?: number; other_bonus?: number; bonus_total?: number
 }
 export type ReconcileProject={id:string;name:string;partner:string;status:string;approved_count:number}
 export type ReconcileCampaign={id:string;project_id:string;code:string;name:string;approved_count:number}

@@ -6,7 +6,7 @@ import BiCaseRecord from "./BiCaseRecord.vue"
 import { api } from "~/lib/api/client"
 import { full } from "~/lib/bi"
 import { useOrderStatuses } from "~/composables/useOrderStatuses"
-import { STATUS_OPTS, when, type Conv, type LeadCol } from "./caseFields"
+import { STATUS_OPTS, lineText, when, type Conv, type LeadCol } from "./caseFields"
 
 // Tìm kiếm, kiểu Core banking (owner, 2026-11-14: "Tìm mã gì cũng được, tìm đúng mã thì mới hiện ra thông tin rồi bấm
 // chi tiết như hệ thống quản lý Loan của ngân hàng"; "đâu phải popup" → chọn "Kiểu Core banking"): a lookup panel
@@ -61,7 +61,7 @@ const statusTone = (c: Conv) => ({ approved: "ok", paid: "ok", rejected: "bad", 
         <p v-else-if="out && !out.items.length" class="sr__empty">Không có case nào khớp đúng mã <b>{{ code }}</b>.</p>
         <div v-else-if="out" class="sr__scroll">
           <table class="sr__table">
-            <thead><tr><th>Mã đơn</th><th>Khách hàng</th><th>Số điện thoại</th><th>CCCD</th><th>Chiến dịch</th><th>Sale</th><th>Trạng thái</th><th class="n">Giải ngân</th><th>Ngày tạo</th><th>Ngày giải ngân</th></tr></thead>
+            <thead><tr><th>Mã đơn</th><th>Khách hàng</th><th>Số điện thoại</th><th>CCCD</th><th>Chiến dịch</th><th>Mức</th><th>Sale</th><th>Quản lý</th><th>Trạng thái</th><th class="n">Giải ngân</th><th class="n">Hoa hồng phải chi</th><th>Ngày tạo</th><th>Ngày giải ngân</th></tr></thead>
             <tbody>
               <tr v-for="c in out.items" :key="c.id" tabindex="0" @click="set({ ho_so: c.id })" @keydown.enter="set({ ho_so: c.id })">
                 <td class="is-code"><a>{{ c.order || c.id.slice(0, 8) }}</a></td>
@@ -69,9 +69,12 @@ const statusTone = (c: Conv) => ({ approved: "ok", paid: "ok", rejected: "bad", 
                 <td>{{ c.lead.customer_phone || "—" }}</td>
                 <td>{{ c.lead.id_number || "—" }}</td>
                 <td>{{ c.campaign_code }}</td>
+                <td>{{ c.level || "—" }}</td>
                 <td>{{ c.sale_name ? (c.sale_code ? `${c.sale_name} · ${c.sale_code}` : c.sale_name) : "Chưa gán" }}</td>
+                <td class="is-line">{{ lineText(c.line) }}</td>
                 <td><span class="sr__chip" :class="`is-${statusTone(c)}`">{{ statusName(c) }}</span></td>
                 <td class="n">{{ full(c.sale_amount) }}</td>
+                <td class="n">{{ full(c.publisher_commission) }}</td>
                 <td>{{ when(c.created_at) }}</td>
                 <td>{{ when(c.approved_at) }}</td>
               </tr>
@@ -85,7 +88,7 @@ const statusTone = (c: Conv) => ({ approved: "ok", paid: "ok", rejected: "bad", 
 </template>
 
 <style scoped>
-.sr__panel { background: #fff; border: 1px solid #E1DFDD; margin-bottom: 12px; font-size: 13px; color: #252423; }
+.sr__panel { min-width: 0; background: #fff; border: 1px solid #E1DFDD; margin-bottom: 12px; font-size: 13px; color: #252423; }
 .sr__panel > h5 { margin: 0; padding: 8px 16px; background: #F3F2F1; border-bottom: 1px solid #E1DFDD; font-size: 12px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; color: #323130; }
 .sr__form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; padding: 14px 16px 4px; }
 .sr__form label { display: grid; gap: 4px; }
@@ -102,6 +105,7 @@ const statusTone = (c: Conv) => ({ approved: "ok", paid: "ok", rejected: "bad", 
 .sr__table { width: 100%; border-collapse: collapse; }
 .sr__table th, .sr__table td { padding: 8px 12px !important; border: 0 !important; border-bottom: 1px solid #EDEBE9 !important; text-align: left; white-space: nowrap; height: auto !important; }
 .sr__table th { background: #FAF9F8 !important; color: #605E5C !important; font-size: 12px; font-weight: 600; }
+.sr__table td.is-line { white-space: normal; min-width: 160px; max-width: 220px; }
 .sr__table .n { text-align: right; font-variant-numeric: tabular-nums; }
 .sr__table tbody tr { cursor: pointer; }
 .sr__table tbody tr:hover, .sr__table tbody tr:focus-visible { background: #EFF6FC; outline: 0; }

@@ -97,8 +97,12 @@ func reconciliationWorkbook(report map[string]any, rows []map[string]any, select
 	}
 	detailHeader := header("Mã lead / đơn", "Dự án", "Chiến dịch", "Đối tác", "Thành viên", "TeamLead", "AM", "Ngày duyệt", "Giá trị đơn", "Hoa hồng", "Đã thanh toán hoa hồng", "Chưa thanh toán hoa hồng", "Trạng thái hoa hồng", "Trạng thái lead")
 	if admin {
-		detailHeader = append(detailHeader, header("Đối tác phải trả", "Đối tác đã trả", "Đối tác còn lại")...)
+		detailHeader = append(detailHeader, header("Đối tác phải trả", "Đối tác đã trả", "Đối tác còn lại", "Mức hoa hồng", "HH Pub", "HH TeamLead", "HH AM", "HH HOD", "Tổng HH Pub + quản lý")...)
 	}
+	// The whole commission by who gets it (owner, 2026-11-16), admin only like the partner columns.
+	bonusKeys := []string{"pub_bonus", "tl_bonus", "am_bonus", "hod_bonus", "bonus_total"}
+	bonusSum := make([]int64, len(bonusKeys))
+	bonusOf := func(row map[string]any, k string) int64 { v, _ := row[k].(int64); return v }
 	details := [][]xlsxCell{detailHeader}
 	for _, row := range rows {
 		add(sum, row)
@@ -119,7 +123,12 @@ func reconciliationWorkbook(report map[string]any, rows []map[string]any, select
 		}
 		cells := []xlsxCell{text(order), text(row["project_name"]), text(row["campaign_code"]), text(row["partner"]), text(row["sale_name"]), text(row["tl_name"]), text(row["am_name"]), text(row["approved_at"].(time.Time).In(vnZone).Format("02/01/2006")), num(row["sale_amount"].(int64)), num(row["mine_total"].(int64)), num(row["mine_paid"].(int64)), num(row["mine_unpaid"].(int64)), text(stateLabels[row["commission_state"].(string)]), text(row["status_label"])}
 		if admin {
-			cells = append(cells, num(row["partner_owed"].(int64)), num(row["partner_got"].(int64)), num(row["partner_left"].(int64)))
+			cells = append(cells, num(row["partner_owed"].(int64)), num(row["partner_got"].(int64)), num(row["partner_left"].(int64)), text(row["level"]))
+			for i, k := range bonusKeys {
+				v := bonusOf(row, k)
+				bonusSum[i] += v
+				cells = append(cells, num(v))
+			}
 		}
 		details = append(details, cells)
 	}
@@ -172,8 +181,12 @@ func reconciliationWorkbook(report map[string]any, rows []map[string]any, select
 	}
 	totalCells := []xlsxCell{text("TỔNG CỘNG"), {}, {}, {}, {}, {}, {}, {}, {}, num(sum.total), num(sum.paid), num(sum.unpaid), {}, {}}
 	if admin {
-		totalCells = append(totalCells, num(sum.owed), num(sum.got), num(sum.left))
+		totalCells = append(totalCells, num(sum.owed), num(sum.got), num(sum.left), xlsxCell{})
+		for _, v := range bonusSum {
+			totalCells = append(totalCells, num(v))
+		}
+		overview = append(overview, []xlsxCell{text("HH Pub / TeamLead / AM / HOD"), text(fmt.Sprintf("%d / %d / %d / %d (tổng %d) — theo bảng hoa hồng và Khoán / Chia", bonusSum[0], bonusSum[1], bonusSum[2], bonusSum[3], bonusSum[4]))})
 	}
 	details = append(details, totalCells)
-	return writeXLSX([]xlsxSheet{{Name: "Tong quan", Widths: []float64{40, 100}, Rows: overview}, aggregateSheet("Theo du an", projectList, true), aggregateSheet("Theo thanh vien", members, false), {Name: "Chi tiet lead", Widths: []float64{34, 38, 28, 28, 28, 28, 28, 18, 24, 24, 28, 28, 26, 26, 24, 24, 24}, Rows: details, Freeze: true}})
+	return writeXLSX([]xlsxSheet{{Name: "Tong quan", Widths: []float64{40, 100}, Rows: overview}, aggregateSheet("Theo du an", projectList, true), aggregateSheet("Theo thanh vien", members, false), {Name: "Chi tiet lead", Widths: []float64{34, 38, 28, 28, 28, 28, 28, 18, 24, 24, 28, 28, 26, 26, 24, 24, 24, 16, 20, 20, 20, 20, 26}, Rows: details, Freeze: true}})
 }

@@ -12,7 +12,7 @@ import { STATUS_OPTS, when, type Conv, type LeadCol } from "./caseFields"
 
 // Hồ sơ case của trang Tìm kiếm, kiểu Core banking (owner, 2026-11-14: "như hệ thống ngân hàng mà chứ đâu phải popup";
 // chọn bố cục "Kiểu Core banking"): a whole page — title bar with the status and Sửa / Quay lại, read-only form
-// sections (grey boxes), history tabs underneath. Sửa turns the boxes into inputs in place; a reason and the list of
+// sections (grey boxes); history tabs right under the title bar (owner, 2026-11-16: "các tab t muốn nó ở trên"). Sửa turns the boxes into inputs in place; a reason and the list of
 // changes are required before Lưu (PATCH /reconcile/conversions/{id}, Lịch sử sửa).
 const props = defineProps<{ conv: Conv; cols: LeadCol[]; canEdit: boolean }>()
 const emit = defineEmits<{ back: [] }>()
@@ -117,6 +117,32 @@ const shownVal = (field: string, v: string) => (!v ? "—" : MONEY_FIELDS.has(fi
         </template>
       </div>
     </header>
+    <section class="rec__sec rec__sec--tabs">
+      <nav class="rec__tabs"><button v-for="t in tabs" :key="t.key" type="button" :class="{ 'is-on': tab === t.key }" @click="tab = t.key">{{ t.label }}<small v-if="t.count">{{ t.count }}</small></button></nav>
+      <div class="rec__tabbody">
+        <template v-if="tab === 'hist'">
+          <p v-if="hist.data.value && !steps.length" class="rec__none">Chưa có bước xử lý nào được ghi.</p>
+          <table v-else class="rec__log"><thead><tr><th>Thời gian</th><th>Trạng thái</th><th>Nguồn</th><th>Mã đối tác</th></tr></thead>
+            <tbody><tr v-for="(s, i) in steps" :key="i"><td>{{ stamp(s.at) }}</td><td><b :style="{ color: stepTone(s) }">{{ stepName(s) }}</b></td><td>{{ s.source === "partner" ? "Đối tác cập nhật" : "HUB ghi nhận" }}</td><td class="is-code">{{ s.partner_status || "—" }}</td></tr></tbody></table>
+        </template>
+        <template v-else-if="tab === 'moves'">
+          <p v-if="moves.data.value && !moveList.length" class="rec__none">Chưa gán / gán lại lần nào trên Đối soát.</p>
+          <table v-else class="rec__log"><thead><tr><th>Thời gian</th><th>Từ</th><th>Sang</th><th>Người gán</th><th>Lý do</th></tr></thead>
+            <tbody><tr v-for="(m, i) in moveList" :key="i"><td>{{ stamp(m.at) }}</td><td>{{ m.from ? `${m.from}${m.from_code ? " · " + m.from_code : ""}` : "—" }}</td><td>{{ m.to }}{{ m.to_code ? ` · ${m.to_code}` : "" }}</td><td>{{ m.by || "—" }}</td><td>{{ m.reason || "—" }}</td></tr></tbody></table>
+        </template>
+        <template v-else-if="tab === 'edits'">
+          <p v-if="edits.data.value && !editList.length" class="rec__none">Chưa ai sửa case này.</p>
+          <table v-else class="rec__log"><thead><tr><th>Thời gian</th><th>Người sửa</th><th>Thay đổi</th><th>Lý do</th></tr></thead>
+            <tbody><tr v-for="(e, i) in editList" :key="i"><td>{{ stamp(e.at) }}</td><td>{{ e.by || "—" }}</td>
+              <td><span v-if="e.created">Thêm case thủ công</span><div v-for="(x, j) in e.changes" :key="j" class="rec__chg"><b>{{ x.field }}:</b> <s>{{ shownVal(x.field, x.from) }}</s> → {{ shownVal(x.field, x.to) }}</div></td>
+              <td>{{ e.note || "—" }}</td></tr></tbody></table>
+        </template>
+        <template v-else>
+          <p v-if="!params.length" class="rec__none">Đối tác không gửi tham số nào khác.</p>
+          <table v-else class="rec__log"><thead><tr><th>Tham số</th><th>Giá trị</th></tr></thead><tbody><tr v-for="[k, v] in params" :key="k"><td class="is-code">{{ k }}</td><td class="is-code">{{ v }}</td></tr></tbody></table>
+        </template>
+      </div>
+    </section>
 
     <section class="rec__sec">
       <h5>Thông tin hồ sơ</h5>
@@ -149,9 +175,20 @@ const shownVal = (field: string, v: string) => (!v ? "—" : MONEY_FIELDS.has(fi
         <div class="rec__grid rec__grid--2">
           <label><span>Sale / Publisher</span><output>{{ c.sale_name || "Chưa gán" }}</output></label>
           <label><span>Mã nhân viên</span><output class="is-code">{{ c.sale_code || "—" }}</output></label>
+          <label v-for="(p, i) in c.line ?? []" :key="i"><span>{{ p.role || "Quản lý" }}</span><output>{{ p.name || "—" }}</output></label>
+          <label v-if="c.sale_name && !c.line?.length" class="is-wide"><span>Quản lý</span><output>Không có quản lý</output></label>
+          <label class="is-wide"><span>Mức hoa hồng</span><output>{{ c.level || "Một mức" }}</output></label>
         </div>
       </section>
     </div>
+
+    <section v-if="c.split?.length" class="rec__sec">
+      <h5>Chia hoa hồng của case</h5>
+      <table class="rec__log rec__split"><thead><tr><th>Người nhận</th><th>Vai trò</th><th class="n">Hoa hồng (đ)</th></tr></thead>
+        <tbody><tr v-for="(p, i) in c.split" :key="i"><td>{{ p.name || "—" }}</td><td>{{ p.role || "—" }}</td><td class="n">{{ full(p.amount ?? 0) }}</td></tr></tbody>
+        <tfoot><tr><td colspan="2">Tổng chi</td><td class="n">{{ full(c.split.reduce((n, p) => n + (p.amount ?? 0), 0)) }}</td></tr></tfoot></table>
+      <p v-if="c.split.length > 1 && !c.split[0]?.amount" class="rec__hint">Thành viên nhận 0: quản lý chưa chia mức {{ c.level || "này" }} xuống cho thành viên (Chia hoa hồng), nên quản lý giữ toàn bộ.</p>
+    </section>
 
     <section class="rec__sec">
       <h5>Thông tin khách hàng</h5>
@@ -168,32 +205,6 @@ const shownVal = (field: string, v: string) => (!v ? "—" : MONEY_FIELDS.has(fi
       <p class="rec__hint">Đổi trạng thái / số tiền đi đúng đường như đối tác cập nhật: hoa hồng tự tính lại theo bảng Khoán. Case đã chi hoa hồng hoặc nằm trong đối soát nhân sự đã chốt thì không đổi tiền / trạng thái được.</p>
     </section>
 
-    <section class="rec__sec rec__sec--tabs">
-      <nav class="rec__tabs"><button v-for="t in tabs" :key="t.key" type="button" :class="{ 'is-on': tab === t.key }" @click="tab = t.key">{{ t.label }}<small v-if="t.count">{{ t.count }}</small></button></nav>
-      <div class="rec__tabbody">
-        <template v-if="tab === 'hist'">
-          <p v-if="hist.data.value && !steps.length" class="rec__none">Chưa có bước xử lý nào được ghi.</p>
-          <table v-else class="rec__log"><thead><tr><th>Thời gian</th><th>Trạng thái</th><th>Nguồn</th><th>Mã đối tác</th></tr></thead>
-            <tbody><tr v-for="(s, i) in steps" :key="i"><td>{{ stamp(s.at) }}</td><td><b :style="{ color: stepTone(s) }">{{ stepName(s) }}</b></td><td>{{ s.source === "partner" ? "Đối tác cập nhật" : "HUB ghi nhận" }}</td><td class="is-code">{{ s.partner_status || "—" }}</td></tr></tbody></table>
-        </template>
-        <template v-else-if="tab === 'moves'">
-          <p v-if="moves.data.value && !moveList.length" class="rec__none">Chưa gán / gán lại lần nào trên Đối soát.</p>
-          <table v-else class="rec__log"><thead><tr><th>Thời gian</th><th>Từ</th><th>Sang</th><th>Người gán</th><th>Lý do</th></tr></thead>
-            <tbody><tr v-for="(m, i) in moveList" :key="i"><td>{{ stamp(m.at) }}</td><td>{{ m.from ? `${m.from}${m.from_code ? " · " + m.from_code : ""}` : "—" }}</td><td>{{ m.to }}{{ m.to_code ? ` · ${m.to_code}` : "" }}</td><td>{{ m.by || "—" }}</td><td>{{ m.reason || "—" }}</td></tr></tbody></table>
-        </template>
-        <template v-else-if="tab === 'edits'">
-          <p v-if="edits.data.value && !editList.length" class="rec__none">Chưa ai sửa case này.</p>
-          <table v-else class="rec__log"><thead><tr><th>Thời gian</th><th>Người sửa</th><th>Thay đổi</th><th>Lý do</th></tr></thead>
-            <tbody><tr v-for="(e, i) in editList" :key="i"><td>{{ stamp(e.at) }}</td><td>{{ e.by || "—" }}</td>
-              <td><span v-if="e.created">Thêm case thủ công</span><div v-for="(x, j) in e.changes" :key="j" class="rec__chg"><b>{{ x.field }}:</b> <s>{{ shownVal(x.field, x.from) }}</s> → {{ shownVal(x.field, x.to) }}</div></td>
-              <td>{{ e.note || "—" }}</td></tr></tbody></table>
-        </template>
-        <template v-else>
-          <p v-if="!params.length" class="rec__none">Đối tác không gửi tham số nào khác.</p>
-          <table v-else class="rec__log"><thead><tr><th>Tham số</th><th>Giá trị</th></tr></thead><tbody><tr v-for="[k, v] in params" :key="k"><td class="is-code">{{ k }}</td><td class="is-code">{{ v }}</td></tr></tbody></table>
-        </template>
-      </div>
-    </section>
   </div>
 </template>
 
@@ -236,11 +247,16 @@ const shownVal = (field: string, v: string) => (!v ? "—" : MONEY_FIELDS.has(fi
 .rec__diff td.is-from { text-decoration: line-through; }
 .rec__chg { line-height: 1.6; }
 .rec__sec--tabs { padding: 0 16px 8px; }
+.rec__tabbody { max-height: 260px; overflow: auto; }
 .rec__tabs { display: flex; flex-wrap: wrap; gap: 20px; border-bottom: 1px solid #E1DFDD; }
 .rec__tabs button { border: 0; background: transparent; border-bottom: 3px solid transparent; padding: 10px 2px; font: inherit; cursor: pointer; color: #252423; }
 .rec__tabs button.is-on { border-bottom-color: #F2C811; font-weight: 600; }
 .rec__tabs small { padding: 1px 6px; margin-left: 5px; background: #F3F2F1; color: #605E5C; }
 .rec__log { margin-top: 4px; }
+.rec__split { margin: 0; }
+.rec__split th, .rec__split td { padding-left: 16px !important; padding-right: 16px !important; }
+.rec__split .n { text-align: right; font-variant-numeric: tabular-nums; }
+.rec__split tfoot td { font-weight: 700; border-bottom: 0 !important; }
 @media (max-width: 1100px) { .rec__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .rec__two { grid-template-columns: 1fr; } }
 @media (max-width: 640px) { .rec__grid, .rec__grid--2 { grid-template-columns: 1fr; } .rec__grid label.is-wide { grid-column: auto; } .rec__acts { margin-left: 0; } }
 </style>

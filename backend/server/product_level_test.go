@@ -88,4 +88,9 @@ VALUES($1,$2,$3,$4,$5,'approved',0,1336500,0,1336500,$6) RETURNING id`, tenant, 
 			t.Errorf("order %v: commission %d, want %d", id, own, want)
 		}
 	}
+	// Đối soát report columns: the whole commission by who gets it, at the order's own level.
+	b := s.reconcileBonus(ctx, tenant)(project, camp, pub, 55000000, 0, `{"params":{"event_id":"ETB"}}`)
+	if b["level"] != "ETB" || b["pub_bonus"] != int64(880000) || b["bonus_total"] != int64(880000) {
+		t.Errorf("reconcile bonus: %v", b)
+	}
 }

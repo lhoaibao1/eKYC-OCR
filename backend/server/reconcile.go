@@ -131,7 +131,8 @@ SELECT c.id,pr.id,pr.name, COALESCE(c.external_order_id, ''), upper(cp.slug), cp
   COALESCE(sum(e.amount) FILTER (WHERE e.status = 'settled' AND ($4 OR e.publisher_id = $5)), 0)::bigint,
   COALESCE(sum(e.amount) FILTER (WHERE e.status = 'payable' AND (e.due_on IS NULL OR e.due_on <= $6::date) AND ($4 OR e.publisher_id = $5)), 0)::bigint,
   COALESCE(sum(e.amount) FILTER (WHERE e.status = 'payable' AND e.due_on > $6::date AND ($4 OR e.publisher_id = $5)), 0)::bigint,
-  (SELECT COALESCE(sum(pp.amount), 0) FROM partner_payments pp WHERE pp.conversion_id = c.id)::bigint
+  (SELECT COALESCE(sum(pp.amount), 0) FROM partner_payments pp WHERE pp.conversion_id = c.id)::bigint,
+  cp.id, COALESCE(c.publisher_commission, 0)
 FROM conversions c
 JOIN campaigns cp ON cp.id = c.campaign_id AND cp.tenant_id = c.tenant_id
 JOIN projects pr ON pr.id = c.project_id AND pr.tenant_id = c.tenant_id
@@ -140,7 +141,7 @@ LEFT JOIN publishers p ON p.id = c.publisher_id
 LEFT JOIN earnings e ON e.conversion_id = c.id
 WHERE c.tenant_id = $1 AND c.status IN ('approved', 'paid')
   AND ($7 OR (CASE WHEN c.project_id=ANY($8::uuid[]) THEN c.created_at ELSE COALESCE(c.approved_at,c.created_at) END >= $2 AND CASE WHEN c.project_id=ANY($8::uuid[]) THEN c.created_at ELSE COALESCE(c.approved_at,c.created_at) END < $3))
-GROUP BY c.id,pr.id,pr.name, cp.slug, cp.name, a.name, pr.advertiser_id, p.name
+GROUP BY c.id,pr.id,pr.name, cp.id, cp.slug, cp.name, a.name, pr.advertiser_id, p.name
 ORDER BY CASE WHEN c.project_id=ANY($8::uuid[]) THEN c.created_at ELSE COALESCE(c.approved_at,c.created_at) END DESC`, tenant, from, to, admin, self, today, allTime, byOrderDate)
 	if err != nil {
 		writeInternal(w, r, err)
@@ -158,12 +159,14 @@ ORDER BY CASE WHEN c.project_id=ANY($8::uuid[]) THEN c.created_at ELSE COALESCE(
 		pubName                                                   string
 		total, settled, ready, later                              int64
 		got                                                       int64
+		campaign                                                  uuid.UUID
+		pubComm                                                   int64
 	}
 	var list []row
 	for rows.Next() {
 		var x row
 		if err := rows.Scan(&x.id, &x.project, &x.projectName, &x.order, &x.code, &x.name, &x.partner, &x.partnerID, &x.at, &x.disbursed, &x.sale, &x.status, &x.metadata, &x.owed, &x.pub, &x.pubName,
-			&x.total, &x.settled, &x.ready, &x.later, &x.got); err != nil {
+			&x.total, &x.settled, &x.ready, &x.later, &x.got, &x.campaign, &x.pubComm); err != nil {
 			writeInternal(w, r, err)
 			return nil
 		}
@@ -177,6 +180,10 @@ ORDER BY CASE WHEN c.project_id=ANY($8::uuid[]) THEN c.created_at ELSE COALESCE(
 		return nil
 	}
 	line := s.reconcileLines(ctx, tenant)
+	var bonus func(project, campaign, pub uuid.UUID, sale, pubComm int64, meta string) map[string]any
+	if admin {
+		bonus = s.reconcileBonus(ctx, tenant)
+	}
 	out := make([]map[string]any, 0, len(list))
 	for _, x := range list {
 		got, state := partnerState(x.status, x.owed, x.got)
@@ -198,6 +205,11 @@ ORDER BY CASE WHEN c.project_id=ANY($8::uuid[]) THEN c.created_at ELSE COALESCE(
 		}
 		if admin {
 			item["partner_owed"], item["partner_got"], item["partner_left"] = x.owed, got, max(x.owed-got, 0)
+			if x.pub != nil {
+				for k, v := range bonus(x.project, x.campaign, *x.pub, x.sale, x.pubComm, x.metadata) {
+					item[k] = v
+				}
+			}
 		}
 		out = append(out, item)
 	}
@@ -230,6 +242,57 @@ ORDER BY CASE WHEN c.project_id=ANY($8::uuid[]) THEN c.created_at ELSE COALESCE(
 }
 
 type reconcileLine struct{ tl, am string }
+
+// reconcileBonus: an order's whole commission by who gets it — the sale (Pub) and each manager above (TeamLead, AM,
+// HOD) — from the campaign's table and the Khoán / Chia prices, as the case record shows it (owner, 2026-11-16:
+// "đối soát bonus lấy đủ bonus của pub và TL/AM … xuất report xuống cũng có luôn mấy cột đó"). Admin only: members
+// see only their own money. Roles and member records are looked up once per report.
+func (s *Server) reconcileBonus(ctx context.Context, tenant uuid.UUID) func(project, campaign, pub uuid.UUID, sale, pubComm int64, meta string) map[string]any {
+	members := map[uuid.UUID]uuid.UUID{}
+	if rows, err := s.pool.Query(ctx, `SELECT p.id, tu.id FROM publishers p JOIN users u ON lower(u.email) = lower(p.email)
+JOIN tenant_users tu ON tu.user_id = u.id AND tu.tenant_id = p.tenant_id WHERE p.tenant_id = $1`, tenant); err == nil {
+		for rows.Next() {
+			var p, m uuid.UUID
+			if rows.Scan(&p, &m) == nil {
+				members[p] = m
+			}
+		}
+		rows.Close()
+	}
+	roles := map[uuid.UUID]string{}
+	roleOf := func(pub uuid.UUID) string {
+		m, ok := members[pub]
+		if !ok {
+			return ""
+		}
+		if r, ok := roles[m]; ok {
+			return r
+		}
+		roles[m] = s.lite.memberRoleCode(ctx, m)
+		return roles[m]
+	}
+	key := map[string]string{"team_lead": "tl_bonus", "am": "am_bonus", "hod": "hod_bonus"}
+	return func(project, campaign, pub uuid.UUID, sale, pubComm int64, meta string) map[string]any {
+		level := s.orderLevel(ctx, tenant, project, campaign, metadataParams(meta))
+		own, shares := s.orderSplit(ctx, tenant, campaign, pub, sale, level)
+		mine := pubComm
+		if own != nil {
+			mine = *own
+		}
+		out := map[string]any{"level": level, "pub_bonus": mine, "tl_bonus": int64(0), "am_bonus": int64(0), "hod_bonus": int64(0), "other_bonus": int64(0)}
+		total := mine
+		for _, sh := range shares {
+			k := key[roleOf(sh.Publisher)]
+			if k == "" {
+				k = "other_bonus"
+			}
+			out[k] = out[k].(int64) + sh.Amount
+			total += sh.Amount
+		}
+		out["bonus_total"] = total
+		return out
+	}
+}
 
 // A commission's payment is determined by its earnings, not by the advertiser's payment state.
 func reconcileCommissionState(total, settled int64) string {

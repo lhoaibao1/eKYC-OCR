@@ -315,6 +315,13 @@ const cols = computed<Col[]>(() => ([
   { key: "state", label: "Tình trạng thanh toán", get: (r: Row) => STATE_LABEL.value[stateOf(r)] },
   { key: "mine", label: admin.value ? "Hoa hồng phải chi" : "Tiền của bạn", num: true, get: (r: Row) => r.mine_total },
   { key: "mine_paid", label: admin.value ? "Đã chi" : "Đã nhận", num: true, get: (r: Row) => r.mine_paid },
+  // The whole commission by who gets it, from the campaign's table and Khoán / Chia (owner, 2026-11-16).
+  { key: "level", label: "Mức HH", get: (r: Row) => r.level || "", show: admin.value },
+  { key: "pub_bonus", label: "HH Pub", num: true, get: (r: Row) => r.pub_bonus ?? 0, show: admin.value },
+  { key: "tl_bonus", label: "HH TeamLead", num: true, get: (r: Row) => r.tl_bonus ?? 0, show: admin.value },
+  { key: "am_bonus", label: "HH AM", num: true, get: (r: Row) => r.am_bonus ?? 0, show: admin.value },
+  { key: "hod_bonus", label: "HH HOD", num: true, get: (r: Row) => r.hod_bonus ?? 0, show: admin.value },
+  { key: "bonus_total", label: "Tổng HH Pub + quản lý", num: true, get: (r: Row) => r.bonus_total ?? 0, show: admin.value },
 ] as Col[]).filter((c) => c.show !== false))
 // The person's columns of Chi tiết case; `cols` (all of them) still drives sort, search fallback and the details pane.
 const casesCols = useMyColumns("ds.cases", () => cols.value.map((c) => ({ key: c.key, label: c.label, cls: c.num ? "n" : undefined, required: c.key === "order" })))
@@ -389,6 +396,10 @@ async function removePayment(p: Payment) {
       <div class="bi-top__l"><svg class="bi-mark" viewBox="0 0 64 64" width="24" height="24" aria-hidden="true"><rect width="64" height="64" rx="15" fill="#0B2A6F"/><rect x="11" y="17" width="42" height="30" rx="13" fill="none" stroke="#fff" stroke-width="4.4"/><rect x="22.5" y="25.5" width="5.6" height="13" rx="2.8" fill="#fff"/><path d="M35.5 35a6.6 6.6 0 0 1 11 0" stroke="#FF6A2B" stroke-width="4.4" fill="none" stroke-linecap="round"/></svg><b>3RDHub <span class="bi-mark__o">Vietnam</span></b><span class="bi-sep">›</span><span>Đối soát</span><small v-if="data?.generated_at">Cập nhật {{new Date(data.generated_at).toLocaleTimeString('vi-VN')}}</small><span v-if="uat" class="bi-uat">UAT</span></div>
       <div class="bi-top__r"><button type="button" class="bi-who" title="Cài đặt" @click="go('cai-dat')">{{ session.user?.display_name || session.user?.email }}</button><BiNotifications /><button type="button" class="bi-topbtn" title="Cài đặt" aria-label="Cài đặt" :class="{ 'is-on': page === 'cai-dat' }" @click="go('cai-dat')"><SettingsIcon :size="17" /></button><button type="button" class="bi-topbtn" title="Đăng xuất" @click="signOut"><LogOut :size="16" /></button></div>
     </header>
+    <!-- Page tabs on top, under the title bar (owner, 2026-11-16: "các tab t muốn nó ở trên chứ k phải ở dưới chiếm chỗ"). -->
+    <nav class="bi-tabs" aria-label="Trang">
+      <button v-for="p in PAGES" :key="p.key" type="button" :class="{ 'is-on': page === p.key }" :aria-current="page === p.key ? 'page' : undefined" @click="go(p.key)">{{ p.label }}</button>
+    </nav>
     <div class="bi-actions">
       <button type="button" @click="refresh"><RefreshCw :size="15" /> Làm mới</button>
       <button v-if="isReportPage" type="button" :disabled="!data || !canRead || query.isFetching.value || query.isError.value || exporting" @click="exportXlsx"><Download :size="15" /> Xuất báo cáo đối soát</button>
@@ -641,15 +652,12 @@ async function removePayment(p: Payment) {
     </div>
 
     <BiCaseDetail v-if="detailRow" :id="detailRow.id" :title="detailRow.order || detailRow.id.slice(0, 8)" :fields="detailFields" @close="detailId = ''" />
-    <footer class="bi-tabs">
-      <button v-for="p in PAGES" :key="p.key" type="button" :class="{ 'is-on': page === p.key }" @click="go(p.key)">{{ p.label }}</button>
-    </footer>
   </div>
 </template>
 
 <style>
 /* Not scoped, so the page components (components/bi/*) share it; every rule sits under .bi (CSS nesting). */
-.bi-lead-status{display:inline-block;padding:2px 6px;border-radius:3px}.bi { --bi-font: "Segoe UI", "Segoe UI Web (West European)", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif; --bi-ink: #252423; --bi-sub: #605E5C; --bi-line: #E1DFDD; --bi-canvas: #EAEAEA; display: grid; grid-template-rows: 48px 40px minmax(0, 1fr) 34px; height: 100dvh; min-width: 1100px; background: var(--bi-canvas); color: var(--bi-ink); font-family: var(--bi-font); font-size: 13px; color-scheme: light; }
+.bi-lead-status{display:inline-block;padding:2px 6px;border-radius:3px}.bi { --bi-font: "Segoe UI", "Segoe UI Web (West European)", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif; --bi-ink: #252423; --bi-sub: #605E5C; --bi-line: #E1DFDD; --bi-canvas: #EAEAEA; display: grid; grid-template-rows: 48px 34px 40px minmax(0, 1fr); height: 100dvh; min-width: 1100px; background: var(--bi-canvas); color: var(--bi-ink); font-family: var(--bi-font); font-size: 13px; color-scheme: light; }
 .bi {
   & button { font: inherit; color: inherit; cursor: pointer; }
   & button:disabled { opacity: .45; cursor: default; }
@@ -800,10 +808,10 @@ async function removePayment(p: Payment) {
   .fcard__opt { display: flex; align-items: center; gap: 8px; padding: 2px 0; font-size: 12px; cursor: pointer; }
   .fcard__opt span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .fcard__opt small { color: var(--bi-sub); }
-  .bi-tabs { display: flex; align-items: stretch; gap: 0; padding: 0 12px; background: #fff; border-top: 1px solid var(--bi-line); overflow-x: auto; scrollbar-width: thin; }
-  .bi-tabs button { flex: none; white-space: nowrap; padding: 0 16px; border: 0; border-top: 3px solid transparent; background: transparent; color: var(--bi-sub); }
+  .bi-tabs { display: flex; align-items: stretch; gap: 0; padding: 0 12px; background: #fff; border-bottom: 1px solid var(--bi-line); overflow-x: auto; scrollbar-width: thin; }
+  .bi-tabs button { flex: none; white-space: nowrap; padding: 0 16px; border: 0; border-bottom: 3px solid transparent; background: transparent; color: var(--bi-sub); }
   .bi-tabs button:hover { background: #F3F2F1; }
-  .bi-tabs button.is-on { border-top-color: #F2C811; color: var(--bi-ink); font-weight: 600; background: #fff; }
+  .bi-tabs button.is-on { border-bottom-color: #F2C811; color: var(--bi-ink); font-weight: 600; background: #fff; }
   & :focus-visible { outline: 2px solid #118DFF; outline-offset: 1px; }
   /* Thu từ đối tác (components/bi/*) */
   .bi-split { grid-template-columns: minmax(0, 1fr); }

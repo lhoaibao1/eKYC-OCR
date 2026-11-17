@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -89,6 +90,7 @@ LIMIT `+strconv.Itoa(reconcileSearchMax+1), tenant, keys, pubs)
 	if !scope.All {
 		shown = s.reconcileConvItems(ctx, tenant, false, fields, list)
 	}
+	s.attachCaseLine(ctx, tenant, list, shown)
 	by := r.URL.Query().Get("by")
 	want := map[string]bool{}
 	for _, k := range keys {
@@ -130,4 +132,54 @@ func allDigits(v string) bool {
 		}
 	}
 	return true
+}
+
+// attachCaseLine adds who manages the sale and who earns what on each case (owner, 2026-11-16: "Không biết quản lý là
+// ai luôn"; a VPBank ETB order paid the manager the whole rate and the member 0 because only NTB was split down):
+// "line" = the managers above the sale, nearest first, with their role; "level" = the order's commission level
+// (ETB / NTB…); "split" = what the member and each manager earn on the order at today's prices.
+func (s *Server) attachCaseLine(ctx context.Context, tenant uuid.UUID, list []reconcileConvRow, items []map[string]any) {
+	managers, _ := s.lite.Managers(ctx, tenant)
+	names, _ := s.memberNames(ctx, tenant)
+	roleNames := map[string]string{}
+	for _, r := range fixedRoles {
+		roleNames[r.Code] = r.Name
+	}
+	roleOf := func(m uuid.UUID) string { return roleNames[s.lite.memberRoleCode(ctx, m)] }
+	type person struct {
+		Name   string `json:"name"`
+		Role   string `json:"role"`
+		Amount *int64 `json:"amount,omitempty"`
+	}
+	for i, c := range list {
+		if i >= len(items) || !c.pub.Valid {
+			continue
+		}
+		pub := uuid.UUID(c.pub.Bytes)
+		member := s.publisherMember(ctx, tenant, pub)
+		line := []person{}
+		if member != uuid.Nil {
+			for _, m := range splitLine(managers, member)[1:] {
+				line = append(line, person{Name: names[m].Name, Role: roleOf(m)})
+			}
+		}
+		items[i]["line"] = line
+		level := s.orderLevel(ctx, tenant, c.project, c.campaign, metadataParams(c.meta))
+		items[i]["level"] = level
+		if c.status != "approved" && c.status != "paid" {
+			continue
+		}
+		own, shares := s.orderSplit(ctx, tenant, c.campaign, pub, c.amount, level)
+		mine := c.pubComm
+		if own != nil {
+			mine = *own
+		}
+		split := []person{{Name: c.sale, Role: roleOf(member), Amount: &mine}}
+		for _, sh := range shares {
+			amount := sh.Amount
+			m := s.publisherMember(ctx, tenant, sh.Publisher)
+			split = append(split, person{Name: names[m].Name, Role: roleOf(m), Amount: &amount})
+		}
+		items[i]["split"] = split
+	}
 }

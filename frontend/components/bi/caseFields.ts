@@ -8,7 +8,12 @@ export type Conv = {
   status: string; biz_status?: string; sale_amount: number; advertiser_payout: number; publisher_commission: number
   created_at: string; approved_at?: string; updated_at: string; source?: string
   lead: Record<string, string>; params?: Record<string, string>; manual: boolean; manual_note?: string
+  // Tìm kiếm only (owner, 2026-11-16): managers above the sale (nearest first), the commission level, who earns what.
+  line?: CasePerson[]; level?: string; split?: CasePerson[]
 }
+export type CasePerson = { name: string; role: string; amount?: number }
+// "TeamLead Nguyễn A · AM Trần B"
+export const lineText = (line?: CasePerson[]) => (line?.length ? line.map((p) => `${p.role ? p.role + " " : ""}${p.name}`).join(" · ") : "—")
 export type LeadCol = { key: string; label: string }
 export type CaseField = { label: string; value: string; group?: "lead" | "param" }
 
