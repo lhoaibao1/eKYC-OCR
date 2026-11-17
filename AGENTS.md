@@ -35,7 +35,7 @@ phía dưới là hiện trạng và việc còn dở lúc bàn giao — đọc 
 
 - **Luồng thử tách Admin / HUB / Partner (Network Lab) đã gỡ khỏi VPS này** (owner, 2026-11-17: "xóa partner và
   admin ra luôn. T sẽ phát triễn 1 cái khác", triển khai ở VPS khác). Không còn service, nginx, DB, worktree hay nhánh
-  của lab ở đây; bản sao lưu nằm ở `data/backup-v2-removed-20261117/`. Đừng dựng lại khi chưa được yêu cầu.
+  của lab ở đây; bản sao lưu cũng đã xoá. Đừng dựng lại khi chưa được yêu cầu.
 
 - Không in ra secret: `.env`, `secrets/*`, token Zalo bot, khóa OA, mật khẩu. Không rotate secret, không đổi mật khẩu.
 - Không đụng: `/opt/3rdvn-hub-demo`, nginx site khác, Cloudflare, PM2 legacy, DB legacy.
