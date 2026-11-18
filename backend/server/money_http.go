@@ -1250,34 +1250,26 @@ func (s *Server) listClicks(w http.ResponseWriter, r *http.Request) {
 		}
 		only = &id
 	}
-	rows, err := s.pool.Query(ctx, `SELECT c.id, c.public_id, c.campaign_id, c.tracking_link_id, c.publisher_id, c.occurred_at, c.ip, c.user_agent, c.referer, coalesce(p.name, '')
-FROM clicks c LEFT JOIN publishers p ON p.id = c.publisher_id AND p.tenant_id = c.tenant_id
-WHERE c.tenant_id = $1 AND ($2::uuid IS NULL OR c.publisher_id = $2) ORDER BY c.occurred_at DESC LIMIT 20000`, tenantID, only)
+	// Owner, 2026-11-18: also the link, the page that sent the click, sub1–sub5, utm_* and the order it led to.
+	clicks, err := s.readClicks(ctx, tenantID, s.dataScope(r), only, nil, nil, nil, 20000)
 	if err != nil {
 		writeInternal(w, r, err)
 		return
 	}
-	defer rows.Close()
-	scope := s.dataScope(r)
-	out := make([]map[string]any, 0, 256)
-	for rows.Next() {
-		var id, camp, link, pub uuid.UUID
-		var public, ip, ua, ref, pubName string
-		var at pgtype.Timestamptz
-		if err := rows.Scan(&id, &public, &camp, &link, &pub, &at, &ip, &ua, &ref, &pubName); err != nil {
-			writeInternal(w, r, err)
-			return
-		}
-		if !scope.Click(pub, camp) {
-			continue
-		}
+	links := s.linkNames(ctx, tenantID)
+	out := make([]map[string]any, 0, len(clicks))
+	for _, c := range clicks {
 		via := "Trực tiếp"
-		if strings.TrimSpace(ref) != "" {
+		if strings.TrimSpace(c.Referer) != "" {
 			via = "Gián tiếp"
 		}
 		out = append(out, map[string]any{
-			"id": id, "click_id": public, "campaign_id": camp, "link_id": link,
-			"publisher_id": pub, "publisher_name": pubName, "occurred_at": at.Time.UTC(), "ip": ip, "device": deviceOf(ua), "via": via,
+			"id": c.ID, "click_id": c.Public, "campaign_id": c.Campaign, "link_id": c.Link, "link": links[c.Link],
+			"publisher_id": c.Publisher, "publisher_name": c.PublisherName, "occurred_at": c.At, "ip": c.IP, "device": deviceOf(c.UA), "via": via,
+			"source": refererSource(c.Referer), "referer": c.Referer,
+			"sub1": c.Sub1, "sub2": c.Sub2, "sub3": c.Sub3, "sub4": c.Sub4, "sub5": c.Sub5,
+			"utm_source": c.UtmSource, "utm_medium": c.UtmMedium, "utm_campaign": c.UtmCampaign, "utm_content": c.UtmContent, "utm_term": c.UtmTerm,
+			"order": c.Order, "order_status": orderStatusVN[c.OrderStatus],
 		})
 	}
 	platformhttp.WriteData(w, http.StatusOK, out)

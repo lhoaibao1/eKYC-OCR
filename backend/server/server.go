@@ -611,6 +611,7 @@ func (s *Server) Handler() http.Handler {
 				r.Post("/tracking-links", s.createTrackingLink)
 				r.Put("/tracking-links/{id}", s.setTrackingLinkStatus)
 				r.Get("/clicks", s.listClicks)
+				r.Get("/clicks/sources", s.clickSources)
 				r.Get("/conversions", s.listConversions)
 				r.Get("/conversions/{id}/history", s.conversionHistory)
 				r.Get("/leads", s.listIntakeLeads)

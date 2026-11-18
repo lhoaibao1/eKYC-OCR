@@ -40,5 +40,11 @@
     "title": "Duyệt rút tiền: file chuyển khoản Techcombank",
     "desktop": "Duyệt rút tiền: nút tải file chuyển khoản theo lô Techcombank cho các yêu cầu đang chờ (số tiền thực nhận sau thuế).",
     "mobile": ""
+  },
+  {
+    "key": "bao_cao_nguon",
+    "title": "Báo cáo nguồn (UTM / Sub) và thêm cột Báo cáo Click",
+    "desktop": "Báo cáo → Báo cáo nguồn: gộp lượt click theo UTM, sub, trang dẫn tới hoặc link, kèm số đơn và đơn đã duyệt. Báo cáo Click thêm cột Link, Nguồn, Sub, UTM, Mã đơn.",
+    "mobile": ""
   }
 ]
