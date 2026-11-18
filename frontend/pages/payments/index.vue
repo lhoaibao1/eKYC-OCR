@@ -2,7 +2,7 @@
 import { useQuery } from "@tanstack/vue-query"
 import { h } from "vue"
 import type { ColumnDef } from "@tanstack/vue-table"
-import { Banknote, CheckCheck, Clock, Receipt, Search, X } from "lucide-vue-next"
+import { Banknote, CheckCheck, Clock, FileSpreadsheet, Receipt, Search, X } from "lucide-vue-next"
 import { api } from "~/lib/api/client"
 import { formatMinor } from "~/lib/format/money"
 import { formatStamp } from "~/lib/format/date"
@@ -118,6 +118,30 @@ async function confirmDecide() {
 
 const minAmount = ref<number | null>(null)
 watch(() => data.value?.min_amount, (v) => { minAmount.value = v ?? 0 }, { immediate: true })
+// File chuyển khoản (owner, 2026-11-18: "làm luôn file đánh lệnh … để t down về ck cho lẹ"): the pending requests in
+// this list (the search narrows it) as Techcombank's batch-transfer file. Downloading changes nothing — after the bank
+// runs it, each request is still marked Đã chuyển.
+const { feature } = useFeatures()
+const fileRows = computed(() => shownRows.value.filter((r) => r.status === "pending" && r.gateway_state !== "processing"))
+async function bankFile() {
+  const ids = fileRows.value.map((r) => String(r.id))
+  if (!ids.length) return
+  busy.value = true
+  try {
+    const res = await fetch(`/api/v1/withdrawals/bank-file.xlsx?ids=${ids.join(",")}`, { credentials: "include" })
+    if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.error?.message || "Không tạo được file chuyển khoản")
+    const link = document.createElement("a")
+    link.href = URL.createObjectURL(await res.blob())
+    link.download = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") || "")?.[1] || "rut_tien_TCB.xlsx"
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 2000)
+    toast({ tone: "success", title: `Đã tải file chuyển khoản ${ids.length} yêu cầu`, description: "Ngân hàng chuyển xong thì bấm Đã chuyển từng yêu cầu." })
+  } catch (e) {
+    toast({ tone: "error", title: e instanceof Error ? e.message : "Không tạo được file chuyển khoản" })
+  } finally {
+    busy.value = false
+  }
+}
 const saveMin = () => run(() => api("/api/v1/payout-settings", { method: "PUT", body: { min_amount: minAmount.value ?? 0 } }), "Đã lưu số tiền rút tối thiểu")
 
 const phone = usePhone()
@@ -192,6 +216,7 @@ watch(tab, () => { shownN.value = 30 })
         <button v-for="t in tabs" :key="t[0]" type="button" :aria-pressed="tab === t[0]" @click="tab = t[0]">{{ t[1] }} · {{ t[2] }}</button>
       </nav>
       <label class="fin-search"><Search :size="15" /><input v-model="q" placeholder="Tìm tên, mã NV, tài khoản, ghi chú" /></label>
+      <button v-if="tab === 'pending' && feature('rut_tien_file_ck') && fileRows.length" type="button" class="btn btn--primary pay-bankfile" :disabled="busy" title="File chuyển tiền theo lô Techcombank, số tiền thực nhận sau thuế" @click="bankFile"><FileSpreadsheet :size="15" /> File chuyển khoản TCB · {{ fileRows.length }}</button>
     </div>
     <DataTable :export-name="`Rút tiền - ${tabs.find((t) => t[0] === tab)?.[1] ?? ''}`" :rows="shownRows" :columns="columns as unknown as ColumnDef<Record<string, unknown>, unknown>[]" :loading="admin.isPending.value" empty-title="Chưa có gì ở đây" :empty-body="q ? 'Không có mục khớp tìm kiếm.' : tab === 'pending' ? 'Chưa có ai yêu cầu rút tiền.' : 'Không có mục nào.'" />
     <section class="nova-card fin-set">

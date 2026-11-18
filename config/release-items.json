@@ -34,5 +34,11 @@
     "title": "Xin đồng ý xử lý dữ liệu cá nhân (Nghị định 356)",
     "desktop": "Trước khi vào app, mọi người đánh dấu đồng ý Điều khoản sử dụng và Chính sách bảo vệ dữ liệu cá nhân (hỏi lại khi văn bản có bản mới). Ở trang eKYC phải đánh dấu đồng ý xử lý ảnh giấy tờ và sinh trắc học trước khi gửi; khi khai hoặc đổi tài khoản ngân hàng phải đánh dấu đồng ý xử lý thông tin tài khoản. Ô đồng ý không chọn sẵn; mỗi lần đồng ý được lưu kèm thời điểm, phiên bản văn bản, IP, trình duyệt.",
     "mobile": "Như bản Desktop: trang đồng ý trước khi vào app, ô đồng ý ở eKYC và khi khai tài khoản ngân hàng."
+  },
+  {
+    "key": "rut_tien_file_ck",
+    "title": "Duyệt rút tiền: file chuyển khoản Techcombank",
+    "desktop": "Duyệt rút tiền: nút tải file chuyển khoản theo lô Techcombank cho các yêu cầu đang chờ (số tiền thực nhận sau thuế).",
+    "mobile": ""
   }
 ]
