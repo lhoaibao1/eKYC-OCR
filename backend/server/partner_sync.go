@@ -1005,10 +1005,10 @@ func (s *Server) importTransaction(ctx context.Context, tenant, campID uuid.UUID
 		}
 		// Approved before the partner knew the amount (VPBank disbursed with value 0, the value came days later — owner,
 		// 2026-10-08): take the amounts now and price the commission again, as long as nothing of it was paid.
-		// Also the first value the partner sends for an order that had none, while its payout to us stays the same
-		// (owner, 2026-11-18: Permate fills {sale_value} = số tiền giải ngân after approving). A changed payout is
-		// still refused below — Permate sent 100 000 000 for a 10 000 000 loan.
-		knownLater := existing.SaleAmount == 0 && ((existing.AdvertiserPayout == 0 && (sale > 0 || payout > 0)) || (sale > 0 && payout == existing.AdvertiserPayout))
+		// Also the first value the partner sends for an order that had none, with the partner's latest payout for it
+		// (owner, 2026-11-18: Permate fills {sale_value} = số tiền giải ngân after approving and re-prices its revenue —
+		// an order pulled at 100 000 000 / 2 430 000 is now 10 000 000 / 243 000; refusing the new payout left it at 0).
+		knownLater := existing.SaleAmount == 0 && (sale > 0 || (existing.AdvertiserPayout == 0 && payout > 0))
 		if existing.PublisherID.Valid && existing.Status == "approved" && status == "approved" && knownLater {
 			var settled int
 			if err := tx.QueryRow(ctx, `SELECT count(*) FROM earnings WHERE conversion_id = $1 AND status <> 'payable'`, existing.ID).Scan(&settled); err != nil {

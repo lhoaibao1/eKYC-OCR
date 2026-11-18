@@ -72,17 +72,18 @@ func TestImportKeepsKnownSaleWhenPartnerSendsNone(t *testing.T) {
 	if _, _, err := s.importTransaction(ctx, tenant, camp, cfg, row(0, true), codes); err != nil {
 		t.Fatal(err)
 	}
-	// The first value with an unchanged payout is taken; with a changed payout it is refused (Permate: 100 000 000
-	// for a 10 000 000 loan, payout re-priced).
-	wrong := row(100000000, true)
-	wrong["commission"] = int64(2870000)
-	if _, _, err := s.importTransaction(ctx, tenant, camp, cfg, wrong, codes); err == nil || saleOf() != 0 {
-		t.Fatalf("first value with a changed payout: err %v, value %d", err, saleOf())
+	// The first value comes with the partner's latest payout for it (Permate: 10 000 000 / 243 000 where HUB still
+	// had the payout of an earlier pull): both are taken.
+	first := row(10000000, true)
+	first["commission"] = int64(243000)
+	if _, _, err := s.importTransaction(ctx, tenant, camp, cfg, first, codes); err != nil {
+		t.Fatalf("first value with the partner's new payout: %v", err)
 	}
-	if _, _, err := s.importTransaction(ctx, tenant, camp, cfg, row(10000000, true), codes); err != nil || saleOf() != 10000000 {
-		t.Fatalf("first value: err %v, value %d", err, saleOf())
+	var payout int64
+	if err := s.pool.QueryRow(ctx, `SELECT advertiser_payout FROM conversions WHERE campaign_id=$1 AND external_order_id='SV1'`, camp).Scan(&payout); err != nil || saleOf() != 10000000 || payout != 243000 {
+		t.Fatalf("first value: value %d payout %d %v", saleOf(), payout, err)
 	}
-	exec(`UPDATE conversions SET sale_amount = 0 WHERE campaign_id=$1 AND external_order_id='SV1'`, camp)
+	exec(`UPDATE conversions SET sale_amount = 0, advertiser_payout = 1336500 WHERE campaign_id=$1 AND external_order_id='SV1'`, camp)
 	// Typed in Đối soát.
 	exec(`UPDATE conversions SET sale_amount = 55000000 WHERE campaign_id=$1 AND external_order_id='SV1'`, camp)
 	if _, _, err := s.importTransaction(ctx, tenant, camp, cfg, row(0, true), codes); err != nil {
