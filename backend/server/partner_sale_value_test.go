@@ -28,7 +28,7 @@ func TestPartnerRefused(t *testing.T) {
 }
 
 // owner, 2026-11-18: Permate fills {sale_value} (số tiền giải ngân) — 0 until it knows. A value typed in Đối soát
-// stays while the partner sends 0; a real value from the partner is taken.
+// stays whatever the partner sends; the partner's figure only fills an order without one.
 func TestImportKeepsKnownSaleWhenPartnerSendsNone(t *testing.T) {
 	s, _, tenant := bootSignupServer(t)
 	ctx := context.Background()
@@ -72,6 +72,17 @@ func TestImportKeepsKnownSaleWhenPartnerSendsNone(t *testing.T) {
 	if _, _, err := s.importTransaction(ctx, tenant, camp, cfg, row(0, true), codes); err != nil {
 		t.Fatal(err)
 	}
+	// The first value with an unchanged payout is taken; with a changed payout it is refused (Permate: 100 000 000
+	// for a 10 000 000 loan, payout re-priced).
+	wrong := row(100000000, true)
+	wrong["commission"] = int64(2870000)
+	if _, _, err := s.importTransaction(ctx, tenant, camp, cfg, wrong, codes); err == nil || saleOf() != 0 {
+		t.Fatalf("first value with a changed payout: err %v, value %d", err, saleOf())
+	}
+	if _, _, err := s.importTransaction(ctx, tenant, camp, cfg, row(10000000, true), codes); err != nil || saleOf() != 10000000 {
+		t.Fatalf("first value: err %v, value %d", err, saleOf())
+	}
+	exec(`UPDATE conversions SET sale_amount = 0 WHERE campaign_id=$1 AND external_order_id='SV1'`, camp)
 	// Typed in Đối soát.
 	exec(`UPDATE conversions SET sale_amount = 55000000 WHERE campaign_id=$1 AND external_order_id='SV1'`, camp)
 	if _, _, err := s.importTransaction(ctx, tenant, camp, cfg, row(0, true), codes); err != nil {
@@ -80,10 +91,11 @@ func TestImportKeepsKnownSaleWhenPartnerSendsNone(t *testing.T) {
 	if got := saleOf(); got != 55000000 {
 		t.Fatalf("partner sent 0: value %d, want the typed 55000000 kept", got)
 	}
-	if _, _, err := s.importTransaction(ctx, tenant, camp, cfg, row(100000000, false), codes); err != nil {
+	// A different figure from the partner never overwrites a value the order has.
+	if _, _, err := s.importTransaction(ctx, tenant, camp, cfg, row(100000000, true), codes); err != nil {
 		t.Fatal(err)
 	}
-	if got := saleOf(); got != 100000000 {
-		t.Fatalf("partner sent 100000000: value %d", got)
+	if got := saleOf(); got != 55000000 {
+		t.Fatalf("partner sent 100000000: value %d, want the typed 55000000 kept", got)
 	}
 }

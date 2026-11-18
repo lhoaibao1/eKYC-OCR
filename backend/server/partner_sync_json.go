@@ -630,10 +630,10 @@ func normalizeGenericRowsWith(rows []map[string]any, c genericSyncConfig, added 
 				return nil, err
 			}
 		}
-		// A partner that may not know the order value (sale_missing_zero) and sends none or 0: the value is unknown,
-		// not zero — the order keeps the one it has, e.g. typed in Đối soát (owner, 2026-11-18: Permate now fills
-		// {sale_value} = số tiền giải ngân, 0 until it knows).
-		unknownSale := c.SaleMissingZero && sale == 0
+		// A partner that may not know the order value (sale_missing_zero): its figure only fills an order that has
+		// none — 0 / nothing never clears one, and a value already there (typed in Đối soát) is kept (owner,
+		// 2026-11-18: Permate fills {sale_value} = số tiền giải ngân, 0 until it knows, and not always right).
+		unknownSale := c.SaleMissingZero
 		if v := lookupStatus(c.ValueStatus, label); v != "" && sale > 0 {
 			status, biz = v, ""
 			if b, ok := c.Bases[status]; ok && !baseStatuses[status] {
