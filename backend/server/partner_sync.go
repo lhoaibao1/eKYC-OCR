@@ -719,6 +719,41 @@ func (s *Server) memberByClickTime(ctx context.Context, tenant, campaign uuid.UU
 	return found[0]
 }
 
+// clickNear: the member's own click on this campaign closest to the partner's click time (Vietnam time), within a
+// minute; uuid.Nil when there is none.
+func (s *Server) clickNear(ctx context.Context, tenant, campaign, pub uuid.UUID, clickTime string) uuid.UUID {
+	var t time.Time
+	var err error
+	for _, layout := range []string{"2006-01-02T15:04:05", "2006-01-02 15:04:05"} {
+		if t, err = time.ParseInLocation(layout, strings.TrimSpace(clickTime), vnLocation()); err == nil {
+			break
+		}
+	}
+	if err != nil {
+		return uuid.Nil
+	}
+	var id uuid.UUID
+	_ = s.pool.QueryRow(ctx, `SELECT id FROM clicks WHERE tenant_id = $1 AND campaign_id = $2 AND publisher_id = $3 AND occurred_at BETWEEN $4 AND $5
+ORDER BY abs(extract(epoch FROM occurred_at - $6::timestamptz)) LIMIT 1`, tenant, campaign, pub, t.Add(-time.Minute), t.Add(time.Minute), t).Scan(&id)
+	return id
+}
+
+// attachClick: give an order without a click the member's click (same member only); true when it changed.
+func (s *Server) attachClick(ctx context.Context, tenant, campaign uuid.UUID, order string, click uuid.UUID) bool {
+	tag, err := s.pool.Exec(ctx, `UPDATE conversions SET click_id = $4, updated_at = now() WHERE tenant_id = $1 AND campaign_id = $2 AND external_order_id = $3
+AND click_id IS NULL AND publisher_id = (SELECT publisher_id FROM clicks WHERE id = $4)`, tenant, campaign, order, click)
+	return err == nil && tag.RowsAffected() == 1
+}
+
+func firstSet(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 // memberByVisit: an order whose partner row carries no member code and no click id, only when and from where the
 // customer arrived at the partner (Permate: visit_time in Vietnam time, visit_ip). It belongs to the one member
 // with a HUB click on this campaign from that address within three minutes; when the address does not match (the
@@ -789,7 +824,7 @@ func partnerTransactionTime(t atTransaction) *time.Time {
 	return &stamp
 }
 
-func (s *Server) importTransaction(ctx context.Context, tenant, campID uuid.UUID, cfg partnerSyncConfig, t atTransaction, codes map[string]uuid.UUID) (string, bool, error) {
+func (s *Server) importTransaction(ctx context.Context, tenant, campID uuid.UUID, cfg partnerSyncConfig, t atTransaction, codes map[string]uuid.UUID) (outcome string, ok bool, err error) {
 	params := flatParams(t)
 	if original, ok := t["_params"].(map[string]string); ok {
 		params = original
@@ -845,6 +880,19 @@ func (s *Server) importTransaction(ctx context.Context, tenant, campID uuid.UUID
 		// Permate (JSON source) names the visit, not the click (owner, 2026-11-16: VPBank UPL orders kept arriving with
 		// no Publisher — Permate returns none of aff_sub / var2 / var3 on that link).
 		pub = s.memberByVisit(ctx, tenant, campID, params["visit_time"], params["visit_ip"])
+	}
+	// The order names its member but not our click (AccessTrade TinVay returns no aff_sub): take that member's click
+	// at the partner's click time, so the order carries the click — and a Partner's postback its own click id
+	// (owner, 2026-11-18: "Dinos hiện chưa nhận đơn … bắn đơn postback auto mỗi khi có đơn"). Also for orders already
+	// in the HUB without a click; attaching one moves Ngày cập nhật, which sends the Partner's postback.
+	if clickID == "" && pub != uuid.Nil {
+		if near := s.clickNear(ctx, tenant, campID, pub, firstSet(params["click_time"], params["visit_time"])); near != uuid.Nil {
+			defer func() {
+				if err == nil && ok && s.attachClick(ctx, tenant, campID, orderID, near) && outcome == "unchanged" {
+					outcome = "updated"
+				}
+			}()
+		}
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
