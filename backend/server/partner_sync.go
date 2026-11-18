@@ -934,6 +934,9 @@ func (s *Server) importTransaction(ctx context.Context, tenant, campID uuid.UUID
 			pub = stored
 		}
 	}
+	if unknown, _ := t["_sale_unknown"].(bool); unknown && sale == 0 && before != "" && existing.SaleAmount > 0 {
+		sale = existing.SaleAmount // the partner does not know the value yet: keep the order's (partner_sync_json.go)
+	}
 	after := fmt.Sprintf("%s:%d:%d", status, sale, payout)
 	metadata := mergeLeadParams(existing.Metadata, params)
 	occurred := partnerTransactionTime(t)
@@ -999,7 +1002,11 @@ func (s *Server) importTransaction(ctx context.Context, tenant, campID uuid.UUID
 		}
 		// Approved before the partner knew the amount (VPBank disbursed with value 0, the value came days later — owner,
 		// 2026-10-08): take the amounts now and price the commission again, as long as nothing of it was paid.
-		if existing.PublisherID.Valid && existing.Status == "approved" && status == "approved" && existing.SaleAmount == 0 && existing.AdvertiserPayout == 0 && (sale > 0 || payout > 0) {
+		// Also a value the partner sends later for an order it already paid us for (owner, 2026-11-18: Permate fills
+		// {sale_value} = số tiền giải ngân after approving; the partner's payout stays the same).
+		knownLater := existing.SaleAmount == 0 && existing.AdvertiserPayout == 0 && (sale > 0 || payout > 0)
+		valueLater := sale > 0 && sale != existing.SaleAmount && payout == existing.AdvertiserPayout
+		if existing.PublisherID.Valid && existing.Status == "approved" && status == "approved" && (knownLater || valueLater) {
 			var settled int
 			if err := tx.QueryRow(ctx, `SELECT count(*) FROM earnings WHERE conversion_id = $1 AND status <> 'payable'`, existing.ID).Scan(&settled); err != nil {
 				return "", false, err

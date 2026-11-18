@@ -499,7 +499,41 @@ func sendPartnerPostback(ctx context.Context, method, target, body string) (int,
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return resp.StatusCode, string(b), fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
+	if reason := partnerRefused(b); reason != "" {
+		return resp.StatusCode, string(b), errors.New(reason)
+	}
 	return resp.StatusCode, string(b), nil
+}
+
+// partnerRefused: a 2xx answer whose JSON body still says it failed — {"status":"error"|"fail"|"failed"} or
+// {"success":false} — counts as not delivered, so the log shows it and the retries run (owner, 2026-11-18: Dinos
+// answered 200 {"status":"error","message":"Undefined array key 0"} and the log said sent).
+func partnerRefused(body []byte) string {
+	var m map[string]any
+	if json.Unmarshal(body, &m) != nil {
+		return ""
+	}
+	failed := false
+	if v, ok := m["status"].(string); ok {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "error", "fail", "failed", "failure":
+			failed = true
+		}
+	}
+	if v, ok := m["success"].(bool); ok && !v {
+		failed = true
+	}
+	if !failed {
+		return ""
+	}
+	msg, _ := m["message"].(string)
+	if msg == "" {
+		msg, _ = m["error"].(string)
+	}
+	if msg = strings.TrimSpace(msg); msg != "" {
+		return "đối tác báo lỗi: " + msg
+	}
+	return "đối tác báo lỗi"
 }
 
 var partnerRetry = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, time.Hour, 3 * time.Hour}
