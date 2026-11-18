@@ -48,6 +48,11 @@ func deadLink(w http.ResponseWriter, r *http.Request, reason string) {
 
 const deadLinkPage = `<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Link không còn hoạt động</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f6f4fb;color:#1c1630;font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}main{max-width:420px;margin:24px;padding:32px 28px;background:#fff;border:1px solid #e4dff0;border-radius:18px;text-align:center}h1{margin:0 0 8px;font-size:20px}p{margin:0;color:#655d78}@media(prefers-color-scheme:dark){body{background:#0b0914;color:#f4f2fb}main{background:#120b22;border-color:#281c40}p{color:#9b96b0}}</style></head><body><main><h1>Link không còn hoạt động</h1><p>Chương trình này đã tạm dừng hoặc link đã được tắt. Bạn vui lòng liên hệ người đã gửi link để nhận link mới.</p></main></body></html>`
 
+// subAliases: other names partners give sub1…sub5 on the link they send traffic to (owner, 2026-11-18: Dinos sends
+// ?s1=<their click id>&s2=<affiliate id>; HUB read only sub1, kept the link's own "click_id" text, and their
+// postback came back without a click id). sub1 wins when both are there.
+var subAliases = map[string][]string{"sub1": {"s1"}, "sub2": {"s2"}, "sub3": {"s3"}, "sub4": {"s4"}, "sub5": {"s5"}}
+
 func (s *Server) trackClick(w http.ResponseWriter, r *http.Request) {
 	link, err := s.lite.trackingLinkByCode(r.Context(), chi.URLParam(r, "code"))
 	if err != nil || link.Status != "active" {
@@ -70,8 +75,14 @@ func (s *Server) trackClick(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sub := func(q, fallback string) string {
-		if v := strings.TrimSpace(r.URL.Query().Get(q)); v != "" {
-			return trim(v, 255) // Review 2026-11-02: anyone can call this open link; keep a click row small
+		names := []string{q}
+		if alias, ok := subAliases[q]; ok {
+			names = append(names, alias...)
+		}
+		for _, name := range names {
+			if v := strings.TrimSpace(r.URL.Query().Get(name)); v != "" {
+				return trim(v, 255) // Review 2026-11-02: anyone can call this open link; keep a click row small
+			}
 		}
 		return fallback
 	}
