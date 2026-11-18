@@ -1,16 +1,40 @@
 {
   "desktop": {
-    "version": "2.1.29",
-    "date": "2026-11-16",
+    "version": "2.1.32",
+    "date": "2026-11-18",
     "notes": [
-      "VPBank Vay tín chấp: đơn về từ Permate không kèm mã thành viên nay được tự gán theo giờ bấm link và IP; trường hợp nhiều người cùng lúc để Gán đơn tay."
+      "Sửa lỗi, tăng độ ổn định khi ghi nhận đơn",
+      "VPBank Vay tín chấp: giá trị đơn cập nhật theo số tiền giải ngân, hoa hồng được tính lại theo đó"
     ],
     "history": [
+      {
+        "version": "2.1.31",
+        "date": "2026-11-18",
+        "notes": [
+          "Đơn được ghi nhận đúng thành viên và đúng lượt bấm link hơn"
+        ]
+      },
+      {
+        "version": "2.1.30",
+        "date": "2026-11-16",
+        "notes": [
+          "VPBank Vay tín chấp: hoa hồng tính theo đúng Sản phẩm của đơn (ETB / NTB) — trước đây đơn ETB bị tính mức NTB.",
+          "Giá trị đơn thay đổi thì hoa hồng của đơn được tính lại ngay.",
+          "Đơn không còn bị mất người phụ trách khi dữ liệu đơn về thiếu thông tin."
+        ]
+      },
+      {
+        "version": "2.1.29",
+        "date": "2026-11-16",
+        "notes": [
+          "VPBank Vay tín chấp: đơn thiếu mã thành viên được tự gán đúng người; trường hợp chưa rõ để quản trị gán tay."
+        ]
+      },
       {
         "version": "2.1.28",
         "date": "2026-11-15",
         "notes": [
-          "Logo ở đầu các trang Điều khoản, Bảo vệ dữ liệu, Đồng ý, đăng nhập, eKYC, hợp đồng và trong API /api/v1/brand được cắt viền trống, hiển thị rõ",
+          "Logo ở đầu các trang Điều khoản, Bảo vệ dữ liệu, Đồng ý, đăng nhập, eKYC, hợp đồng được cắt viền trống, hiển thị rõ",
           "Bật xin đồng ý xử lý dữ liệu cá nhân (Nghị định 356): trang đồng ý trước khi vào app, ô đồng ý ở eKYC và khi khai tài khoản ngân hàng"
         ]
       },
@@ -19,8 +43,7 @@
         "date": "2026-11-15",
         "notes": [
           "Điều khoản sử dụng và Chính sách bảo vệ dữ liệu cá nhân viết lại theo Luật Bảo vệ dữ liệu cá nhân 2025, Nghị định 356/2025/NĐ-CP và Luật Thương mại điện tử 2025",
-          "Xin đồng ý xử lý dữ liệu cá nhân (hạng mục dong_y_du_lieu): trang đồng ý trước khi vào app, ô đồng ý ở eKYC và khi khai tài khoản ngân hàng; mỗi lần đồng ý được lưu làm bằng chứng",
-          "API GET /api/v1/brand cho app tự build: logo sáng/tối, icon các cỡ, màn chờ, mascot, mã phiên bản"
+          "Xin đồng ý xử lý dữ liệu cá nhân (hạng mục dong_y_du_lieu): trang đồng ý trước khi vào app, ô đồng ý ở eKYC và khi khai tài khoản ngân hàng; mỗi lần đồng ý được lưu làm bằng chứng"
         ]
       },
       {
@@ -34,17 +57,16 @@
         "version": "2.1.25",
         "date": "2026-11-14",
         "notes": [
-          "Trạng thái đơn: mã đối tác chưa có trong bảng Trạng thái thì lấy theo nhãn trong cấu hình (Pending/Chờ duyệt, Approved/Đã duyệt, Rejected/Từ chối); bảng đã lưu trên web vẫn được ưu tiên",
-          "Sửa bảng trạng thái cho đúng thì đơn Đã duyệt lùi về được Chờ duyệt / Từ chối / Hủy nếu đơn chưa ghi hoa hồng; hết lỗi \"illegal status transition\" khi đồng bộ",
-          "Dự án Permate (Đồng bộ API): ô Merchant thành \"Mã offer\" khi cấu hình dùng {merchant_ids}",
-          "Thông tin khách hàng sửa trong app Đối soát (Tìm kiếm → Hồ sơ case → Sửa) hiện ở báo cáo HUB và không bị đồng bộ đối tác ghi đè"
+          "Trạng thái đơn hiển thị chính xác hơn",
+          "Đơn được cập nhật đúng trạng thái mới nhất",
+          "Thông tin khách hàng được quản trị chỉnh sửa hiển thị đúng trên báo cáo"
         ]
       },
       {
         "version": "2.1.24",
         "date": "2026-11-13",
         "notes": [
-          "Dự án → Cấu hình → Đồng bộ API: sửa ngay trên web (bật/tắt, mã merchant chọn từ danh sách ACCESSTRADE, từ/đến ngày, sub), lưu thẳng vào cấu hình, có lịch sử người sửa",
+          "Quản trị: sửa cấu hình dự án ngay trên web, có lịch sử người sửa",
           "Nút Kéo đơn ngay kéo đơn thật; Gọi thử đổi tên Xem trước (không ghi)",
           "Link chết hiện trang thông báo thay cho mã lỗi; nút Ember không che nội dung; đường dẫn trang Tài khoản"
         ]
@@ -114,8 +136,8 @@
         "version": "2.1.15",
         "date": "2026-11-04",
         "notes": [
-          "Postback Permate cho chiến dịch mới VPBank - Vay tín chấp (VPBANK-UPL)",
-          "Postback đối tác gửi thiếu macro không còn bị từ chối cả đơn; postback thử của Permate không tạo đơn",
+          "Mở chiến dịch mới VPBank - Vay tín chấp",
+          "Đơn được ghi nhận ổn định hơn",
           "Lệnh chi: tạo lệnh theo kỳ tháng / năm, đối soát nhân sự đã chốt vào thẳng lệnh chi (không cần gửi mail); Giám đốc cũng lập được lệnh",
           "Xem chi tiết đối soát, biên bản, lệnh chi, tiền về, case đều hiện popup"
         ]
@@ -242,24 +264,6 @@
           "Trang chủ: số lead / đơn, đã duyệt, click hôm nay",
           "Sửa đăng nhập Google / Microsoft, ô tìm kiếm trên iPhone, dải màu phía trên"
         ]
-      },
-      {
-        "version": "2.1.1",
-        "date": "2026-10-24",
-        "notes": [
-          "Sửa giao diện các trang phụ trên điện thoại: đầu trang, form, nút quay lại bị trùng",
-          "Phân trang cho Thành viên, Đơn hàng, Thông báo, Ví, Link, Chiến dịch",
-          "Thông báo: giao diện mới, lọc Chưa đọc",
-          "Thông tin cá nhân mở đúng form, không còn màn tài khoản cũ"
-        ]
-      },
-      {
-        "version": "2.1.0",
-        "date": "2026-10-24",
-        "notes": [
-          "Giao diện điện thoại mới \"VIP Aurora\"",
-          "Bắt buộc cập nhật khi có phiên bản mới"
-        ]
       }
     ]
   },
@@ -267,7 +271,7 @@
     "version": "2.1.28",
     "date": "2026-11-15",
     "notes": [
-      "Logo ở đầu các trang Điều khoản, Bảo vệ dữ liệu, Đồng ý, đăng nhập, eKYC, hợp đồng và trong API /api/v1/brand được cắt viền trống, hiển thị rõ",
+      "Logo ở đầu các trang Điều khoản, Bảo vệ dữ liệu, Đồng ý, đăng nhập, eKYC, hợp đồng được cắt viền trống, hiển thị rõ",
       "Bật xin đồng ý xử lý dữ liệu cá nhân (Nghị định 356): trang đồng ý trước khi vào app, ô đồng ý ở eKYC và khi khai tài khoản ngân hàng"
     ],
     "history": [
@@ -276,8 +280,7 @@
         "date": "2026-11-15",
         "notes": [
           "Điều khoản sử dụng và Chính sách bảo vệ dữ liệu cá nhân viết lại theo Luật Bảo vệ dữ liệu cá nhân 2025, Nghị định 356/2025/NĐ-CP và Luật Thương mại điện tử 2025",
-          "Xin đồng ý xử lý dữ liệu cá nhân (hạng mục dong_y_du_lieu): trang đồng ý trước khi vào app, ô đồng ý ở eKYC và khi khai tài khoản ngân hàng; mỗi lần đồng ý được lưu làm bằng chứng",
-          "API GET /api/v1/brand cho app tự build: logo sáng/tối, icon các cỡ, màn chờ, mascot, mã phiên bản"
+          "Xin đồng ý xử lý dữ liệu cá nhân (hạng mục dong_y_du_lieu): trang đồng ý trước khi vào app, ô đồng ý ở eKYC và khi khai tài khoản ngân hàng; mỗi lần đồng ý được lưu làm bằng chứng"
         ]
       },
       {
@@ -291,10 +294,9 @@
         "version": "2.1.25",
         "date": "2026-11-14",
         "notes": [
-          "Trạng thái đơn: mã đối tác chưa có trong bảng Trạng thái thì lấy theo nhãn trong cấu hình (Pending/Chờ duyệt, Approved/Đã duyệt, Rejected/Từ chối); bảng đã lưu trên web vẫn được ưu tiên",
-          "Sửa bảng trạng thái cho đúng thì đơn Đã duyệt lùi về được Chờ duyệt / Từ chối / Hủy nếu đơn chưa ghi hoa hồng; hết lỗi \"illegal status transition\" khi đồng bộ",
-          "Dự án Permate (Đồng bộ API): ô Merchant thành \"Mã offer\" khi cấu hình dùng {merchant_ids}",
-          "Thông tin khách hàng sửa trong app Đối soát (Tìm kiếm → Hồ sơ case → Sửa) hiện ở báo cáo HUB và không bị đồng bộ đối tác ghi đè"
+          "Trạng thái đơn hiển thị chính xác hơn",
+          "Đơn được cập nhật đúng trạng thái mới nhất",
+          "Thông tin khách hàng được quản trị chỉnh sửa hiển thị đúng trên báo cáo"
         ]
       },
       {
@@ -325,8 +327,8 @@
         "version": "2.1.14",
         "date": "2026-11-04",
         "notes": [
-          "Postback Permate cho chiến dịch mới VPBank - Vay tín chấp (VPBANK-UPL)",
-          "Postback đối tác gửi thiếu macro không còn bị từ chối cả đơn; postback thử của Permate không tạo đơn",
+          "Mở chiến dịch mới VPBank - Vay tín chấp",
+          "Đơn được ghi nhận ổn định hơn",
           "Lệnh chi: tạo lệnh theo kỳ tháng / năm, đối soát nhân sự đã chốt vào thẳng lệnh chi (không cần gửi mail); Giám đốc cũng lập được lệnh",
           "Xem chi tiết đối soát, biên bản, lệnh chi, tiền về, case đều hiện popup"
         ]
@@ -465,7 +467,7 @@
     "min": "2.1.1",
     "date": "2026-11-15",
     "notes": [
-      "Logo ở đầu các trang Điều khoản, Bảo vệ dữ liệu, Đồng ý, đăng nhập, eKYC, hợp đồng và trong API /api/v1/brand được cắt viền trống, hiển thị rõ",
+      "Logo ở đầu các trang Điều khoản, Bảo vệ dữ liệu, Đồng ý, đăng nhập, eKYC, hợp đồng được cắt viền trống, hiển thị rõ",
       "Bật xin đồng ý xử lý dữ liệu cá nhân (Nghị định 356): trang đồng ý trước khi vào app, ô đồng ý ở eKYC và khi khai tài khoản ngân hàng"
     ]
   }
