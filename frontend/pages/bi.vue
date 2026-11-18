@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useQuery, useQueryClient } from "@tanstack/vue-query"
-import { ChevronDown, ChevronLeft, ChevronRight, Download, Filter, LogOut, Maximize2, MoreHorizontal, RefreshCw, RotateCcw, Search, Trash2, LayoutDashboard, FolderKanban, UserPlus, Table2, ArrowDownToLine, FileCheck2, Hourglass, ReceiptText, History as HistoryIcon, Banknote, ListTree, CalendarClock, Settings as SettingsIcon, UserCheck, Percent } from "lucide-vue-next"
+import { ChevronDown, ChevronLeft, ChevronRight, Download, Filter, LogOut, Maximize2, MoreHorizontal, RefreshCw, RotateCcw, Search, Trash2, LayoutDashboard, FolderKanban, UserPlus, Table2, ArrowDownToLine, FileCheck2, Hourglass, ReceiptText, History as HistoryIcon, Banknote, ListTree, CalendarClock, Settings as SettingsIcon, UserCheck, Percent, ScrollText } from "lucide-vue-next"
 import { statusColorHex } from "~/composables/useOrderStatuses"
 import { api } from "~/lib/api/client"
 import { errorMessage } from "~/lib/feedback"
@@ -14,6 +14,7 @@ import BiCaseDetail from "~/components/bi/BiCaseDetail.vue"
 import BiNotifications from "~/components/bi/BiNotifications.vue"
 import BiConversions from "~/components/bi/BiConversions.vue"
 import BiSearch from "~/components/bi/BiSearch.vue"
+import BiLogs from "~/components/bi/BiLogs.vue"
 import BiLoadBar from "~/components/bi/BiLoadBar.vue"
 import BiSplash from "~/components/bi/BiSplash.vue"
 import { deviceBiometric, devicePasskey, passkeySupported } from "~/lib/passkey"
@@ -90,7 +91,9 @@ const PAGES = computed(() => [
   ...(feature("doi_soat_ketoan")&&(canManage.value||data.value?.can_make_orders||data.value?.can_approve_orders)?[{key:"lenh-chi",icon:Banknote,label:"Lệnh chi",...(canManage.value?{}:{group:"Chi cho thành viên"})}]:[]),
   ...(canManage.value?[{key:"lich-chi",icon:CalendarClock,label:"Lịch chi hoa hồng",...(feature("doi_soat_ketoan")&&(canManage.value||data.value?.can_make_orders||data.value?.can_approve_orders)?{}:{group:"Chi cho thành viên"})}]:[]),
   // Cài đặt of the app itself (owner, 2026-10-31: "k muốn liên quan gì đến cái HUB … cho thêm cài đặt này kia").
-  { key: "cai-dat", icon: SettingsIcon, label: "Cài đặt", group: "Hệ thống" },
+  // Nhật ký (owner, 2026-11-18): clicks as they arrived, postbacks sent to Partners and received — admins only.
+  ...(admin.value ? [{ key: "nhat-ky", icon: ScrollText, label: "Nhật ký", group: "Hệ thống" }] : []),
+  { key: "cai-dat", icon: SettingsIcon, label: "Cài đặt", ...(admin.value ? {} : { group: "Hệ thống" }) },
 ])
 const page = computed(() => (PAGES.value.some((p) => p.key === route.query.trang) ? String(route.query.trang) : "tong-quan"))
 const go = (k: string) => router.replace({ query: { ...route.query, trang: k } })
@@ -611,6 +614,7 @@ async function removePayment(p: Payment) {
           <BiOrders v-else-if="page === 'lenh-chi'" />
           <BiSettings v-else-if="page === 'cai-dat'" :can-appearance="canSettings" :can-orders="canManage && canSettings" />
           <BiSearch v-else-if="page === 'tim-kiem'" />
+          <BiLogs v-else-if="page === 'nhat-ky'" />
           <BiConversions v-else-if="page === 'conversion'" :campaigns="(data?.campaigns ?? []).map((x) => ({ code: x.code, name: x.name }))" />
           <BiPayoutPlans v-else-if="page === 'lich-chi'" />
 

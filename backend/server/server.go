@@ -298,6 +298,7 @@ func (s *Server) Handler() http.Handler {
 				r.Patch("/reconcile/conversions/{id}", s.editCase)
 				r.Get("/reconcile/cases/{id}/edits", s.caseEdits)
 				r.Get("/reconcile/search", s.reconcileSearch)
+				r.Get("/reconcile/logs", s.reconcileLogs)
 				r.Post("/reconcile/payments", s.recordPartnerPayments)
 				r.Delete("/reconcile/payments/{id}", s.deletePartnerPayment)
 				r.Get("/finance/receipts", s.listReceipts)

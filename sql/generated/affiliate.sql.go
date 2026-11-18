@@ -875,8 +875,8 @@ const insertClick = `-- name: InsertClick :one
 INSERT INTO clicks (
     public_id, tenant_id, tracking_link_id, publisher_id, campaign_id, project_id,
     ip, user_agent, referer, destination, sub1, sub2, sub3, sub4, sub5,
-    utm_source, utm_medium, utm_campaign, utm_content, utm_term
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+    utm_source, utm_medium, utm_campaign, utm_content, utm_term, raw_query
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
 RETURNING id, public_id, tenant_id, tracking_link_id, publisher_id, campaign_id, project_id, occurred_at, destination
 `
 
@@ -901,6 +901,7 @@ type InsertClickParams struct {
 	UtmCampaign    string
 	UtmContent     string
 	UtmTerm        string
+	RawQuery       string
 }
 
 type InsertClickRow struct {
@@ -937,6 +938,7 @@ func (q *Queries) InsertClick(ctx context.Context, arg InsertClickParams) (Inser
 		arg.UtmCampaign,
 		arg.UtmContent,
 		arg.UtmTerm,
+		arg.RawQuery,
 	)
 	var i InsertClickRow
 	err := row.Scan(

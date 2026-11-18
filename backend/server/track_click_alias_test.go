@@ -72,6 +72,10 @@ func TestTrackClickAcceptsShortSubNames(t *testing.T) {
 	if a, b := hit("s1=818a6d76cd411ff4c6a1d197db78941e&s2=57316"); a != "818a6d76cd411ff4c6a1d197db78941e" || b != "57316" {
 		t.Fatalf("s1/s2: %q %q", a, b)
 	}
+	var raw string
+	if err := s.pool.QueryRow(ctx, `SELECT raw_query FROM clicks WHERE campaign_id=$1 ORDER BY occurred_at DESC, id LIMIT 1`, camp).Scan(&raw); err != nil || raw != "s1=818a6d76cd411ff4c6a1d197db78941e&s2=57316" {
+		t.Fatalf("raw query kept: %q %v", raw, err)
+	}
 	if a, _ := hit("sub1=own&s1=short"); a != "own" {
 		t.Fatalf("sub1 wins: %q", a)
 	}

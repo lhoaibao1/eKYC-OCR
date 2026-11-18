@@ -97,6 +97,8 @@ func (l *liteDB) trackingLinks(ctx context.Context, tenant uuid.UUID) ([]trackin
 // ensureClickLinkKey: clicks keep the SQLite link id, so the old foreign key to the Postgres table goes.
 func (s *Server) ensureClickLinkKey(ctx context.Context) {
 	_, _ = s.pool.Exec(ctx, `ALTER TABLE clicks DROP CONSTRAINT IF EXISTS clicks_tracking_link_id_fkey`)
+	// migrations/0027: the query string each click arrived with (Đối soát → Nhật ký → Lượt click).
+	_, _ = s.pool.Exec(ctx, `ALTER TABLE clicks ADD COLUMN IF NOT EXISTS raw_query text NOT NULL DEFAULT ''`)
 }
 
 // ownMember: the member record (publishers.id) of the signed-in person in this unit.

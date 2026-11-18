@@ -115,6 +115,7 @@ func (s *Server) trackClick(w http.ResponseWriter, r *http.Request) {
 		Sub1: values["sub1"], Sub2: values["sub2"], Sub3: values["sub3"], Sub4: values["sub4"], Sub5: values["sub5"],
 		UtmSource: trim(values["utm_source"], 255), UtmMedium: trim(values["utm_medium"], 255), UtmCampaign: trim(values["utm_campaign"], 255),
 		UtmContent: trim(values["utm_content"], 255), UtmTerm: trim(values["utm_term"], 255),
+		RawQuery: trim(r.URL.RawQuery, 2000), // what the click arrived with (Đối soát → Nhật ký, owner 2026-11-18)
 	})
 	if err != nil {
 		writeInternal(w, r, err)
