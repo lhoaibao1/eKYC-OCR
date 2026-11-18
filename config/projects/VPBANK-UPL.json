@@ -3,7 +3,7 @@
   "name": "VPBank - Vay tín chấp",
   "partner": "permate",
   "document": "Permate — macro postback Permate (backend/server/templates/permate-postback.json), giống VPBANK-FINEX",
-  "note": "Postback theo đúng macro Permate như VPBANK-FINEX (owner, 2026-11-04): mã click = {unique_id}. Link pmrevo pm_cid=1ca734a1555549dfba50: Permate chỉ trả lại var1 (aff_sub, var2, var3, unique_id đều trống — kiểm 2026-11-16), nên mã click đi ở var1={click_id} (sync.click_sub=var1); var2={click_id}, var3={member_code} giữ phòng khi Permate trả thêm. Đơn không có mã click: gán theo giờ vào trang + IP (memberByVisit). Trạng thái API: 0 = chờ, 1 = duyệt, 2 = từ chối. Sản phẩm = event_id (owner, 2026-11-16): 3232 → ETB, 3225 → NTB (mã gốc giữ ở _orig_event_id).",
+  "note": "Postback theo đúng macro Permate như VPBANK-FINEX (owner, 2026-11-04): mã click = {unique_id}. Link pmrevo pm_cid=1ca734a1555549dfba50: Permate chỉ trả lại var1 (aff_sub, var2, var3, unique_id đều trống — kiểm 2026-11-16), nên mã click đi ở var1={click_id} (sync.click_sub=var1); var2={click_id}, var3={member_code} giữ phòng khi Permate trả thêm. Đơn không có mã click: gán theo giờ vào trang + IP (memberByVisit). Trạng thái API: 0 = chờ, 1 = duyệt, 2 = từ chối. Sản phẩm = event_id (owner, 2026-11-16): 3232 → ETB, 3225 → NTB (mã gốc giữ ở _orig_event_id). Giá trị đơn = {sale_value} (số tiền giải ngân, owner 2026-11-18); Permate trả 0 thì giữ giá trị đang có.",
   "report": "orders",
   "postback": {
     "fields": {
@@ -99,7 +99,8 @@
       "sale_missing_zero": true,
       "time_field": "postback_time",
       "time_format": "local_vn",
-      "max_days": 29
+      "max_days": 29,
+      "sale_field": "sale_value"
     },
     "merchant": "",
     "rewrites": [
