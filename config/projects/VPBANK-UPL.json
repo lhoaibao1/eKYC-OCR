@@ -3,7 +3,7 @@
   "name": "VPBank - Vay tín chấp",
   "partner": "permate",
   "document": "Permate — macro postback Permate (backend/server/templates/permate-postback.json), giống VPBANK-FINEX",
-  "note": "Postback theo đúng macro Permate như VPBANK-FINEX (owner, 2026-11-04): mã click = {unique_id}. Link pmrevo pm_cid=1ca734a1555549dfba50: Permate chỉ trả lại var1 (aff_sub, var2, var3, unique_id đều trống — kiểm 2026-11-16), nên mã click đi ở var1={click_id} (sync.click_sub=var1); var2={click_id}, var3={member_code} giữ phòng khi Permate trả thêm. Đơn không có mã click: gán theo giờ vào trang + IP (memberByVisit). Trạng thái API: 0 = chờ, 1 = duyệt, 2 = từ chối. Sản phẩm = event_id (owner, 2026-11-16): 3232 → ETB, 3225 → NTB (mã gốc giữ ở _orig_event_id). Giá trị đơn = {sale_value} (số tiền giải ngân, owner 2026-11-18); Permate trả 0 thì giữ giá trị đang có. Trường thêm (owner 2026-11-19, Permate thêm sub1–sub9): sub1 Loại sản phẩm, sub2 Processing Type, sub3 Trạng thái hồ sơ, sub4 Trạng thái chi tiết, sub5 Mã LOS, sub6 Số TK vay, sub7 Số tiền giải ngân, sub8 UTM campaign, sub9 UTM content; Lý do = reject_reason.",
+  "note": "Postback theo đúng macro Permate như VPBANK-FINEX (owner, 2026-11-04): mã click = {unique_id}. Link pmrevo pm_cid=1ca734a1555549dfba50: Permate chỉ trả lại var1 (aff_sub, var2, var3, unique_id đều trống — kiểm 2026-11-16), nên mã click đi ở var1={click_id} (sync.click_sub=var1); var2={click_id}, var3={member_code} giữ phòng khi Permate trả thêm. Đơn không có mã click: gán theo giờ vào trang + IP (memberByVisit). Trạng thái API: 0 = chờ, 1 = duyệt, 2 = từ chối. Sản phẩm = event_id (owner, 2026-11-16): 3232 → ETB, 3225 → NTB (mã gốc giữ ở _orig_event_id). Giá trị đơn = {sale_value} (số tiền giải ngân, owner 2026-11-18); Permate trả 0 thì giữ giá trị đang có. Permate sub1–sub9 (owner 2026-11-19): Trạng thái phía đối tác = sub4 (Sub Status); trạng thái đơn theo sub4 (group_field): SUCCESS_DISB → Đã giải ngân, REJECTED_* / CANCELED_REGISTER → Từ chối, TEMP → Chờ (TEMP + status 2 → Từ chối); đơn chưa có sub4 theo status 0/1/2. Lý do = reject_reason. Các sub khác xem ở Tham số đối tác.",
   "report": "orders",
   "postback": {
     "fields": {
@@ -133,23 +133,39 @@
       {
         "value": "pending",
         "label": "Postback Permate (chưa có trạng thái thật)"
+      },
+      {
+        "value": "SUCCESS_DISB",
+        "label": "Approved — giải ngân thành công (sub4)"
+      },
+      {
+        "value": "REJECTED_INIT",
+        "label": "Rejected — từ chối hồ sơ (sub4)"
+      },
+      {
+        "value": "REJECTED_LIMIT",
+        "label": "Rejected — từ chối hạn mức (sub4)"
+      },
+      {
+        "value": "CANCELED_REGISTER",
+        "label": "Rejected — khách hủy đăng ký (sub4)"
+      },
+      {
+        "value": "TEMP",
+        "label": "Pending — hồ sơ tạm (sub4)"
+      },
+      {
+        "value": "TEMP · 2",
+        "label": "Rejected — hồ sơ tạm, Permate đã từ chối"
       }
-    ]
+    ],
+    "group_field": "sub4"
   },
   "lead_fields": {
     "sub_id": "var3",
-    "partner_status": "status",
+    "partner_status": "sub4",
     "lead_time": "postback_time",
     "reason": "reject_reason",
-    "product": "event_id",
-    "product_type": "sub1",
-    "processing_type": "sub2",
-    "lead_status": "sub3",
-    "sub_status": "sub4",
-    "los_id": "sub5",
-    "loan_account": "sub6",
-    "disbursed_amount": "sub7",
-    "utm_campaign": "sub8",
-    "utm_content": "sub9"
+    "product": "event_id"
   }
 }
