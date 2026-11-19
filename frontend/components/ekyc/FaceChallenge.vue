@@ -62,6 +62,8 @@ async function start() {
         baseOptions: { modelAssetPath: "/mediapipe/face_landmarker.task", delegate },
         runningMode: "VIDEO" as const,
         numFaces: 2,
+        minFaceDetectionConfidence: 0.6,
+        minFacePresenceConfidence: 0.6,
         outputFaceBlendshapes: true,
       })
       // The GPU is much faster; phones without WebGL support fall back to the CPU.
@@ -91,6 +93,7 @@ function reset() {
   index.value = 0
   held = 0
   lostSince = 0
+  crowdSeen = 0
   calib = []
   blinkArmed = false
   photos.length = 0
@@ -125,6 +128,23 @@ function seen(action: Action, res: Result, p: ReturnType<typeof pose>) {
   }
 }
 
+// The person's face and whether a real second one is there (owner, 2026-11-19: one person alone in the frame was told
+// "Chỉ để một khuôn mặt trong khung"). The detector sometimes finds a small or brief second "face" (a hand, a blurred
+// object behind): only a face at least 40 % as wide as the largest — and 12 % of the frame — counts, and only when it
+// stays for 8 frames (~½ s). A real second person or a photo held up is still refused. The largest face is the one
+// followed, with its own blendshapes.
+let crowdSeen = 0
+function mainFace(res: Result): Result {
+  if (!res.faceLandmarks.length) return res
+  const widths = res.faceLandmarks.map((f) => pose(f).width)
+  let main = 0
+  widths.forEach((w, i) => { if (w > widths[main]!) main = i })
+  const others = widths.filter((w, i) => i !== main && w >= Math.max(0.12, widths[main]! * 0.4)).length
+  crowdSeen = others ? crowdSeen + 1 : 0
+  if (others && crowdSeen >= 8) return res
+  return { faceLandmarks: [res.faceLandmarks[main]!], faceBlendshapes: res.faceBlendshapes ? [res.faceBlendshapes[main]!] : undefined }
+}
+
 function fail(message: string) {
   stop()
   phase.value = "error"
@@ -141,7 +161,7 @@ function tick() {
   }
   lastRun = now
   if (v.readyState >= 2) {
-    const res = model.detectForVideo(v, now)
+    const res = mainFace(model.detectForVideo(v, now))
     if (res.faceLandmarks.length !== 1) {
       held = 0
       setSay(res.faceLandmarks.length ? "Chỉ để một khuôn mặt trong khung" : "Đưa khuôn mặt vào khung")
