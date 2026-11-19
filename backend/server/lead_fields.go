@@ -139,12 +139,59 @@ func (s *Server) putLeadFields(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tenant, _ := platformhttp.TenantID(r.Context())
+	before := map[string]bool{}
+	for _, f := range s.leadFields(r.Context(), tenant) {
+		before[f.Key] = true
+	}
 	b, _ := json.Marshal(clean)
 	if err := s.lite.SaveTenantSetting(r.Context(), tenant, leadFieldsSetting, string(b)); err != nil {
 		writeInternal(w, r, err)
 		return
 	}
+	var added []string
+	for _, f := range clean {
+		if !before[f.Key] {
+			added = append(added, "lf_"+f.Key)
+		}
+	}
+	s.showNewOrderColumns(r.Context(), tenant, added)
 	platformhttp.WriteData(w, http.StatusOK, map[string]any{"fields": clean, "defaults": defaultLeadFields()})
+}
+
+// showNewOrderColumns: a report field added in Cài đặt → Trường báo cáo also goes into the unit's saved columns of
+// Đơn hàng (managers' view; the members' view keeps its own choice), after the report-field columns already there —
+// a saved choice used to hide it on HUB while Đối soát showed it (owner, 2026-11-19: "bên hub vẫn có cái có cái ko").
+func (s *Server) showNewOrderColumns(ctx context.Context, tenant uuid.UUID, cols []string) {
+	if len(cols) == 0 {
+		return
+	}
+	raw, _ := s.lite.TenantSetting(ctx, tenant, "columns:conversions")
+	var saved []string
+	if json.Unmarshal([]byte(raw), &saved) != nil || len(saved) == 0 {
+		return // nothing saved: the default already shows every field that has values
+	}
+	at := len(saved)
+	for i, c := range saved {
+		if strings.HasPrefix(c, "lf_") {
+			at = i + 1
+		}
+	}
+	have := map[string]bool{}
+	for _, c := range saved {
+		have[c] = true
+	}
+	var add []string
+	for _, c := range cols {
+		if !have[c] {
+			add = append(add, c)
+		}
+	}
+	if len(add) == 0 {
+		return
+	}
+	out := append(append(append([]string{}, saved[:at]...), add...), saved[at:]...)
+	b, _ := json.Marshal(out)
+	_ = s.lite.SaveTenantSetting(ctx, tenant, "columns:conversions", string(b))
 }
 
 // getCampaignFieldMap: GET /campaigns/{id}/field-map — the map plus the macro names this campaign's recent
