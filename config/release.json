@@ -1,12 +1,76 @@
 {
   "desktop": {
-    "version": "2.1.32",
-    "date": "2026-11-18",
+    "version": "2.1.41",
+    "date": "2026-11-20",
     "notes": [
-      "Sửa lỗi, tăng độ ổn định khi ghi nhận đơn",
-      "VPBank Vay tín chấp: giá trị đơn cập nhật theo số tiền giải ngân, hoa hồng được tính lại theo đó"
+      "Cải thiện quản lý chiến dịch"
     ],
     "history": [
+      {
+        "version": "2.1.40",
+        "date": "2026-11-19",
+        "notes": [
+          "Xác minh khuôn mặt (eKYC) không còn báo nhầm \"Chỉ để một khuôn mặt trong khung\" khi chỉ có một người"
+        ]
+      },
+      {
+        "version": "2.1.39",
+        "date": "2026-11-19",
+        "notes": [
+          "Báo cáo Đơn hàng hiện đủ các trường thông tin mới của đơn"
+        ]
+      },
+      {
+        "version": "2.1.38",
+        "date": "2026-11-18",
+        "notes": [
+          "Cải thiện ghi nhận lượt bấm link để tra cứu khi cần"
+        ]
+      },
+      {
+        "version": "2.1.37",
+        "date": "2026-11-18",
+        "notes": [
+          "Link theo dõi nhận thêm tham số s1…s5 khi lượt click được chuyển từ hệ thống khác"
+        ]
+      },
+      {
+        "version": "2.1.36",
+        "date": "2026-11-18",
+        "notes": [
+          "Báo cáo nguồn: xem lượt click và đơn theo UTM, sub, trang dẫn tới hoặc link",
+          "Báo cáo Click thêm cột Link, Nguồn, Sub, UTM và đơn của lượt click"
+        ]
+      },
+      {
+        "version": "2.1.35",
+        "date": "2026-11-18",
+        "notes": [
+          "Duyệt rút tiền: tải file chuyển khoản theo lô Techcombank cho các yêu cầu đang chờ"
+        ]
+      },
+      {
+        "version": "2.1.34",
+        "date": "2026-11-18",
+        "notes": [
+          "Đơn chưa có giá trị nhận giá trị giải ngân và hoa hồng mới nhất khi dữ liệu đơn cập nhật"
+        ]
+      },
+      {
+        "version": "2.1.33",
+        "date": "2026-11-18",
+        "notes": [
+          "Giá trị đơn đã có (kể cả số quản trị sửa tay) không còn bị dữ liệu cập nhật sau ghi đè"
+        ]
+      },
+      {
+        "version": "2.1.32",
+        "date": "2026-11-18",
+        "notes": [
+          "Sửa lỗi, tăng độ ổn định khi ghi nhận đơn",
+          "VPBank Vay tín chấp: giá trị đơn cập nhật theo số tiền giải ngân, hoa hồng được tính lại theo đó"
+        ]
+      },
       {
         "version": "2.1.31",
         "date": "2026-11-18",
@@ -178,91 +242,6 @@
           "Hoa hồng chi theo Lịch chi đặt trong Đối soát; phần T+1 hiện 'Chờ chốt đối soát tháng'",
           "Ngày cập nhật của đơn = ngày lên đơn, chỉ đổi khi đơn thật sự thay đổi",
           "Thông báo của Đối soát không còn hiện trong HUB"
-        ]
-      },
-      {
-        "version": "2.1.10",
-        "date": "2026-10-30",
-        "notes": [
-          "Màn đăng nhập mới (3RDHub Vietnam), logo Bộ Công Thương đã thông báo."
-        ]
-      },
-      {
-        "version": "2.1.9",
-        "date": "2026-10-30",
-        "notes": [
-          "Cài đặt → Zalo OA: cho web khác dùng chung OA bằng khóa riêng."
-        ]
-      },
-      {
-        "version": "2.1.8",
-        "date": "2026-10-30",
-        "notes": [
-          "Kết nối Zalo OA trong Cài đặt → Nội dung thông báo.",
-          "Thành viên mới tạo tự giữ đúng TeamLead và AM, không còn bị trống người quản lý.",
-          "Nút \"Mời CTV\" trên thanh trên cùng: link mời tự đưa người đăng ký vào đúng nhánh.",
-          "Admin tạo link đặt lại mật khẩu cho thành viên quên mật khẩu hoặc mất email.",
-          "Đơn hàng có thêm cột Hoa hồng TL và Hoa hồng AM."
-        ]
-      },
-      {
-        "version": "2.1.7",
-        "date": "2026-10-27",
-        "notes": [
-          "Fix các lỗi liên quan"
-        ]
-      },
-      {
-        "version": "2.1.6",
-        "date": "2026-10-27",
-        "notes": [
-          "Fix lỗi bonus"
-        ]
-      },
-      {
-        "version": "2.1.5",
-        "date": "2026-10-27",
-        "notes": [
-          "Gộp Dự án vào trang Chiến dịch: cài đặt, postback, trạng thái, đối soát nằm chung một chỗ",
-          "Hoa hồng Publisher đặt một chỗ duy nhất là Bảng hoa hồng, tính theo từng phân loại đơn",
-          "Đổi hoa hồng thì các đơn chưa chi được tính lại ngay",
-          "Thông báo góc màn hình gọn hơn"
-        ]
-      },
-      {
-        "version": "2.1.4",
-        "date": "2026-10-26",
-        "notes": [
-          "Ô tìm kiếm mới (Ctrl K): tìm thành viên, mã RD, số điện thoại, chiến dịch, mã đơn, trang — gõ không dấu vẫn ra, bấm là mở đúng chỗ",
-          "Chuông thông báo gọn, cố định, chia tab Đơn hàng / Thư / Ví / Hệ thống",
-          "Banner giới thiệu camp hot khi quay lại sau một thời gian (Cài đặt → Banner thông báo)",
-          "Thông báo mỗi lần đơn đổi trạng thái; sửa được tiêu đề và nội dung thông báo (Cài đặt → Nội dung thông báo)",
-          "Hủy yêu cầu rút tiền phải ghi lý do, Admin thấy lý do",
-          "Trang Phiên bản: lịch sử cập nhật của máy tính và điện thoại"
-        ]
-      },
-      {
-        "version": "2.1.3",
-        "date": "2026-10-25",
-        "notes": [
-          "Thanh điều hướng mới: khối kính trượt mượt sang tab đang chọn, tự ẩn khi cuộn, chỉ hiện ở 5 màn chính",
-          "Nhấn giữ không còn bung xem trước Safari; ô tìm kiếm trên iPhone hết viền tối lạ",
-          "Đơn hàng: bộ lọc chiến dịch, thành viên, TeamLead, AM và sắp xếp",
-          "Bật thông báo trên Android được (trước bị lỗi); thẻ Bật thông báo ngay ở Trang chủ",
-          "Đăng xuất nhanh, không tải lại app",
-          "Nút hỗ trợ và Ember tự ẩn khi mở bảng lọc; số liệu Tổng quan tải nhanh hơn"
-        ]
-      },
-      {
-        "version": "2.1.2",
-        "date": "2026-10-24",
-        "notes": [
-          "Đơn hàng: logo chiến dịch, TeamLead / AM của từng đơn, chọn từ ngày – đến ngày, thanh tìm kiếm và lọc đứng yên khi cuộn",
-          "Thông báo chia Đơn hàng, Thư, Ví, Hệ thống, có phân trang",
-          "Đội nhóm: lọc nhanh, lọc theo vai trò / TeamLead / AM / vùng, sắp xếp",
-          "Thành viên: Truy cập và Hiệu suất có phân trang, không còn bị cắt bên phải",
-          "Trang chủ: số lead / đơn, đã duyệt, click hôm nay",
-          "Sửa đăng nhập Google / Microsoft, ô tìm kiếm trên iPhone, dải màu phía trên"
         ]
       }
     ]

@@ -824,6 +824,9 @@ func partnerTransactionTime(t atTransaction) *time.Time {
 	return &stamp
 }
 
+// genericSource: rows read by a field map (partner JSON API, or a report file uploaded in Đối soát), not ACCESSTRADE's API.
+func genericSource(source string) bool { return source == "json" || source == "file" }
+
 func (s *Server) importTransaction(ctx context.Context, tenant, campID uuid.UUID, cfg partnerSyncConfig, t atTransaction, codes map[string]uuid.UUID) (outcome string, ok bool, err error) {
 	params := flatParams(t)
 	if original, ok := t["_params"].(map[string]string); ok {
@@ -860,7 +863,7 @@ func (s *Server) importTransaction(ctx context.Context, tenant, campID uuid.UUID
 	if cfg.Source == "" {
 		params["sync_source"] = "accesstrade"
 	}
-	if cfg.Source != "json" {
+	if !genericSource(cfg.Source) {
 		// "Sản phẩm / Gói" is whatever the project maps (tab Map cột báo cáo), never filled from the partner here.
 		params["amount"] = params["transaction_value"]
 		params["partner_status"] = map[string]string{"0": "Chờ xử lý", "1": "Đối tác chấp nhận — chờ đối soát", "2": "Từ chối"}[params["status"]]
@@ -903,7 +906,16 @@ func (s *Server) importTransaction(ctx context.Context, tenant, campID uuid.UUID
 	// ACCESSTRADE identifies a conversion by conversion_id. transaction_id and
 	// id can both repeat across independent stages/products. Keep earlier imports'
 	// storage keys so replaying TinVay does not create duplicate orders/earnings.
-	if cfg.Source != "json" && params["conversion_id"] != "" {
+	if cfg.Source == "file" {
+		// A partner's report uploaded in Đối soát → Nhập báo cáo: the same order may already be in under the key the API
+		// sync gave it (ACCESSTRADE: "at:" + conversion id) — update that one, never add a second.
+		var previous string
+		if tx.QueryRow(ctx, `SELECT external_order_id FROM conversions WHERE tenant_id=$1 AND campaign_id=$2 AND external_order_id = ANY($3)
+ORDER BY external_order_id = $4 DESC LIMIT 1`, tenant, campID, []string{orderID, "at:" + orderID}, orderID).Scan(&previous) == nil {
+			orderID = previous
+		}
+	}
+	if !genericSource(cfg.Source) && params["conversion_id"] != "" {
 		var previous string
 		lookupErr := tx.QueryRow(ctx, `SELECT external_order_id FROM conversions WHERE tenant_id=$1 AND campaign_id=$2 AND metadata::jsonb #>> '{params,conversion_id}'=$3`, tenant, campID, params["conversion_id"]).Scan(&previous)
 		if lookupErr == nil {

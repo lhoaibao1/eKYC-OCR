@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useQuery, useQueryClient } from "@tanstack/vue-query"
-import { ChevronDown, ChevronLeft, ChevronRight, Download, Filter, LogOut, Maximize2, MoreHorizontal, RefreshCw, RotateCcw, Search, Trash2, LayoutDashboard, FolderKanban, UserPlus, Table2, ArrowDownToLine, FileCheck2, Hourglass, ReceiptText, History as HistoryIcon, Banknote, ListTree, CalendarClock, Settings as SettingsIcon, UserCheck, Percent, ScrollText } from "lucide-vue-next"
+import { ChevronDown, ChevronLeft, ChevronRight, Download, Filter, LogOut, Maximize2, MoreHorizontal, RefreshCw, RotateCcw, Search, Trash2, LayoutDashboard, FolderKanban, UserPlus, Table2, ArrowDownToLine, FileCheck2, Hourglass, ReceiptText, History as HistoryIcon, Banknote, ListTree, CalendarClock, Settings as SettingsIcon, UserCheck, Percent, ScrollText, FileUp } from "lucide-vue-next"
 import { statusColorHex } from "~/composables/useOrderStatuses"
 import { api } from "~/lib/api/client"
 import { errorMessage } from "~/lib/feedback"
@@ -15,6 +15,7 @@ import BiNotifications from "~/components/bi/BiNotifications.vue"
 import BiConversions from "~/components/bi/BiConversions.vue"
 import BiSearch from "~/components/bi/BiSearch.vue"
 import BiLogs from "~/components/bi/BiLogs.vue"
+import BiReportImport from "~/components/bi/BiReportImport.vue"
 import BiLoadBar from "~/components/bi/BiLoadBar.vue"
 import BiSplash from "~/components/bi/BiSplash.vue"
 import { deviceBiometric, devicePasskey, passkeySupported } from "~/lib/passkey"
@@ -77,6 +78,8 @@ const PAGES = computed(() => [
   ...(data.value?.can_assign?[{key:"chua-gan",icon:UserPlus,label:"Gán Publisher"}]:[]),
   { key: "chi-tiet", icon: Table2, label: "Chi tiết case" },
   { key: "conversion", icon: ListTree, label: "Conversion" },
+  // Nhập báo cáo (owner, 2026-11-20): the partner's raw report file, read like the API sync — admins only.
+  ...(admin.value ? [{ key: "nhap-bao-cao", icon: FileUp, label: "Nhập báo cáo" }] : []),
   // Tìm kiếm (owner, 2026-11-14): đúng mã mới hiện, bấm xem chi tiết và sửa case ở đây.
   { key: "tim-kiem", icon: Search, label: "Tìm kiếm" },
   ...(canManage.value ? [
@@ -615,6 +618,7 @@ async function removePayment(p: Payment) {
           <BiSettings v-else-if="page === 'cai-dat'" :can-appearance="canSettings" :can-orders="canManage && canSettings" />
           <BiSearch v-else-if="page === 'tim-kiem'" />
           <BiLogs v-else-if="page === 'nhat-ky'" />
+          <BiReportImport v-else-if="page === 'nhap-bao-cao'" :campaigns="(data?.campaigns ?? []).map((x) => ({ code: x.code, name: x.name }))" />
           <BiConversions v-else-if="page === 'conversion'" :campaigns="(data?.campaigns ?? []).map((x) => ({ code: x.code, name: x.name }))" />
           <BiPayoutPlans v-else-if="page === 'lich-chi'" />
 
