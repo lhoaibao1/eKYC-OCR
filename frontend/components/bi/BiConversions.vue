@@ -61,7 +61,7 @@ const adding = ref(false), busy = ref(false)
 const form = reactive({ campaign_code: "", order: "", publisher_id: "", sale_amount: "", advertiser_payout: "", approved_on: new Date().toISOString().slice(0, 10), note: "", lead: {} as Record<string, string> })
 // Nhập file Excel (owner, 2026-11-20: campaigns with no API — TinVay CPS 2 — "up qua Bi"): check the file first, then
 // record the rows that passed. POST /api/v1/tenant/reconcile/conversions/import (?commit=1 records).
-type ImportRow = { row: number; order: string; member: string; sale_amount: number; status: string; ok: boolean; error?: string }
+type ImportRow = { row: number; order: string; member: string; sale_amount: number; status: string; matched_by?: string; ok: boolean; error?: string }
 const importing = ref(false)
 const imp = reactive({ campaign_code: "", file: null as File | null, rows: [] as ImportRow[], checked: false, done: 0 })
 const impStatus: Record<string, string> = { approved: "Đã duyệt", pending: "Chờ duyệt", rejected: "Từ chối" }
@@ -176,7 +176,7 @@ async function addCase() {
     <div v-if="importing" class="cv-dlg" role="dialog" aria-modal="true" aria-label="Nhập đơn từ file Excel">
       <div class="cv-dlg__card cv-imp">
         <header><h3>Nhập đơn từ file Excel</h3><button type="button" class="cv-x" aria-label="Đóng" @click="importing = false"><X :size="16" /></button></header>
-        <p class="cv-sub">Mỗi dòng là một case thủ công: tính hoa hồng như đơn thường, ghi lại người nhập. Đơn đã có trong chiến dịch được bỏ qua. Bấm Kiểm tra trước, rồi mới Nhập. <button type="button" class="cv-link" @click="importTemplate">Tải file mẫu</button></p>
+        <p class="cv-sub">Dán nguyên file đối tác xuất, thêm cột Mã đơn (và Giá trị, Trạng thái nếu có). Sale được tự tìm từ click id, mã thành viên trong sub / var, hoặc giờ click; không ra thì đơn chờ ở Gán Publisher. Mọi cột được lưu vào Tham số đối tác. Đơn đã có thì bỏ qua. Bấm Kiểm tra trước, rồi mới Nhập. <button type="button" class="cv-link" @click="importTemplate">Tải file mẫu</button></p>
         <div class="frm">
           <label>Chiến dịch *<BiSelect v-model="imp.campaign_code" label="Chiến dịch" placeholder="Chọn chiến dịch" :options="props.campaigns.map((c) => ({ value: c.code, label: `${c.code} — ${c.name}` }))" /></label>
           <label>File Excel (.xlsx) *<input type="file" accept=".xlsx" @change="pickFile" /></label>
@@ -186,10 +186,10 @@ async function addCase() {
         </div>
         <div v-if="imp.rows.length" class="cv-imp__scroll">
           <table class="cv-imp__table">
-            <thead><tr><th>Dòng</th><th>Mã đơn</th><th>Mã NV</th><th class="n">Giá trị</th><th>Trạng thái</th><th>Kết quả</th></tr></thead>
+            <thead><tr><th>Dòng</th><th>Mã đơn</th><th>Sale (mã NV)</th><th>Tìm sale theo</th><th class="n">Giá trị</th><th>Trạng thái</th><th>Kết quả</th></tr></thead>
             <tbody>
               <tr v-for="r in imp.rows" :key="r.row" :class="{ 'is-bad': !r.ok }">
-                <td>{{ r.row }}</td><td>{{ r.order || "—" }}</td><td>{{ r.member || "—" }}</td><td class="n">{{ full(r.sale_amount) }}</td><td>{{ impStatus[r.status] || r.status }}</td>
+                <td>{{ r.row }}</td><td>{{ r.order || "—" }}</td><td>{{ r.member || "—" }}</td><td>{{ r.matched_by || "—" }}</td><td class="n">{{ full(r.sale_amount) }}</td><td>{{ impStatus[r.status] || r.status }}</td>
                 <td>{{ r.ok ? (imp.done ? "Đã nhập" : "Hợp lệ") : r.error }}</td>
               </tr>
             </tbody>

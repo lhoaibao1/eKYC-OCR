@@ -134,6 +134,12 @@ type manualCase struct {
 	Status     string            `json:"status"` // approved (default) | pending | rejected — a file can bring any of them
 	Level      string            `json:"level"`  // Mức hoa hồng (High / ETB …); empty = the campaign's rule
 	Source     string            `json:"-"`      // "manual" (form) | "file"
+	// A file row (owner, 2026-11-20: "nhập mà biết var hay click đó của sale nào thì t chọn mẹ cho t"): every column
+	// the partner sent (kept as the order's partner parameters), the HUB click found in it, and leave-unassigned when
+	// no sale could be found (the order waits in Gán Publisher).
+	Params     map[string]string `json:"-"`
+	ClickID    string            `json:"-"`
+	Unassigned bool              `json:"-"`
 }
 
 // caseInputError: something wrong in what was typed or in a file row (shown as is).
@@ -154,7 +160,7 @@ func (s *Server) addManualCase(ctx context.Context, tenant, actor uuid.UUID, bod
 	switch {
 	case order == "" || utf8.RuneCountInString(order) > 120:
 		return bad("nhập mã đơn (tối đa 120 ký tự)")
-	case body.Publisher == uuid.Nil:
+	case body.Publisher == uuid.Nil && body.ClickID == "" && !body.Unassigned:
 		return bad("chọn sale của đơn")
 	case body.SaleAmount < 0 || body.SaleAmount > 1_000_000_000_000 || (body.Payout != nil && (*body.Payout < 0 || *body.Payout > 1_000_000_000_000)):
 		return bad("số tiền không hợp lệ")
@@ -183,6 +189,11 @@ func (s *Server) addManualCase(ctx context.Context, tenant, actor uuid.UUID, bod
 		return bad("đơn " + order + " đã có trong chiến dịch này")
 	}
 	params := map[string]string{}
+	for k, v := range body.Params {
+		if v = strings.TrimSpace(v); k != "" && !strings.HasPrefix(k, "_") && v != "" && utf8.RuneCountInString(v) <= 500 {
+			params[k] = v
+		}
+	}
 	known := map[string]bool{}
 	for _, f := range s.leadFields(ctx, tenant) {
 		known[f.Key] = true
@@ -210,9 +221,14 @@ func (s *Server) addManualCase(ctx context.Context, tenant, actor uuid.UUID, bod
 	if err != nil {
 		return uuid.Nil, err
 	}
-	res, err := s.applyOrder(ctx, q, dbgen.GetCampaignByTokenHashRow(camp), integration.Normalized{
-		ExternalOrderID: order, Status: status, SaleAmount: body.SaleAmount, AdvertiserPayout: body.Payout, PublisherID: body.Publisher.String(), Params: params,
-	})
+	in := integration.Normalized{ExternalOrderID: order, Status: status, SaleAmount: body.SaleAmount, AdvertiserPayout: body.Payout, Params: params}
+	switch {
+	case body.ClickID != "":
+		in.ClickID = body.ClickID // the click names the sale and stays on the order
+	case body.Publisher != uuid.Nil:
+		in.PublisherID = body.Publisher.String()
+	}
+	res, err := s.applyOrder(ctx, q, dbgen.GetCampaignByTokenHashRow(camp), in)
 	if err != nil {
 		msg := err.Error()
 		switch {
