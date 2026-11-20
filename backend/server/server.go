@@ -295,6 +295,8 @@ func (s *Server) Handler() http.Handler {
 				r.Get("/reconcile/commission-people", s.commissionPeople)
 				r.Get("/reconcile/conversions", s.reconcileConversions)
 				r.Post("/reconcile/conversions", s.createManualCase)
+				r.Post("/reconcile/conversions/import", s.importManualCases)
+				r.Get("/reconcile/conversions/import-template.xlsx", s.manualCaseTemplate)
 				r.Patch("/reconcile/conversions/{id}", s.editCase)
 				r.Get("/reconcile/cases/{id}/edits", s.caseEdits)
 				r.Get("/reconcile/search", s.reconcileSearch)

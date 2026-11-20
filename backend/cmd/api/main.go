@@ -322,6 +322,25 @@ func main() {
 		fmt.Print(out)
 		os.Exit(0)
 	}
+	if len(os.Args) > 1 && os.Args[1] == "clone-campaign" {
+		// A new campaign with an existing one's settings (server/campaign_clone.go; owner, 2026-11-20).
+		fs := flag.NewFlagSet("clone-campaign", flag.ContinueOnError)
+		tenantSlug := fs.String("tenant", "dev-north", "unit slug")
+		from := fs.String("from", "", "campaign code to copy")
+		code := fs.String("code", "", "new campaign code")
+		name := fs.String("name", "", "new campaign name")
+		dest := fs.String("url", "", "destination link (empty = the copied campaign's)")
+		if err := fs.Parse(os.Args[2:]); err != nil {
+			os.Exit(2)
+		}
+		out, err := srv.CloneCampaign(ctx, *tenantSlug, *from, *code, *name, *dest)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "clone-campaign:", err)
+			os.Exit(1)
+		}
+		fmt.Print(out)
+		os.Exit(0)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "sync-test" {
 		fs := flag.NewFlagSet("sync-test", flag.ContinueOnError)
 		tenantSlug := fs.String("tenant", "dev-north", "unit slug")

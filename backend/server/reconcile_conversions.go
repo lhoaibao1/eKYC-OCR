@@ -101,65 +101,90 @@ func (s *Server) createManualCase(w http.ResponseWriter, r *http.Request) {
 		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "chỉ admin thêm case thủ công")
 		return
 	}
-	var body struct {
-		Campaign   string            `json:"campaign_code"`
-		Order      string            `json:"order"`
-		Publisher  uuid.UUID         `json:"publisher_id"`
-		SaleAmount int64             `json:"sale_amount"`
-		Payout     *int64            `json:"advertiser_payout"`
-		ApprovedOn string            `json:"approved_on"`
-		Note       string            `json:"note"`
-		Lead       map[string]string `json:"lead"`
-	}
+	var body manualCase
 	if err := platformhttp.Decode(r, &body); err != nil {
 		badRequest(w, r, "invalid json")
 		return
 	}
-	order := strings.TrimSpace(body.Order)
-	note := strings.TrimSpace(body.Note)
-	switch {
-	case order == "" || utf8.RuneCountInString(order) > 120:
-		badRequest(w, r, "nhập mã đơn (tối đa 120 ký tự)")
-		return
-	case body.Publisher == uuid.Nil:
-		badRequest(w, r, "chọn sale của đơn")
-		return
-	case body.SaleAmount < 0 || body.SaleAmount > 1_000_000_000_000 || (body.Payout != nil && (*body.Payout < 0 || *body.Payout > 1_000_000_000_000)):
-		badRequest(w, r, "số tiền không hợp lệ")
-		return
-	case note == "" || utf8.RuneCountInString(note) > 500:
-		badRequest(w, r, "ghi lý do thêm thủ công (tối đa 500 ký tự)")
+	actor, _ := platformhttp.UserID(r.Context())
+	id, err := s.addManualCase(r.Context(), s.tenantOf(r), actor, body)
+	if err != nil {
+		var bad caseInputError
+		if errors.As(err, &bad) {
+			badRequest(w, r, bad.msg)
+			return
+		}
+		writeInternal(w, r, err)
 		return
 	}
-	ctx := r.Context()
-	tenant := s.tenantOf(r)
+	s.dsNotify(s.tenantOf(r), s.dsFinanceTeam(r.Context(), s.tenantOf(r)), "manual_case", "Case thủ công "+strings.TrimSpace(body.Order)+" ("+strings.ToUpper(body.Campaign)+")", strings.TrimSpace(body.Note), "conversion")
+	platformhttp.WriteData(w, http.StatusCreated, map[string]any{"id": id})
+}
+
+// manualCase: one order typed in (Thêm case thủ công) or one row of a file (Nhập file, reconcile_import.go).
+type manualCase struct {
+	Campaign   string            `json:"campaign_code"`
+	Order      string            `json:"order"`
+	Publisher  uuid.UUID         `json:"publisher_id"`
+	SaleAmount int64             `json:"sale_amount"`
+	Payout     *int64            `json:"advertiser_payout"`
+	ApprovedOn string            `json:"approved_on"`
+	Note       string            `json:"note"`
+	Lead       map[string]string `json:"lead"`
+	Status     string            `json:"status"` // approved (default) | pending | rejected — a file can bring any of them
+	Level      string            `json:"level"`  // Mức hoa hồng (High / ETB …); empty = the campaign's rule
+	Source     string            `json:"-"`      // "manual" (form) | "file"
+}
+
+// caseInputError: something wrong in what was typed or in a file row (shown as is).
+type caseInputError struct{ msg string }
+
+func (e caseInputError) Error() string { return e.msg }
+
+// addManualCase: the order goes through the same path as a partner's (applyOrder) — commission, manager shares and
+// earnings as usual — marked "Thủ công" with who added it and why.
+func (s *Server) addManualCase(ctx context.Context, tenant, actor uuid.UUID, body manualCase) (uuid.UUID, error) {
+	bad := func(msg string) (uuid.UUID, error) { return uuid.Nil, caseInputError{msg} }
+	order := strings.TrimSpace(body.Order)
+	note := strings.TrimSpace(body.Note)
+	status := strings.TrimSpace(body.Status)
+	if status == "" {
+		status = "approved"
+	}
+	switch {
+	case order == "" || utf8.RuneCountInString(order) > 120:
+		return bad("nhập mã đơn (tối đa 120 ký tự)")
+	case body.Publisher == uuid.Nil:
+		return bad("chọn sale của đơn")
+	case body.SaleAmount < 0 || body.SaleAmount > 1_000_000_000_000 || (body.Payout != nil && (*body.Payout < 0 || *body.Payout > 1_000_000_000_000)):
+		return bad("số tiền không hợp lệ")
+	case note == "" || utf8.RuneCountInString(note) > 500:
+		return bad("ghi lý do thêm thủ công (tối đa 500 ký tự)")
+	case status != "approved" && status != "pending" && status != "rejected":
+		return bad("trạng thái phải là Đã duyệt, Chờ duyệt hoặc Từ chối")
+	}
 	now := time.Now().In(vnZone)
 	var approved *time.Time
 	if body.ApprovedOn != "" {
 		d, err := time.ParseInLocation("2006-01-02", body.ApprovedOn, vnZone)
 		if err != nil || d.After(now) {
-			badRequest(w, r, "ngày duyệt không hợp lệ (không được ở tương lai)")
-			return
+			return bad("ngày duyệt không hợp lệ (không được ở tương lai)")
 		}
 		d = d.Add(12 * time.Hour)
 		approved = &d
 	}
 	var campID uuid.UUID
 	if err := s.pool.QueryRow(ctx, `SELECT id FROM campaigns WHERE tenant_id = $1 AND upper(slug) = upper($2)`, tenant, strings.TrimSpace(body.Campaign)).Scan(&campID); err != nil {
-		badRequest(w, r, "chọn chiến dịch")
-		return
+		return bad("chọn chiến dịch")
 	}
 	var dup int
 	_ = s.pool.QueryRow(ctx, `SELECT count(*) FROM conversions WHERE tenant_id = $1 AND campaign_id = $2 AND external_order_id = $3`, tenant, campID, order).Scan(&dup)
 	if dup > 0 {
-		badRequest(w, r, "đơn "+order+" đã có trong chiến dịch này")
-		return
+		return bad("đơn " + order + " đã có trong chiến dịch này")
 	}
-	actor, _ := platformhttp.UserID(ctx)
 	params := map[string]string{}
-	fields := s.leadFields(ctx, tenant)
 	known := map[string]bool{}
-	for _, f := range fields {
+	for _, f := range s.leadFields(ctx, tenant) {
 		known[f.Key] = true
 	}
 	for k, v := range body.Lead {
@@ -167,22 +192,26 @@ func (s *Server) createManualCase(w http.ResponseWriter, r *http.Request) {
 			params[k] = v
 		}
 	}
+	if l := strings.TrimSpace(body.Level); l != "" {
+		params["_level"] = l
+	}
 	params["manual"], params["manual_note"], params["manual_by"] = "1", note, actor.String()
 	params["sync_source"] = "manual"
+	if body.Source == "file" {
+		params["sync_source"] = "file"
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		writeInternal(w, r, err)
-		return
+		return uuid.Nil, err
 	}
 	defer tx.Rollback(ctx)
 	q := s.q.WithTx(tx)
 	camp, err := q.GetCampaign(ctx, dbgen.GetCampaignParams{ID: campID, TenantID: tenant})
 	if err != nil {
-		writeInternal(w, r, err)
-		return
+		return uuid.Nil, err
 	}
 	res, err := s.applyOrder(ctx, q, dbgen.GetCampaignByTokenHashRow(camp), integration.Normalized{
-		ExternalOrderID: order, Status: "approved", SaleAmount: body.SaleAmount, AdvertiserPayout: body.Payout, PublisherID: body.Publisher.String(), Params: params,
+		ExternalOrderID: order, Status: status, SaleAmount: body.SaleAmount, AdvertiserPayout: body.Payout, PublisherID: body.Publisher.String(), Params: params,
 	})
 	if err != nil {
 		msg := err.Error()
@@ -194,19 +223,16 @@ func (s *Server) createManualCase(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, errOrderConflict):
 			msg = "đơn đã có, tải lại trang"
 		}
-		badRequest(w, r, msg)
-		return
+		return bad(msg)
 	}
 	id, _ := res["id"].(uuid.UUID)
 	if approved != nil {
 		if _, err := tx.Exec(ctx, `UPDATE conversions SET approved_at = $2, created_at = LEAST(created_at, $2) WHERE id = $1`, id, *approved); err != nil {
-			writeInternal(w, r, err)
-			return
+			return uuid.Nil, err
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		writeInternal(w, r, err)
-		return
+		return uuid.Nil, err
 	}
 	if approved != nil { // due dates follow the approval day typed in
 		if spec, err := commission.Parse(camp.Commission); err == nil {
@@ -215,9 +241,8 @@ func (s *Server) createManualCase(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	s.financeAudit(ctx, tenant, "finance.case.manual", id.String(), map[string]any{"order": order, "campaign": body.Campaign, "sale_amount": body.SaleAmount, "note": note})
-	s.dsNotify(tenant, s.dsFinanceTeam(ctx, tenant), "manual_case", "Case thủ công "+order+" ("+strings.ToUpper(body.Campaign)+")", note, "conversion")
-	platformhttp.WriteData(w, http.StatusCreated, map[string]any{"id": id})
+	s.financeAudit(ctx, tenant, "finance.case.manual", id.String(), map[string]any{"order": order, "campaign": body.Campaign, "sale_amount": body.SaleAmount, "status": status, "note": note, "source": params["sync_source"]})
+	return id, nil
 }
 
 const reconcileConvSelect = `
