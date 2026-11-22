@@ -179,4 +179,30 @@ func TestReportImport(t *testing.T) {
 	if saved, _ := s.lite.TenantSetting(ctx, tenant, reportImportSetting(project)); !strings.Contains(saved, "conversion_id") {
 		t.Fatalf("map not remembered: %q", saved)
 	}
+
+	// Thêm case thủ công with the partner's parameters instead of a picked sale (owner, 2026-11-22).
+	manual := func(c manualCase) (uuid.UUID, error) {
+		c.Campaign, c.Note = "rpicps", "test"
+		return s.addManualCase(ctx, tenant, admin.user, c)
+	}
+	owner := func(id uuid.UUID) (pub, clk *uuid.UUID) {
+		_ = s.pool.QueryRow(ctx, `SELECT publisher_id, click_id FROM conversions WHERE id=$1`, id).Scan(&pub, &clk)
+		return
+	}
+	if id, err := manual(manualCase{Order: "M-1", Params: map[string]string{"var3": "RD777001", "link": "https://x"}}); err != nil {
+		t.Fatalf("M-1: %v", err)
+	} else if p, _ := owner(id); p == nil || *p != a.pub {
+		t.Fatalf("M-1 by member code in var3: %v", p)
+	}
+	if id, err := manual(manualCase{Order: "M-2", ClickID: "clk_1111222233334444555566667777aaaa"}); err != nil {
+		t.Fatalf("M-2: %v", err)
+	} else if p, c := owner(id); p == nil || *p != b.pub || c == nil || *c != click {
+		t.Fatalf("M-2 by click: %v %v", p, c)
+	}
+	if _, err := manual(manualCase{Order: "M-3", Publisher: a.pub, ClickID: "clk_1111222233334444555566667777aaaa"}); err == nil {
+		t.Fatal("M-3: a click of another sale must be refused")
+	}
+	if _, err := manual(manualCase{Order: "M-4", Params: map[string]string{"var3": "nobody"}}); err == nil {
+		t.Fatal("M-4: no sale found must be refused")
+	}
 }

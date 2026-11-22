@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -90,7 +91,7 @@ func (s *Server) canManualCase(r *http.Request) bool {
 	return s.dataScope(r).All && s.can(r, "settings.manage")
 }
 
-// POST /reconcile/conversions {campaign_code, order, publisher_id, sale_amount, approved_on?, note, lead: {key: value}}
+// POST /reconcile/conversions {campaign_code, order, publisher_id?, click_id?, params?: {sub1: …}, sale_amount, approved_on?, note, lead: {key: value}}
 // — a lost order typed in by hand. It goes through the same path as a partner's order (applyOrder): commission,
 // manager shares and earnings as usual, approved at once, marked "Thủ công" with who added it and why.
 func (s *Server) createManualCase(w http.ResponseWriter, r *http.Request) {
@@ -137,8 +138,11 @@ type manualCase struct {
 	// A file row (owner, 2026-11-20: "nhập mà biết var hay click đó của sale nào thì t chọn mẹ cho t"): every column
 	// the partner sent (kept as the order's partner parameters), the HUB click found in it, and leave-unassigned when
 	// no sale could be found (the order waits in Gán Publisher).
-	Params     map[string]string `json:"-"`
-	ClickID    string            `json:"-"`
+	// The form too (owner, 2026-11-22: "Thêm case thủ công lại không có các trường var, clickid, subid … rồi các tham
+	// số"): the HUB click id and the partner's sub/var parameters; with no sale picked the sale is found from them the
+	// way the partner sync does (click id, member code in the project's sub, click time).
+	Params     map[string]string `json:"params"`
+	ClickID    string            `json:"click_id"`
 	Unassigned bool              `json:"-"`
 }
 
@@ -160,8 +164,10 @@ func (s *Server) addManualCase(ctx context.Context, tenant, actor uuid.UUID, bod
 	switch {
 	case order == "" || utf8.RuneCountInString(order) > 120:
 		return bad("nhập mã đơn (tối đa 120 ký tự)")
-	case body.Publisher == uuid.Nil && body.ClickID == "" && !body.Unassigned:
-		return bad("chọn sale của đơn")
+	case body.Publisher == uuid.Nil && strings.TrimSpace(body.ClickID) == "" && !body.Unassigned && len(body.Params) == 0:
+		return bad("chọn sale, hoặc nhập click id / tham số có mã thành viên")
+	case strings.TrimSpace(body.ClickID) != "" && !clickIDPattern.MatchString(strings.TrimSpace(body.ClickID)):
+		return bad("click id của HUB có dạng clk_…")
 	case body.SaleAmount < 0 || body.SaleAmount > 1_000_000_000_000 || (body.Payout != nil && (*body.Payout < 0 || *body.Payout > 1_000_000_000_000)):
 		return bad("số tiền không hợp lệ")
 	case note == "" || utf8.RuneCountInString(note) > 500:
@@ -206,6 +212,42 @@ func (s *Server) addManualCase(ctx context.Context, tenant, actor uuid.UUID, bod
 	if l := strings.TrimSpace(body.Level); l != "" {
 		params["_level"] = l
 	}
+	body.ClickID = clickIDPattern.FindString(strings.TrimSpace(body.ClickID))
+	if body.Publisher == uuid.Nil && body.ClickID == "" && !body.Unassigned {
+		var project uuid.UUID
+		_ = s.pool.QueryRow(ctx, `SELECT project_id FROM campaigns WHERE id = $1`, campID).Scan(&project)
+		codes, err := s.memberCodePublishers(ctx, tenant)
+		if err != nil {
+			return uuid.Nil, err
+		}
+		pub, click, _ := s.reportImportSale(ctx, tenant, campID, s.partnerSync(ctx, tenant, project), params, codes)
+		if pub == uuid.Nil && click == "" { // typed by hand: a member code in any of the parameters
+			keys := make([]string, 0, len(body.Params))
+			for k := range body.Params {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				if p, ok := codes[memberSubCode(body.Params[k])]; ok && strings.TrimSpace(body.Params[k]) != "" {
+					pub = p
+					break
+				}
+			}
+		}
+		if pub == uuid.Nil && click == "" {
+			return bad("không tìm ra sale từ click id / tham số — chọn sale")
+		}
+		body.Publisher, body.ClickID = pub, click
+	}
+	if body.ClickID != "" && body.Publisher != uuid.Nil {
+		var owner uuid.UUID
+		if err := s.pool.QueryRow(ctx, `SELECT publisher_id FROM clicks WHERE tenant_id = $1 AND campaign_id = $2 AND public_id = $3`, tenant, campID, body.ClickID).Scan(&owner); err != nil {
+			return bad("click id không thuộc chiến dịch này")
+		}
+		if owner != body.Publisher {
+			return bad("click id này là của sale khác")
+		}
+	}
 	params["manual"], params["manual_note"], params["manual_by"] = "1", note, actor.String()
 	params["sync_source"] = "manual"
 	if body.Source == "file" {
@@ -232,6 +274,8 @@ func (s *Server) addManualCase(ctx context.Context, tenant, actor uuid.UUID, bod
 	if err != nil {
 		msg := err.Error()
 		switch {
+		case strings.Contains(msg, "click"):
+			msg = "click id không thuộc chiến dịch này"
 		case strings.Contains(msg, "not accepting"):
 			msg = "chiến dịch đang tạm dừng hoặc đã kết thúc, không nhận đơn mới"
 		case strings.Contains(msg, "publisher"):
@@ -324,4 +368,67 @@ func (s *Server) reconcileConvItems(ctx context.Context, tenant uuid.UUID, whole
 		out = append(out, item)
 	}
 	return out
+}
+
+// GET /reconcile/conversions/params?campaign_code= — the partner parameters (sub / var / click id …) this campaign's
+// orders carry, for the Thêm case form, with the project's member-code and click-id subs first.
+func (s *Server) manualCaseParams(w http.ResponseWriter, r *http.Request) {
+	if !s.featureGate(w, r, "doi_soat") {
+		return
+	}
+	if !s.canManualCase(r) {
+		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "chỉ admin thêm case thủ công")
+		return
+	}
+	ctx, tenant := r.Context(), s.tenantOf(r)
+	var camp, project uuid.UUID
+	if err := s.pool.QueryRow(ctx, `SELECT id, project_id FROM campaigns WHERE tenant_id = $1 AND upper(slug) = upper($2)`, tenant, strings.TrimSpace(r.URL.Query().Get("campaign_code"))).Scan(&camp, &project); err != nil {
+		badRequest(w, r, "chọn chiến dịch")
+		return
+	}
+	cfg := s.partnerSync(ctx, tenant, project)
+	skip := map[string]bool{"manual": true, "manual_note": true, "manual_by": true, "sync_source": true}
+	for _, f := range s.leadFields(ctx, tenant) {
+		skip[f.Key] = true // typed in the report fields above
+	}
+	seen := map[string]bool{}
+	var keys []string
+	add := func(k string) {
+		if k = strings.TrimSpace(k); k != "" && !strings.HasPrefix(k, "_") && !skip[k] && !seen[k] && len(keys) < 40 {
+			seen[k] = true
+			keys = append(keys, k)
+		}
+	}
+	add(cfg.MemberSub)
+	add(cfg.ClickSub)
+	rows, err := s.pool.Query(ctx, `SELECT metadata FROM conversions WHERE tenant_id = $1 AND campaign_id = $2 ORDER BY created_at DESC LIMIT 300`, tenant, camp)
+	if err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	var rest []string
+	restSeen := map[string]bool{}
+	for rows.Next() {
+		var meta string
+		if rows.Scan(&meta) != nil {
+			continue
+		}
+		var m struct {
+			Params map[string]string `json:"params"`
+		}
+		if json.Unmarshal([]byte(meta), &m) == nil {
+			for k := range m.Params {
+				if !restSeen[k] {
+					restSeen[k] = true
+					rest = append(rest, k)
+				}
+			}
+		}
+	}
+	rows.Close()
+	sort.Strings(rest)
+	for _, k := range rest {
+		add(k)
+	}
+	platformhttp.WriteData(w, http.StatusOK, map[string]any{"keys": keys, "member_sub": cfg.MemberSub, "click_sub": cfg.ClickSub})
 }

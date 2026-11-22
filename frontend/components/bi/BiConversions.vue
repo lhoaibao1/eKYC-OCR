@@ -58,14 +58,36 @@ const detailFields = computed(() => (detail.value ? caseFields(detail.value, res
 // Thêm case thủ công
 const pubs = useQuery({ queryKey: ["/api/v1/tenant/reconcile/publishers"], queryFn: () => api<{ data: { id: string; name: string; code?: string }[] }>("/api/v1/tenant/reconcile/publishers"), enabled: computed(() => !!res.value?.can_create) })
 const adding = ref(false), busy = ref(false)
-const form = reactive({ campaign_code: "", order: "", publisher_id: "", sale_amount: "", advertiser_payout: "", approved_on: new Date().toISOString().slice(0, 10), note: "", lead: {} as Record<string, string> })
+const form = reactive({ campaign_code: "", order: "", publisher_id: "", click_id: "", sale_amount: "", advertiser_payout: "", approved_on: new Date().toISOString().slice(0, 10), note: "", lead: {} as Record<string, string>, params: {} as Record<string, string> })
+// The partner's sub / var / click parameters of the campaign (owner, 2026-11-22: "không có các trường var, clickid,
+// subid … rồi các tham số"); with no sale picked, the sale is found from them as the partner sync does.
+const paramInfo = ref<{ keys: string[]; member_sub: string; click_sub: string } | null>(null)
+const extraKeys = ref<string[]>([])
+const newKey = ref("")
+watch(() => form.campaign_code, async (code) => {
+  paramInfo.value = null
+  extraKeys.value = []
+  form.params = {}
+  if (!code) return
+  try {
+    paramInfo.value = (await api<{ data: { keys: string[]; member_sub: string; click_sub: string } }>(`/api/v1/tenant/reconcile/conversions/params?campaign_code=${encodeURIComponent(code)}`)).data
+  } catch { /* the form still works without the list */ }
+})
+const paramKeys = computed(() => [...(paramInfo.value?.keys ?? []), ...extraKeys.value])
+function addKey() {
+  const k = newKey.value.trim()
+  if (k && !paramKeys.value.includes(k)) extraKeys.value.push(k)
+  newKey.value = ""
+}
+const paramHint = (k: string) => (k === paramInfo.value?.member_sub ? " (mã thành viên)" : k === paramInfo.value?.click_sub ? " (click id)" : "")
+const hasSaleSource = computed(() => !!form.publisher_id || !!form.click_id.trim() || Object.values(form.params).some((v) => v?.trim()))
 const money = (v: string) => Number(v.replace(/[^\d]/g, "") || 0)
 async function addCase() {
   busy.value = true
   try {
     await api("/api/v1/tenant/reconcile/conversions", { method: "POST", body: { ...form, sale_amount: money(form.sale_amount), advertiser_payout: form.advertiser_payout.trim() ? money(form.advertiser_payout) : undefined } })
     toast({ tone: "success", title: `Đã thêm case ${form.order}` })
-    Object.assign(form, { order: "", sale_amount: "", advertiser_payout: "", note: "", lead: {} })
+    Object.assign(form, { order: "", publisher_id: "", click_id: "", sale_amount: "", advertiser_payout: "", note: "", lead: {}, params: {} })
     adding.value = false
     await Promise.all(["/api/v1/tenant/reconcile/conversions", "/api/v1/tenant/reconcile"].map((k) => client.invalidateQueries({ queryKey: [k] })))
   } catch (err) {
@@ -118,18 +140,26 @@ async function addCase() {
     <div v-if="adding" class="cv-dlg" role="dialog" aria-modal="true" aria-label="Thêm case thủ công">
         <form class="cv-dlg__card" @submit.prevent="addCase">
           <header><h3>Thêm case thủ công</h3><button type="button" class="cv-x" aria-label="Đóng" @click="adding = false"><X :size="16" /></button></header>
-          <p class="cv-sub">Đơn lost được thêm tay vào thẳng trạng thái đã duyệt, tính hoa hồng như đơn thường và ghi lại người thêm.</p>
+          <p class="cv-sub">Đơn lost được thêm tay vào thẳng trạng thái đã duyệt, tính hoa hồng như đơn thường và ghi lại người thêm. Không chọn sale thì hệ thống tìm sale theo click id, mã thành viên trong sub/var hoặc giờ click — như đơn về từ API.</p>
           <div class="frm">
             <label>Chiến dịch *<BiSelect v-model="form.campaign_code" label="Chiến dịch" placeholder="Chọn chiến dịch" :options="props.campaigns.map((c) => ({ value: c.code, label: `${c.code} — ${c.name}` }))" /></label>
             <label>Mã đơn *<input v-model="form.order" maxlength="120" required /></label>
-            <label>Sale *<BiSelect v-model="form.publisher_id" label="Sale" placeholder="Chọn sale" :options="(pubs.data.value?.data ?? []).map((p) => ({ value: p.id, label: p.code ? `${p.name} · ${p.code}` : p.name }))" /></label>
+            <label>Sale<BiSelect v-model="form.publisher_id" label="Sale" clearable placeholder="Tìm theo click id / tham số" :options="(pubs.data.value?.data ?? []).map((p) => ({ value: p.id, label: p.code ? `${p.name} · ${p.code}` : p.name }))" /></label>
             <label>Giải ngân (đ)<input v-model="form.sale_amount" v-money inputmode="numeric" placeholder="0" /></label>
             <label>Hoa hồng đối tác trả (đ)<input v-model="form.advertiser_payout" v-money inputmode="numeric" placeholder="Để trống: theo giá chiến dịch" /></label>
             <label>Ngày duyệt<input v-model="form.approved_on" type="date" /></label>
-            <label v-for="f in (res?.fields ?? []).slice(0, 6)" :key="f.key">{{ f.label }}<input v-model="form.lead[f.key]" maxlength="300" /></label>
+            <label>Click id (HUB)<input v-model="form.click_id" maxlength="40" placeholder="clk_…" /></label>
+            <label v-for="f in res?.fields ?? []" :key="f.key">{{ f.label }}<input v-model="form.lead[f.key]" maxlength="300" /></label>
+          </div>
+          <h4 class="cv-h">Tham số đối tác (sub / var / click…)</h4>
+          <div class="frm">
+            <label v-for="k in paramKeys" :key="k" class="is-code">{{ k }}{{ paramHint(k) }}<input v-model="form.params[k]" maxlength="500" /></label>
+            <label>Thêm tham số<span class="cv-add"><input v-model="newKey" maxlength="60" placeholder="Tên, VD: var5" @keydown.enter.prevent="addKey" /><button type="button" class="ghost-btn" :disabled="!newKey.trim()" @click="addKey">Thêm</button></span></label>
+          </div>
+          <div class="frm">
             <label class="wide">Lý do thêm thủ công *<input v-model="form.note" maxlength="500" required placeholder="VD: Đơn lost, đối tác xác nhận qua email ngày …" /></label>
           </div>
-          <footer><button type="submit" class="pay-btn" :disabled="busy || !form.campaign_code || !form.order.trim() || !form.publisher_id || !form.note.trim()">Thêm case</button><button type="button" class="ghost-btn" @click="adding = false">Hủy</button></footer>
+          <footer><button type="submit" class="pay-btn" :disabled="busy || !form.campaign_code || !form.order.trim() || !hasSaleSource || !form.note.trim()">Thêm case</button><button type="button" class="ghost-btn" @click="adding = false">Hủy</button></footer>
         </form>
       </div>
 
@@ -142,6 +172,9 @@ async function addCase() {
 .cv-dlg__card { width: min(720px, calc(100vw - 32px)); max-height: calc(100vh - 64px); overflow: auto; padding: 20px 24px 24px; border-radius: 2px; background: #fff; color: #252423; box-shadow: 0 25.6px 57.6px #00000038, 0 4.8px 14.4px #0000002e; }
 .cv-dlg__card header { display: flex; align-items: center; justify-content: space-between; }
 .cv-dlg__card h3 { margin: 0; font-size: 20px; font-weight: 600; color: #252423 !important; }
+.cv-h { margin: 16px 0 8px; font-size: 13px; font-weight: 600; color: #323130; }
+.cv-add { display: flex; gap: 6px; }
+.cv-add input { flex: 1; min-width: 0; }
 .cv-sub { margin: 6px 0 14px; font-size: 13px; color: #605E5C; }
 .cv-x { display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 2px; background: transparent; color: #605E5C; cursor: pointer; }
 .cv-dlg__card footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
