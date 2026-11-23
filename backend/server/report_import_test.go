@@ -205,4 +205,19 @@ func TestReportImport(t *testing.T) {
 	if _, err := manual(manualCase{Order: "M-4", Params: map[string]string{"var3": "nobody"}}); err == nil {
 		t.Fatal("M-4: no sale found must be refused")
 	}
+	// The partner's own click id (their sub1) names one click: the order gets that click and all its parameters.
+	click2 := uuid.New()
+	exec(`INSERT INTO clicks (id, public_id, tenant_id, tracking_link_id, publisher_id, campaign_id, project_id, destination, sub1, sub2, raw_query) VALUES ($1,'clk_9999222233334444555566667777bbbb',$2,$3,$4,$5,$6,'https://adv.example/r?aff_sub=clk_9999222233334444555566667777bbbb&aff_click_id=cf3f95d3dddcc749','cf3f95d3dddcc749','25557','sub1=cf3f95d3dddcc749&sub2=25557')`, click2, tenant, uuid.New(), b.pub, camp, project)
+	if got := s.campaignClicks(ctx, tenant, camp, "cf3f95d3dddcc749", 20); len(got) != 1 || got[0].public != "clk_9999222233334444555566667777bbbb" {
+		t.Fatalf("click lookup: %+v", got)
+	}
+	if id, err := manual(manualCase{Order: "M-5", Params: map[string]string{"sub1": "cf3f95d3dddcc749"}}); err != nil {
+		t.Fatalf("M-5: %v", err)
+	} else {
+		var sub2, aff string
+		_ = s.pool.QueryRow(ctx, `SELECT coalesce(metadata::jsonb#>>'{params,sub2}',''), coalesce(metadata::jsonb#>>'{params,aff_click_id}','') FROM conversions WHERE id=$1`, id).Scan(&sub2, &aff)
+		if p, c := owner(id); p == nil || *p != b.pub || c == nil || *c != click2 || sub2 != "25557" || aff != "cf3f95d3dddcc749" {
+			t.Fatalf("M-5 by the partner's sub1: %v %v %q %q", p, c, sub2, aff)
+		}
+	}
 }

@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -221,12 +223,23 @@ func (s *Server) addManualCase(ctx context.Context, tenant, actor uuid.UUID, bod
 			return uuid.Nil, err
 		}
 		pub, click, _ := s.reportImportSale(ctx, tenant, campID, s.partnerSync(ctx, tenant, project), params, codes)
-		if pub == uuid.Nil && click == "" { // typed by hand: a member code in any of the parameters
-			keys := make([]string, 0, len(body.Params))
-			for k := range body.Params {
-				keys = append(keys, k)
+		keys := make([]string, 0, len(body.Params))
+		for k := range body.Params {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		if pub == uuid.Nil && click == "" { // a value the click was made with (its sub1 …, a parameter sent to the advertiser), when only one click has it
+			for _, k := range keys {
+				if utf8.RuneCountInString(strings.TrimSpace(body.Params[k])) < 8 {
+					continue // too short to name one click
+				}
+				if found := s.campaignClicks(ctx, tenant, campID, body.Params[k], 2); len(found) == 1 {
+					pub, click = found[0].pub, found[0].public
+					break
+				}
 			}
-			sort.Strings(keys)
+		}
+		if pub == uuid.Nil && click == "" { // typed by hand: a member code in any of the parameters
 			for _, k := range keys {
 				if p, ok := codes[memberSubCode(body.Params[k])]; ok && strings.TrimSpace(body.Params[k]) != "" {
 					pub = p
@@ -246,6 +259,13 @@ func (s *Server) addManualCase(ctx context.Context, tenant, actor uuid.UUID, bod
 		}
 		if owner != body.Publisher {
 			return bad("click id này là của sale khác")
+		}
+	}
+	if body.ClickID != "" { // the click's own parameters go on the order too (owner, 2026-11-22: "tham số gốc 1 đống ntn mà nhập thủ công méo có")
+		for k, v := range s.clickParams(ctx, tenant, body.ClickID) {
+			if _, typed := params[k]; !typed {
+				params[k] = v
+			}
 		}
 	}
 	params["manual"], params["manual_note"], params["manual_by"] = "1", note, actor.String()
@@ -399,6 +419,10 @@ func (s *Server) manualCaseParams(w http.ResponseWriter, r *http.Request) {
 			keys = append(keys, k)
 		}
 	}
+	// SUB1, SUB2, SUB3 always (owner, 2026-11-22: "SUB1,2,3 mới đúng"), then the project's member and click subs.
+	add("sub1")
+	add("sub2")
+	add("sub3")
 	add(cfg.MemberSub)
 	add(cfg.ClickSub)
 	rows, err := s.pool.Query(ctx, `SELECT metadata FROM conversions WHERE tenant_id = $1 AND campaign_id = $2 ORDER BY created_at DESC LIMIT 300`, tenant, camp)
@@ -431,4 +455,106 @@ func (s *Server) manualCaseParams(w http.ResponseWriter, r *http.Request) {
 		add(k)
 	}
 	platformhttp.WriteData(w, http.StatusOK, map[string]any{"keys": keys, "member_sub": cfg.MemberSub, "click_sub": cfg.ClickSub})
+}
+
+type campaignClick struct {
+	at                                       time.Time
+	public, publisher, linkCode, raw, ip, ua string
+	dest, order                              string
+	subs                                     [5]string
+	pub                                      uuid.UUID
+}
+
+// campaignClicks: the clicks of a campaign that carry v — its click id, one of its subs, or v anywhere in what the
+// click arrived with or in the link the customer was sent to (where the advertiser's own ids such as aff_click_id are).
+func (s *Server) campaignClicks(ctx context.Context, tenant, campaign uuid.UUID, v string, limit int) []campaignClick {
+	v = strings.TrimSpace(v)
+	if utf8.RuneCountInString(v) < 4 {
+		return nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT c.occurred_at, c.public_id, c.publisher_id, coalesce(p.name, ''), c.tracking_link_id, c.raw_query, c.ip, c.user_agent, c.destination,
+  c.sub1, c.sub2, c.sub3, c.sub4, c.sub5,
+  coalesce((SELECT x.external_order_id FROM conversions x WHERE x.tenant_id = c.tenant_id AND x.click_id = c.id ORDER BY x.created_at LIMIT 1), '')
+FROM clicks c LEFT JOIN publishers p ON p.id = c.publisher_id
+WHERE c.tenant_id = $1 AND c.campaign_id = $2 AND c.publisher_id IS NOT NULL
+  AND (c.public_id = $3 OR $3 IN (c.sub1, c.sub2, c.sub3, c.sub4, c.sub5) OR strpos(c.raw_query, $3) > 0 OR strpos(c.destination, $3) > 0)
+ORDER BY c.occurred_at DESC LIMIT $4`, tenant, campaign, v, limit)
+	if err != nil {
+		s.log.Warn("campaign clicks", "err", err)
+		return nil
+	}
+	defer rows.Close()
+	links, _ := s.lite.trackingLinks(ctx, tenant)
+	codes := map[uuid.UUID]string{}
+	for _, l := range links {
+		codes[l.ID] = l.Code
+	}
+	var out []campaignClick
+	for rows.Next() {
+		var c campaignClick
+		var link uuid.UUID
+		if rows.Scan(&c.at, &c.public, &c.pub, &c.publisher, &link, &c.raw, &c.ip, &c.ua, &c.dest, &c.subs[0], &c.subs[1], &c.subs[2], &c.subs[3], &c.subs[4], &c.order) == nil {
+			c.linkCode = codes[link]
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// clickParams: what a click came with (sub1 … and every parameter of its link) and the parameters HUB sent on to the
+// advertiser, as an order's partner parameters.
+func (s *Server) clickParams(ctx context.Context, tenant uuid.UUID, public string) map[string]string {
+	var raw, dest string
+	var subs [5]string
+	if s.pool.QueryRow(ctx, `SELECT raw_query, destination, sub1, sub2, sub3, sub4, sub5 FROM clicks WHERE tenant_id = $1 AND public_id = $2`, tenant, public).
+		Scan(&raw, &dest, &subs[0], &subs[1], &subs[2], &subs[3], &subs[4]) != nil {
+		return nil
+	}
+	out := map[string]string{}
+	put := func(q url.Values) {
+		for k, vs := range q {
+			if k = strings.TrimSpace(k); k != "" && !strings.HasPrefix(k, "_") && len(vs) > 0 && strings.TrimSpace(vs[0]) != "" && utf8.RuneCountInString(vs[0]) <= 500 {
+				if _, ok := out[k]; !ok {
+					out[k] = strings.TrimSpace(vs[0])
+				}
+			}
+		}
+	}
+	for i, v := range subs {
+		if v != "" {
+			out[fmt.Sprintf("sub%d", i+1)] = v
+		}
+	}
+	if q, err := url.ParseQuery(raw); err == nil {
+		put(q)
+	}
+	if u, err := url.Parse(dest); err == nil {
+		put(u.Query())
+	}
+	return out
+}
+
+// GET /reconcile/conversions/clicks?campaign_code=&q= — Thêm case thủ công → Tìm click: the campaign's clicks that
+// carry what the partner reported (click id, sub1 …, the advertiser's own id), to tie the order to its click.
+func (s *Server) manualCaseClicks(w http.ResponseWriter, r *http.Request) {
+	if !s.featureGate(w, r, "doi_soat") {
+		return
+	}
+	if !s.canManualCase(r) {
+		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "chỉ admin thêm case thủ công")
+		return
+	}
+	ctx, tenant := r.Context(), s.tenantOf(r)
+	var camp uuid.UUID
+	if err := s.pool.QueryRow(ctx, `SELECT id FROM campaigns WHERE tenant_id = $1 AND upper(slug) = upper($2)`, tenant, strings.TrimSpace(r.URL.Query().Get("campaign_code"))).Scan(&camp); err != nil {
+		badRequest(w, r, "chọn chiến dịch")
+		return
+	}
+	items := []map[string]any{}
+	for _, c := range s.campaignClicks(ctx, tenant, camp, r.URL.Query().Get("q"), 20) {
+		items = append(items, map[string]any{"at": c.at, "click_id": c.public, "publisher_id": c.pub, "publisher": c.publisher, "link_code": c.linkCode,
+			"raw_query": c.raw, "destination": c.dest, "ip": c.ip, "device": deviceOf(c.ua), "order": strings.TrimPrefix(c.order, "at:"),
+			"params": s.clickParams(ctx, tenant, c.public)})
+	}
+	platformhttp.WriteData(w, http.StatusOK, items)
 }
