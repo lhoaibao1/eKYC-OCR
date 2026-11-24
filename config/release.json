@@ -1,11 +1,18 @@
 {
   "desktop": {
-    "version": "2.1.41",
-    "date": "2026-11-20",
+    "version": "2.1.42",
+    "date": "2026-11-24",
     "notes": [
-      "Cải thiện quản lý chiến dịch"
+      "Đơn thêm thủ công được báo cho đối tác là đơn mới"
     ],
     "history": [
+      {
+        "version": "2.1.41",
+        "date": "2026-11-20",
+        "notes": [
+          "Cải thiện quản lý chiến dịch"
+        ]
+      },
       {
         "version": "2.1.40",
         "date": "2026-11-19",
@@ -231,17 +238,6 @@
           "Đổi Khoán / Chia hoa hồng: case Đã giải ngân cũng được tính lại theo mức mới",
           "Đổi hoa hồng thì đội tài chính nhận Thông báo trong Đối soát",
           "Banner khuyến mãi: up được ảnh GIF"
-        ]
-      },
-      {
-        "version": "2.1.11",
-        "date": "2026-11-01",
-        "notes": [
-          "Khoán hoa hồng làm lại giao diện, khoán hàng loạt nhiều người",
-          "Chia hoa hồng: AM/TL chia theo 2 kỳ (kỳ 1 tuần, kỳ 2 T+1), chia hàng loạt",
-          "Hoa hồng chi theo Lịch chi đặt trong Đối soát; phần T+1 hiện 'Chờ chốt đối soát tháng'",
-          "Ngày cập nhật của đơn = ngày lên đơn, chỉ đổi khi đơn thật sự thay đổi",
-          "Thông báo của Đối soát không còn hiện trong HUB"
         ]
       }
     ]

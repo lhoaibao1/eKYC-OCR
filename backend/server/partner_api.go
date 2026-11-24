@@ -208,12 +208,13 @@ type partnerOrder struct {
 	UpdatedAt    string `json:"updated_at"`
 	created      time.Time
 	updated      time.Time
+	manual       bool // Thêm case thủ công: its created_at may be set back to the approval day
 }
 
 const partnerOrderSQL = `SELECT c.id, c.external_order_id, c.status, c.sale_amount, c.publisher_commission, ca.id, ca.slug, ca.name,
   coalesce(k.public_id, ''), coalesce(k.sub1, ''), coalesce(k.sub2, ''), coalesce(k.sub3, ''), coalesce(k.sub4, ''), coalesce(k.sub5, ''),
   coalesce(k.utm_source, ''), coalesce(k.utm_medium, ''), coalesce(k.utm_campaign, ''), coalesce(k.utm_content, ''), coalesce(k.utm_term, ''),
-  c.publisher_id, c.created_at, c.updated_at
+  c.publisher_id, c.created_at, c.updated_at, strpos(c.metadata, '"manual":"1"') > 0
 FROM conversions c JOIN campaigns ca ON ca.id = c.campaign_id LEFT JOIN clicks k ON k.id = c.click_id
 WHERE c.tenant_id = $1 AND c.publisher_id IS NOT NULL AND ($2 OR c.publisher_id = ANY($3))`
 
@@ -242,7 +243,7 @@ func (s *Server) scanPartnerOrders(ctx context.Context, tenant uuid.UUID, rows i
 		var id, camp uuid.UUID
 		var pub pgtype.UUID
 		if err := rows.Scan(&id, &o.OrderID, &o.Status, &o.SaleAmount, &o.Commission, &camp, &o.CampaignCode, &o.CampaignName,
-			&o.ClickID, &o.Sub1, &o.Sub2, &o.Sub3, &o.Sub4, &o.Sub5, &o.UtmSource, &o.UtmMedium, &o.UtmCampaign, &o.UtmContent, &o.UtmTerm, &pub, &o.created, &o.updated); err != nil {
+			&o.ClickID, &o.Sub1, &o.Sub2, &o.Sub3, &o.Sub4, &o.Sub5, &o.UtmSource, &o.UtmMedium, &o.UtmCampaign, &o.UtmContent, &o.UtmTerm, &pub, &o.created, &o.updated, &o.manual); err != nil {
 			return nil, err
 		}
 		o.ConversionID, o.CampaignID = id.String(), camp.String()
@@ -648,7 +649,9 @@ func (s *Server) queuePartnerPostbacks(ctx context.Context) {
 				first = n == 1
 			}
 			event := "status"
-			if first && o.updated.Sub(o.created) < 24*time.Hour {
+			// A case added by hand is new when first seen even if dated back (owner, 2026-11-24: "đơn thủ công t up lên
+			// tại sao bắn postback lỗi" — its approval day made it look old, so the Partner got a status change only).
+			if first && (o.updated.Sub(o.created) < 24*time.Hour || o.manual) {
 				event = "new"
 			}
 			if (len(h.Statuses) > 0 && !inList(h.Statuses, o.Status)) || (len(h.Campaigns) > 0 && !inList(h.Campaigns, o.CampaignID)) {
