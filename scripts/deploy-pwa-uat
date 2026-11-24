@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Phone PWA on HUB UAT (owner, 2026-11-24: "t có 1 cái repo là PWA trên git … m đưa nó về pwa"): builds the Expo web
+# app in /opt/3rdvn-pwa/src (repo lhoaibao1/3RDHub-Vietnam---PWA, local branch hub-gates) and serves it on :3423
+# (3rdvn-pwa-uat.service, scripts/pwa-serve.mjs). nginx sends phones on uat-app.3rdvn.io.vn there; computers keep the
+# HUB web (:3421). Build + switch + health check as one unit; a failed check puts the previous build back.
+#   scripts/deploy-pwa-uat
+set -euo pipefail
+SRC=/opt/3rdvn-pwa/src
+D=/opt/3rdvn-uat/pwa
+HUB=$(cd "$(dirname "$0")/.." && pwd)
+cd "$SRC"
+SHA=$(git rev-parse HEAD)
+echo "== build PWA ${SHA:0:8} ($(git rev-parse --abbrev-ref HEAD))"
+[ -d node_modules ] || "$HUB/scripts/heavy" npm ci --no-audit --no-fund --ignore-scripts
+"$HUB/scripts/heavy" npx tsc --noEmit
+EXPO_NO_TELEMETRY=1 EXPO_PUBLIC_BUILD_SHA="$SHA" EXPO_PUBLIC_BUILD_AT="$(date -u +%FT%TZ)" "$HUB/scripts/heavy" npm run build:pwa
+[ -f dist-pwa/index.html ] || { echo "LỖI: build không ra dist-pwa/index.html"; exit 1; }
+
+mkdir -p "$D"
+rm -rf "$D/web.new" && cp -a dist-pwa "$D/web.new"
+cp "$HUB/scripts/pwa-serve.mjs" "$D/serve.mjs"
+[ -d "$D/web" ] && rm -rf "$D/web.prev" && mv "$D/web" "$D/web.prev"
+mv "$D/web.new" "$D/web"
+echo "$SHA" > "$D/.version"
+systemctl restart 3rdvn-pwa-uat.service
+ok=0
+for _ in $(seq 1 20); do
+  if [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3423/healthz)" = 200 ] && curl -s http://127.0.0.1:3423/ | grep -q '<div id="root"'; then ok=1; break; fi
+  sleep 1
+done
+if [ "$ok" != 1 ]; then
+  echo "LỖI: PWA UAT không trả lời — đặt lại bản trước"
+  if [ -d "$D/web.prev" ]; then rm -rf "$D/web" && mv "$D/web.prev" "$D/web" && systemctl restart 3rdvn-pwa-uat.service; fi
+  exit 1
+fi
+echo "PWA UAT now runs ${SHA:0:8} on :3423 — phones on https://uat-app.3rdvn.io.vn"

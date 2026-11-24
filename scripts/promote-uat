@@ -16,8 +16,12 @@ TARGETS=$(python3 -c "import json;print(' '.join(json.load(open('$NOTES'))['targ
 echo "$(date '+%F %T') áp dụng bản dựng ${BUILD:0:8} cho Prod — $VERSION (bởi ${HUB_BY:-?})"
 # Desktop and PWA are separate web builds (owner, 2026-10-26): desktop = frontend/.output (:3420), phones =
 # /opt/3rdvn-prod-mobile/web (:3422). The API is shared and goes with either.
-slot() { [ "$1" = desktop ] && echo "$REPO/frontend/.output" || echo "/opt/3rdvn-prod-mobile/web"; }
-unit() { [ "$1" = desktop ] && echo 3rdvn-hub-nuxt.service || echo 3rdvn-hub-nuxt-mobile.service; }
+# Since 2026-11-24 the phones' build is the new PWA (repo 3RDHub-Vietnam---PWA, owner: "đưa nó về pwa"): UAT's
+# /opt/3rdvn-uat/pwa/web (scripts/deploy-pwa-uat) → /opt/3rdvn-prod-mobile/pwa/web, served by 3rdvn-pwa-prod.service
+# (scripts/pwa-serve.mjs). The old Nuxt phone build (/opt/3rdvn-prod-mobile/web, 3rdvn-hub-nuxt-mobile) is kept, off.
+slot() { [ "$1" = desktop ] && echo "$REPO/frontend/.output" || echo "/opt/3rdvn-prod-mobile/pwa/web"; }
+src() { [ "$1" = desktop ] && echo "$UAT_WEB" || echo "$UAT/pwa/web"; }
+unit() { [ "$1" = desktop ] && echo 3rdvn-hub-nuxt.service || echo 3rdvn-pwa-prod.service; }
 port() { [ "$1" = desktop ] && echo 3420 || echo 3422; }
 healthy() {
   for _ in $(seq 1 40); do
@@ -32,12 +36,13 @@ healthy() {
 echo "- giữ bản Prod hiện tại để quay lại nếu lỗi"
 rm -rf "$BACK" && mkdir -p "$BACK"
 cp "$REPO/bin/api" "$BACK/api"
-for t in $TARGETS; do rsync -a --delete "$(slot $t)/" "$BACK/web-$t/"; done
+for t in $TARGETS; do mkdir -p "$(slot $t)" && rsync -a --delete "$(slot $t)/" "$BACK/web-$t/"; done
 echo "- chép bản dựng UAT sang Prod ($TARGETS)"
 mkdir -p /var/www/hub-nuxt-assets/_nuxt
 cp -r "$UAT_WEB/public/_nuxt/." /var/www/hub-nuxt-assets/_nuxt/
 chmod -R a+rX /var/www/hub-nuxt-assets
-for t in $TARGETS; do rsync -a --delete "$UAT_WEB/" "$(slot $t)/"; done
+for t in $TARGETS; do mkdir -p "$(slot $t)" && rsync -a --delete "$(src $t)/" "$(slot $t)/"; done
+case " $TARGETS " in *" mobile "*) cp "$UAT/pwa/serve.mjs" /opt/3rdvn-prod-mobile/pwa/serve.mjs ;; esac
 RESTART=""
 for t in $TARGETS; do RESTART="$RESTART $(unit $t)"; done
 if ! cmp -s "$UAT/bin/api" "$REPO/bin/api"; then
