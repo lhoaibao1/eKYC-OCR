@@ -3,10 +3,12 @@ import { useQuery } from "@tanstack/vue-query"
 import { Search } from "lucide-vue-next"
 import { api } from "~/lib/api/client"
 import BiPager from "~/components/bi/BiPager.vue"
+import BiSelect from "~/components/bi/BiSelect.vue"
 
 // Nhật ký (owner, 2026-11-18: "trong Bi thêm tính năng check log như vậy đi chứ mỗi lần hỏi là k biết gì luôn và lịch
 // sử truyền log postback"). GET /api/v1/tenant/reconcile/logs — what each click arrived with, postbacks sent to
 // Partners and postbacks received from partners. Admin of the whole unit only (raw bodies can hold customer data).
+const props = defineProps<{ campaigns: { code: string; name: string }[] }>()
 type Kind = "clicks" | "out" | "in"
 type Row = Record<string, unknown>
 const TABS: [Kind, string, string][] = [
@@ -19,12 +21,18 @@ const typed = ref("")
 const q = ref("")
 const from = ref("")
 const to = ref("")
+// Chiến dịch / Thành viên (owner, 2026-11-24: "nhật ký … k có bộ lọc? Rồi tìm chiến dịch kiểu gì, publisher kiểu gì")
+const campaign = ref("")
+const publisher = ref("")
+const pubs = useQuery({ queryKey: ["/api/v1/tenant/reconcile/publishers"], queryFn: () => api<{ data: { id: string; name: string; code?: string }[] }>("/api/v1/tenant/reconcile/publishers") })
+const campOptions = computed(() => props.campaigns.map((c) => ({ value: c.code, label: `${c.code} — ${c.name}` })))
+const pubOptions = computed(() => (pubs.data.value?.data ?? []).map((p) => ({ value: p.id, label: p.code ? `${p.name} · ${p.code}` : p.name })))
 const page = ref(1)
 const size = ref(50)
 const open = ref<number | null>(null)
-watch([kind, q, from, to, size], () => { page.value = 1; open.value = null })
+watch([kind, q, from, to, size, campaign, publisher], () => { page.value = 1; open.value = null })
 watch(page, () => { open.value = null })
-const path = computed(() => `/api/v1/tenant/reconcile/logs?${new URLSearchParams({ kind: kind.value, q: q.value, from: from.value, to: to.value, page: String(page.value), size: String(size.value) })}`)
+const path = computed(() => `/api/v1/tenant/reconcile/logs?${new URLSearchParams({ kind: kind.value, q: q.value, from: from.value, to: to.value, campaign: campaign.value, publisher: kind.value === "in" ? "" : publisher.value, page: String(page.value), size: String(size.value) })}`)
 const res = useQuery({ queryKey: [path], queryFn: () => api<{ data: { items: Row[]; total: number } }>(path.value) })
 const items = computed(() => res.data.value?.data.items ?? [])
 const total = computed(() => res.data.value?.data.total ?? 0)
@@ -53,10 +61,12 @@ function search() { q.value = typed.value.trim() }
         <label class="lg__q"><span>Tìm</span>
           <span class="lg__box"><Search :size="16" /><input v-model="typed" maxlength="200" :placeholder="TABS.find((t) => t[0] === kind)?.[2]" aria-label="Tìm trong nhật ký" /></span>
         </label>
+        <label class="lg__sel"><span>Chiến dịch</span><BiSelect v-model="campaign" label="Chiến dịch" clearable placeholder="Mọi chiến dịch" :options="campOptions" /></label>
+        <label v-if="kind !== 'in'" class="lg__sel"><span>Thành viên</span><BiSelect v-model="publisher" label="Thành viên" clearable placeholder="Mọi thành viên" :options="pubOptions" /></label>
         <label><span>Từ ngày</span><input v-model="from" type="date" class="lg__date" /></label>
         <label><span>Đến ngày</span><input v-model="to" type="date" class="lg__date" /></label>
         <button type="submit" class="pay-btn">Tìm</button>
-        <button v-if="q || from || to" type="button" class="ghost-btn" @click="typed = ''; q = ''; from = ''; to = ''">Xóa</button>
+        <button v-if="q || from || to || campaign || publisher" type="button" class="ghost-btn" @click="typed = ''; q = ''; from = ''; to = ''; campaign = ''; publisher = ''">Xóa</button>
       </form>
       <p class="lg__hint">
         <template v-if="kind === 'clicks'">Mỗi lượt bấm link: đối tác gửi kèm gì (tham số gốc), HUB lưu thành sub / UTM nào, chuyển khách tới đâu, có ra đơn không. Tham số gốc chỉ có từ ngày 18/11/2026.</template>
@@ -153,6 +163,7 @@ function search() { q.value = typed.value.trim() }
 .lg__form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; padding: 14px 16px 4px; }
 .lg__form label { display: grid; gap: 4px; }
 .lg__form label > span:first-child { font-size: 12px; color: #605E5C; }
+.lg__sel { width: 240px; }
 .lg__q { flex: 1; min-width: 240px; max-width: 520px; }
 .lg__box { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border: 1px solid #8A8886; border-radius: 2px; background: #fff; color: #605E5C; }
 .lg__box:focus-within { border-color: #118DFF; box-shadow: 0 0 0 1px #118DFF; }

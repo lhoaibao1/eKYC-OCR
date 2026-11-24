@@ -74,7 +74,10 @@ func TestReconcileLogs(t *testing.T) {
 	s.ensureClickLinkKey(ctx)
 	click := uuid.New()
 	exec(`INSERT INTO clicks (id, public_id, tenant_id, tracking_link_id, publisher_id, campaign_id, project_id, destination, sub1, sub2, raw_query) VALUES ($1,'clk_log1',$2,$3,$4,$5,$6,'https://example.test/x','818a6d','57316','s1=818a6d&s2=57316')`, click, tenant, uuid.New(), member.pub, camp, project)
-	exec(`INSERT INTO conversions(tenant_id,campaign_id,project_id,publisher_id,click_id,external_order_id,status,sale_amount,advertiser_payout,publisher_commission,network_revenue) VALUES($1,$2,$3,$4,$5,'at:LOG-1','approved',1000,100,40,60)`, tenant, camp, project, member.pub, click)
+	var convID uuid.UUID
+	if err := s.pool.QueryRow(ctx, `INSERT INTO conversions(tenant_id,campaign_id,project_id,publisher_id,click_id,external_order_id,status,sale_amount,advertiser_payout,publisher_commission,network_revenue) VALUES($1,$2,$3,$4,$5,'at:LOG-1','approved',1000,100,40,60) RETURNING id`, tenant, camp, project, member.pub, click).Scan(&convID); err != nil {
+		t.Fatal(err)
+	}
 	exec(`INSERT INTO postback_events(tenant_id,campaign_id,raw_body,normalized,result,error) VALUES($1,$2,'click_id=clk_log1&external_order_id=LOG-1','{}','accepted','')`, tenant, camp)
 	if err := s.lite.ensurePartnerAPI(ctx); err != nil {
 		t.Fatal(err)
@@ -84,7 +87,7 @@ func TestReconcileLogs(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := s.lite.db.Exec(`INSERT INTO partner_delivery (hook_id, conversion_id, order_id, status, event, url, attempts, http_status, response, error, next_at, sent_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		hook, uuid.NewString(), "LOG-1", "approved", "new", "https://example.test/pb?click_id=818a6d", 1, 200, `{"status":"error"}`, "đối tác báo lỗi", now+60, 0, now); err != nil {
+		hook, convID.String(), "LOG-1", "approved", "new", "https://example.test/pb?click_id=818a6d", 1, 200, `{"status":"error"}`, "đối tác báo lỗi", now+60, 0, now); err != nil {
 		t.Fatal(err)
 	}
 	get := func(p person, query string) (int, map[string]any) {
@@ -120,5 +123,20 @@ func TestReconcileLogs(t *testing.T) {
 	}
 	if _, d := get(admin, "kind=clicks&q=nothing-like-this"); d["total"] != float64(0) {
 		t.Fatalf("no match: %v", d)
+	}
+	// Chiến dịch / Thành viên filters (owner, 2026-11-24).
+	code := "LOGCAMP-" + camp.String()[:6]
+	for _, k := range []string{"clicks", "out", "in"} {
+		if _, d := get(admin, "kind="+k+"&campaign="+code); d["total"] == float64(0) {
+			t.Fatalf("%s by campaign: %v", k, d)
+		}
+	}
+	for _, k := range []string{"clicks", "out"} {
+		if _, d := get(admin, "kind="+k+"&publisher="+member.pub.String()); d["total"] == float64(0) {
+			t.Fatalf("%s by member: %v", k, d)
+		}
+		if _, d := get(admin, "kind="+k+"&publisher="+uuid.NewString()); d["total"] != float64(0) {
+			t.Fatalf("%s by another member: %v", k, d)
+		}
 	}
 }

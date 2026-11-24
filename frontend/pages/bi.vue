@@ -617,7 +617,7 @@ async function removePayment(p: Payment) {
           <BiOrders v-else-if="page === 'lenh-chi'" />
           <BiSettings v-else-if="page === 'cai-dat'" :can-appearance="canSettings" :can-orders="canManage && canSettings" />
           <BiSearch v-else-if="page === 'tim-kiem'" />
-          <BiLogs v-else-if="page === 'nhat-ky'" />
+          <BiLogs v-else-if="page === 'nhat-ky'" :campaigns="(data?.campaigns ?? []).map((x) => ({ code: x.code, name: x.name }))" />
           <BiReportImport v-else-if="page === 'nhap-bao-cao'" :campaigns="(data?.campaigns ?? []).map((x) => ({ code: x.code, name: x.name }))" />
           <BiConversions v-else-if="page === 'conversion'" :campaigns="(data?.campaigns ?? []).map((x) => ({ code: x.code, name: x.name }))" />
           <BiPayoutPlans v-else-if="page === 'lich-chi'" />
