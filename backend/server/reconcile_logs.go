@@ -23,7 +23,7 @@ import (
 
 const reconcileLogPageMax = 200
 
-// GET /reconcile/logs?kind=clicks|out|in&q=&from=YYYY-MM-DD&to=YYYY-MM-DD&campaign=CODE&publisher=ID&page=&size=
+// GET /reconcile/logs?kind=clicks|out|in&q=&from=YYYY-MM-DD[THH:MM]&to=YYYY-MM-DD[THH:MM]&campaign=CODE&publisher=ID&page=&size=
 // campaign / publisher (owner, 2026-11-24: "nhật ký … k có bộ lọc? Rồi tìm chiến dịch kiểu gì, publisher kiểu gì").
 func (s *Server) reconcileLogs(w http.ResponseWriter, r *http.Request) {
 	if !s.featureGate(w, r, "doi_soat") {
@@ -41,10 +41,16 @@ func (s *Server) reconcileLogs(w http.ResponseWriter, r *http.Request) {
 		size = 50
 	}
 	var from, to *time.Time
-	if t, err := time.ParseInLocation("2006-01-02", q.Get("from"), vnZone); err == nil {
+	// A day, or a day and a time (owner, 2026-11-24: "Thiếu khung giờ"): "to" takes in its whole day / whole minute.
+	if t, err := time.ParseInLocation("2006-01-02T15:04", q.Get("from"), vnZone); err == nil {
+		from = &t
+	} else if t, err := time.ParseInLocation("2006-01-02", q.Get("from"), vnZone); err == nil {
 		from = &t
 	}
-	if t, err := time.ParseInLocation("2006-01-02", q.Get("to"), vnZone); err == nil {
+	if t, err := time.ParseInLocation("2006-01-02T15:04", q.Get("to"), vnZone); err == nil {
+		end := t.Add(time.Minute)
+		to = &end
+	} else if t, err := time.ParseInLocation("2006-01-02", q.Get("to"), vnZone); err == nil {
 		end := t.AddDate(0, 0, 1)
 		to = &end
 	}

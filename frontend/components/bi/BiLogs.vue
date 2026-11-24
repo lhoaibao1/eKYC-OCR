@@ -21,6 +21,11 @@ const typed = ref("")
 const q = ref("")
 const from = ref("")
 const to = ref("")
+// Khung giờ (owner, 2026-11-24: "Thiếu khung giờ"): a time on either end; a time with no day means today.
+const fromTime = ref("")
+const toTime = ref("")
+const today = () => new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10)
+const at = (d: string, t: string) => (t ? `${d || today()}T${t}` : d)
 // Chiến dịch / Thành viên (owner, 2026-11-24: "nhật ký … k có bộ lọc? Rồi tìm chiến dịch kiểu gì, publisher kiểu gì")
 const campaign = ref("")
 const publisher = ref("")
@@ -30,9 +35,9 @@ const pubOptions = computed(() => (pubs.data.value?.data ?? []).map((p) => ({ va
 const page = ref(1)
 const size = ref(50)
 const open = ref<number | null>(null)
-watch([kind, q, from, to, size, campaign, publisher], () => { page.value = 1; open.value = null })
+watch([kind, q, from, to, fromTime, toTime, size, campaign, publisher], () => { page.value = 1; open.value = null })
 watch(page, () => { open.value = null })
-const path = computed(() => `/api/v1/tenant/reconcile/logs?${new URLSearchParams({ kind: kind.value, q: q.value, from: from.value, to: to.value, campaign: campaign.value, publisher: kind.value === "in" ? "" : publisher.value, page: String(page.value), size: String(size.value) })}`)
+const path = computed(() => `/api/v1/tenant/reconcile/logs?${new URLSearchParams({ kind: kind.value, q: q.value, from: at(from.value, fromTime.value), to: at(to.value, toTime.value), campaign: campaign.value, publisher: kind.value === "in" ? "" : publisher.value, page: String(page.value), size: String(size.value) })}`)
 const res = useQuery({ queryKey: [path], queryFn: () => api<{ data: { items: Row[]; total: number } }>(path.value) })
 const items = computed(() => res.data.value?.data.items ?? [])
 const total = computed(() => res.data.value?.data.total ?? 0)
@@ -63,10 +68,10 @@ function search() { q.value = typed.value.trim() }
         </label>
         <label class="lg__sel"><span>Chiến dịch</span><BiSelect v-model="campaign" label="Chiến dịch" clearable placeholder="Mọi chiến dịch" :options="campOptions" /></label>
         <label v-if="kind !== 'in'" class="lg__sel"><span>Thành viên</span><BiSelect v-model="publisher" label="Thành viên" clearable placeholder="Mọi thành viên" :options="pubOptions" /></label>
-        <label><span>Từ ngày</span><input v-model="from" type="date" class="lg__date" /></label>
-        <label><span>Đến ngày</span><input v-model="to" type="date" class="lg__date" /></label>
+        <label><span>Từ (ngày, giờ)</span><span class="lg__when"><input v-model="from" type="date" class="lg__date" aria-label="Từ ngày" /><input v-model="fromTime" type="time" class="lg__date" aria-label="Từ giờ" /></span></label>
+        <label><span>Đến (ngày, giờ)</span><span class="lg__when"><input v-model="to" type="date" class="lg__date" aria-label="Đến ngày" /><input v-model="toTime" type="time" class="lg__date" aria-label="Đến giờ" /></span></label>
         <button type="submit" class="pay-btn">Tìm</button>
-        <button v-if="q || from || to || campaign || publisher" type="button" class="ghost-btn" @click="typed = ''; q = ''; from = ''; to = ''; campaign = ''; publisher = ''">Xóa</button>
+        <button v-if="q || from || to || fromTime || toTime || campaign || publisher" type="button" class="ghost-btn" @click="typed = ''; q = ''; from = ''; to = ''; fromTime = ''; toTime = ''; campaign = ''; publisher = ''">Xóa</button>
       </form>
       <p class="lg__hint">
         <template v-if="kind === 'clicks'">Mỗi lượt bấm link: đối tác gửi kèm gì (tham số gốc), HUB lưu thành sub / UTM nào, chuyển khách tới đâu, có ra đơn không. Tham số gốc chỉ có từ ngày 18/11/2026.</template>
@@ -168,6 +173,7 @@ function search() { q.value = typed.value.trim() }
 .lg__box { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border: 1px solid #8A8886; border-radius: 2px; background: #fff; color: #605E5C; }
 .lg__box:focus-within { border-color: #118DFF; box-shadow: 0 0 0 1px #118DFF; }
 .lg__box input { flex: 1; min-width: 0; height: 100%; border: 0 !important; outline: 0; background: transparent; font: 14px ui-monospace, Consolas, monospace; color: #252423; box-shadow: none !important; }
+.lg__when { display: flex; gap: 4px; }
 .lg__date { height: 32px; padding: 0 8px; border: 1px solid #8A8886; border-radius: 2px; font: inherit; }
 .lg__hint { margin: 6px 16px 12px; font-size: 12px; color: #605E5C; }
 .lg__pad { margin: 10px 16px; }

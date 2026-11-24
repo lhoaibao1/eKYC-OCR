@@ -124,6 +124,14 @@ func TestReconcileLogs(t *testing.T) {
 	if _, d := get(admin, "kind=clicks&q=nothing-like-this"); d["total"] != float64(0) {
 		t.Fatalf("no match: %v", d)
 	}
+	// Khung giờ (owner, 2026-11-24): the click is now, so a window ending an hour ago has nothing.
+	vn := time.Now().In(vnZone)
+	if _, d := get(admin, "kind=clicks&q=818a6d&from="+vn.Add(-time.Hour).Format("2006-01-02T15:04")+"&to="+vn.Add(time.Minute).Format("2006-01-02T15:04")); d["total"] != float64(1) {
+		t.Fatalf("time window: %v", d)
+	}
+	if _, d := get(admin, "kind=clicks&q=818a6d&from="+vn.Add(-3*time.Hour).Format("2006-01-02T15:04")+"&to="+vn.Add(-time.Hour).Format("2006-01-02T15:04")); d["total"] != float64(0) {
+		t.Fatalf("time window before the click: %v", d)
+	}
 	// Chiến dịch / Thành viên filters (owner, 2026-11-24).
 	code := "LOGCAMP-" + camp.String()[:6]
 	for _, k := range []string{"clicks", "out", "in"} {
