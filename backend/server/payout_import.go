@@ -245,7 +245,7 @@ func payoutTemplateXLSX(members []payoutMember, rates rateSheet) ([]byte, error)
 		{{Text: "1. Mỗi dòng một thành viên. Điền Kỳ và Hoa hồng cho người có hoa hồng; dòng để trống được bỏ qua."}},
 		{{Text: "2. Thuế TNCN ghi theo %: 5%, 10%, 15% hoặc 20% (ghi 10 hay 10% đều được), HUB tự tính số tiền thuế trên Hoa hồng. Không trừ thì để trống. Người được đánh dấu \"Không trừ thuế\" trên HUB thì không ghi được thuế."}},
 		{{Text: "3. Số dư của thành viên cộng đủ Hoa hồng. Thuế TNCN được trừ khi thành viên rút tiền, thành viên thấy rõ số thuế bị trừ."}},
-		{{Text: "4. Số tiền ghi bằng đồng, ví dụ 1500000 hoặc 1.500.000. Kỳ ghi tự do, ví dụ T10/2026; mỗi người một dòng cho mỗi kỳ."}},
+		{{Text: "4. Số tiền ghi bằng đồng, ví dụ 1500000 hoặc 1.500.000. Kỳ ghi tự do, ví dụ T10/2026; một người có thể nhiều dòng trong một kỳ (ví dụ Hoa hồng có thuế và Thưởng để trống Thuế TNCN)."}},
 		{{Text: "5. Tải lại đúng file đã nhập thì dòng đã nạp được bỏ qua. Muốn sửa số một kỳ đã nạp: xóa khoản đó trên HUB rồi tải lên lại."}},
 	}
 	return writeXLSX([]xlsxSheet{
@@ -389,8 +389,8 @@ func (s *Server) payoutSheet(w http.ResponseWriter, r *http.Request, sheet []map
 	platformhttp.WriteData(w, http.StatusOK, summary)
 }
 
-// recordPayoutRows adds the rows that passed to the members' balances, in one transaction. A row recorded already
-// (same person and period) is skipped. It returns the rows actually added.
+// recordPayoutRows adds the rows that passed to the members' balances, in one transaction. A row whose key was
+// recorded meanwhile is skipped. It returns the rows actually added.
 func (s *Server) recordPayoutRows(ctx context.Context, tenant, actor uuid.UUID, rows []payoutImportRow, releaseAt *time.Time) ([]payoutImportRow, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -417,9 +417,33 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (tenant_id, idempot
 	return added, tx.Commit(ctx)
 }
 
-// creditKey: one credit per person and period.
+// creditKey: the key of a person's first khoản in a period; more khoản in that period add "#2", "#3", ….
 func creditKey(period string, pub uuid.UUID) string {
 	return "credit:" + strings.ToLower(strings.Join(strings.Fields(period), " ")) + ":" + pub.String()
+}
+
+type loadedCredit struct {
+	key         string
+	amount, tax int64
+	used        bool // matched by a row of this file already
+}
+
+// creditsOf: the khoản loaded under a period key (base or base#n), oldest first.
+func (s *Server) creditsOf(ctx context.Context, tenant uuid.UUID, base string) []*loadedCredit {
+	rows, err := s.pool.Query(ctx, `SELECT idempotency_key, amount, tax FROM wallet_credits WHERE tenant_id = $1
+  AND (idempotency_key = $2 OR left(idempotency_key, length($2) + 1) = $2 || '#') ORDER BY created_at, idempotency_key`, tenant, base)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []*loadedCredit
+	for rows.Next() {
+		c := &loadedCredit{}
+		if rows.Scan(&c.key, &c.amount, &c.tax) == nil {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // checkPayoutRows reads the sheet against the members in reach. The second result is a problem with the file
@@ -478,7 +502,7 @@ func (s *Server) checkPayoutRows(ctx context.Context, r *http.Request, tenant uu
 		}
 		return xlsxValue{}
 	}
-	seen := map[string]int{}
+	had, taken := map[string][]*loadedCredit{}, map[string]bool{}
 	var out []payoutImportRow
 	for i := start; i < len(sheet); i++ {
 		row := sheet[i]
@@ -549,18 +573,42 @@ func (s *Server) checkPayoutRows(ctx context.Context, r *http.Request, tenant uu
 			}
 		}
 		if p.Status == "ok" {
-			p.idemKey = creditKey(p.Period, p.pub)
-			if prev, dup := seen[p.idemKey]; dup {
-				fail(fmt.Sprintf("trùng người và kỳ với dòng %d", prev))
+			// One person may get several khoản in one Kỳ — e.g. Hoa hồng with thuế and a Thưởng without (owner,
+			// 2026-11-25: "1 người t muốn chia mấy khoản kệ t … Thưởng là k tính thuế"). A row equal to a khoản already
+			// loaded for that person and Kỳ (same Hoa hồng and thuế) is that khoản: skipped, so uploading the same file
+			// again adds nothing. Any other row is one more khoản, with the next free key (credit:…, credit:…#2, …).
+			base := creditKey(p.Period, p.pub)
+			ex, loaded := had[base]
+			if !loaded {
+				ex = s.creditsOf(ctx, tenant, base)
+				had[base] = ex
+				for _, c := range ex {
+					taken[c.key] = true
+				}
+			}
+			var match *loadedCredit
+			for _, c := range ex {
+				if !c.used && c.amount == p.Amount && c.tax == p.Tax {
+					match = c
+					break
+				}
+			}
+			if match != nil {
+				match.used = true
+				p.Status, p.Error = "duplicate", "đã nạp trước đó, bỏ qua"
 			} else {
-				seen[p.idemKey] = p.Row
-				var had int64
-				err := s.pool.QueryRow(ctx, `SELECT amount FROM wallet_credits WHERE tenant_id = $1 AND idempotency_key = $2`, tenant, p.idemKey).Scan(&had)
-				switch {
-				case err == nil && had == p.Amount:
-					p.Status, p.Error = "duplicate", "đã nạp trước đó, bỏ qua"
-				case err == nil:
-					fail(fmt.Sprintf("kỳ này đã nạp %s cho người này — muốn sửa thì xóa khoản cũ ở tab Đã nạp rồi tải lên lại", vnd(had)))
+				p.idemKey = base
+				for n := 2; taken[p.idemKey]; n++ {
+					p.idemKey = fmt.Sprintf("%s#%d", base, n)
+				}
+				taken[p.idemKey] = true
+				if len(ex) > 0 {
+					var sum int64
+					for _, c := range ex {
+						sum += c.amount
+					}
+					// Not an error, but said out loud: a corrected amount would be a second khoản, not a fix.
+					p.Error = fmt.Sprintf("nạp thêm — kỳ này người này đã có %s (muốn sửa số thì xóa khoản cũ ở tab Đã nạp)", vnd(sum))
 				}
 			}
 		}

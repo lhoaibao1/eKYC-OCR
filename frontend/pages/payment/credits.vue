@@ -161,7 +161,8 @@ async function commitFile() {
     busy.value = false
   }
 }
-const importStatus = (r: ImportRow) => (r.status === "ok" ? "Hợp lệ" : r.status === "duplicate" ? "Đã nạp, bỏ qua" : r.error ?? "Lỗi")
+// An ok row may carry a notice ("nạp thêm — kỳ này người này đã có …"): several khoản per person per Kỳ are allowed (owner, 2026-11-25).
+const importStatus = (r: ImportRow) => (r.status === "ok" ? (r.error ? `Hợp lệ · ${r.error}` : "Hợp lệ") : r.status === "duplicate" ? "Đã nạp, bỏ qua" : r.error ?? "Lỗi")
 
 const phone = usePhone()
 const shownN = ref(30)

@@ -152,7 +152,7 @@ func TestWalletFromOwnerFile(t *testing.T) {
 	rows := check(fill(good, bad, again, empty, unknown))
 	if len(rows) != 4 || rows[0].Status != "ok" || rows[0].Amount != 1000000 || rows[0].Gross != 1000000 || rows[0].Tax != 100000 || rows[0].TaxRate != 10 ||
 		rows[1].Status != "error" || !strings.Contains(rows[1].Error, "không nhỏ hơn") ||
-		rows[2].Status != "error" || !strings.Contains(rows[2].Error, "trùng") ||
+		rows[2].Status != "ok" || rows[2].Amount != 5 || rows[2].idemKey == rows[0].idemKey ||
 		rows[3].Status != "error" || !strings.Contains(rows[3].Error, "thành viên") {
 		t.Fatalf("checked rows %+v", rows)
 	}
@@ -203,12 +203,12 @@ func TestWalletFromOwnerFile(t *testing.T) {
 	if bal.Available != 1000000 || bal.Credited != 1000000 {
 		t.Fatalf("balance %+v", bal)
 	}
-	// Same file again: skipped; a different amount for the same period: refused.
+	// Same file again: skipped; a different amount for the same period: one more khoản, said out loud.
 	if rows := check(fill(good)); rows[0].Status != "duplicate" {
 		t.Fatalf("re-upload %+v", rows)
 	}
 	changed := map[string]xlsxCell{"code": {Text: code}, "period": {Text: "T10/2026"}, "gross": {Num: 900000, IsNum: true}}
-	if rows := check(fill(changed)); rows[0].Status != "error" || !strings.Contains(rows[0].Error, "đã nạp") {
+	if rows := check(fill(changed)); rows[0].Status != "ok" || !strings.Contains(rows[0].Error, "nạp thêm") || !strings.HasSuffix(rows[0].idemKey, "#2") {
 		t.Fatalf("changed amount %+v", rows)
 	}
 
@@ -279,6 +279,30 @@ ON CONFLICT (publisher_id) DO UPDATE SET bank_name = excluded.bank_name, bank_ac
 		t.Fatalf("tax on withdrawal %+v", bal)
 	}
 	refused(1, "chỉ còn")
+
+	// Several khoản for one person in one Kỳ (owner, 2026-11-25): Hoa hồng with 10 % thuế and a Thưởng without.
+	split := check(fill(
+		map[string]xlsxCell{"code": {Text: code}, "period": {Text: "T12/2026"}, "gross": {Num: 1000000, IsNum: true}, "tax": {Text: "10%"}},
+		map[string]xlsxCell{"code": {Text: code}, "period": {Text: "T12/2026"}, "gross": {Num: 500000, IsNum: true}, "note": {Text: "Thưởng"}},
+		map[string]xlsxCell{"code": {Text: code}, "period": {Text: "T12/2026"}, "gross": {Num: 500000, IsNum: true}, "note": {Text: "Thưởng 2"}}))
+	if len(split) != 3 || split[0].Status != "ok" || split[1].Status != "ok" || split[2].Status != "ok" || split[1].Tax != 0 || split[0].Tax != 100000 {
+		t.Fatalf("split %+v", split)
+	}
+	if added, err := s.recordPayoutRows(ctx, tenant, actor, split, nil); err != nil || len(added) != 3 {
+		t.Fatalf("record split %v %v", added, err)
+	}
+	if bal, _ = walletBalanceOf(ctx, s.pool, tenant, pub); bal.Available != 2000000 {
+		t.Fatalf("after split %+v", bal)
+	}
+	// The same file again adds nothing; one more Thưởng later is one more khoản.
+	again2 := check(fill(
+		map[string]xlsxCell{"code": {Text: code}, "period": {Text: "T12/2026"}, "gross": {Num: 1000000, IsNum: true}, "tax": {Text: "10%"}},
+		map[string]xlsxCell{"code": {Text: code}, "period": {Text: "T12/2026"}, "gross": {Num: 500000, IsNum: true}},
+		map[string]xlsxCell{"code": {Text: code}, "period": {Text: "T12/2026"}, "gross": {Num: 500000, IsNum: true}},
+		map[string]xlsxCell{"code": {Text: code}, "period": {Text: "T12/2026"}, "gross": {Num: 500000, IsNum: true}}))
+	if again2[0].Status != "duplicate" || again2[1].Status != "duplicate" || again2[2].Status != "duplicate" || again2[3].Status != "ok" || !strings.HasSuffix(again2[3].idemKey, "#4") {
+		t.Fatalf("split again %+v", again2)
+	}
 }
 
 func TestWithholding(t *testing.T) {
