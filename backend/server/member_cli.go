@@ -196,3 +196,61 @@ func (s *Server) SetMemberCode(ctx context.Context, tenantSlug, email, code stri
 	s.assignByMemberCode(ctx, tenant)
 	return nil
 }
+
+// WithdrawFor makes a withdrawal request for a member the way they would from Ví (bin/api withdraw-for), for an admin
+// acting for them (owner, 2026-11-25: "admin thay thế user tạo lệnh rút luôn dùm t"): the same checks (định danh,
+// ngân hàng, hợp đồng, số dư, mức tối thiểu) and Thuế TNCN; the request waits on Duyệt rút tiền like any other.
+// amount 0 = the whole withdrawable balance. dry only reports.
+func (s *Server) WithdrawFor(ctx context.Context, tenantSlug, code string, amount int64, dry bool) (string, error) {
+	var tenant uuid.UUID
+	if err := s.pool.QueryRow(ctx, `SELECT id FROM tenants WHERE slug = $1`, tenantSlug).Scan(&tenant); err != nil {
+		return "", fmt.Errorf("unit %q: %w", tenantSlug, err)
+	}
+	numbers, err := s.lite.MemberNumbers(ctx, tenant)
+	if err != nil {
+		return "", err
+	}
+	var member uuid.UUID
+	for id, n := range numbers {
+		if strings.EqualFold(n.RD, code) {
+			member = id
+		}
+	}
+	if member == uuid.Nil {
+		return "", fmt.Errorf("no member with code %s", code)
+	}
+	var pub uuid.UUID
+	var name string
+	if err := s.pool.QueryRow(ctx, `SELECT p.id, p.name FROM tenant_users tu JOIN users u ON u.id = tu.user_id
+JOIN publishers p ON p.tenant_id = tu.tenant_id AND lower(p.email) = lower(u.email) WHERE tu.id = $1 AND tu.tenant_id = $2`, member, tenant).Scan(&pub, &name); err != nil {
+		return "", fmt.Errorf("%s has no member record: %w", code, err)
+	}
+	bal, err := walletBalanceOf(ctx, s.pool, tenant, pub)
+	if err != nil {
+		return "", err
+	}
+	if amount == 0 {
+		amount = bal.Available
+	}
+	if held, err := s.contractHoldsWithdraw(ctx, tenant, pub); err != nil {
+		return "", err
+	} else if held {
+		return "", fmt.Errorf("%s %s: chưa ký hợp đồng dịch vụ", code, name)
+	}
+	if dry {
+		bank := s.walletBankOf(ctx, tenant, pub)
+		return fmt.Sprintf("%s %s: rút được %s, sẽ rút %s · %s · định danh %v", code, name, vnd(bal.Available), vnd(amount), bank.label(), bank.KYCDone), nil
+	}
+	id, bank, err := s.withdraw(ctx, tenant, pub, amount)
+	var refusal withdrawRefusal
+	if errors.As(err, &refusal) {
+		return "", fmt.Errorf("%s %s: %s", code, name, refusal.msg)
+	}
+	if err != nil {
+		return "", err
+	}
+	_ = s.q.InsertTenantAudit(ctx, dbgen.InsertTenantAuditParams{TenantID: tenant, Action: "wallet.withdraw_for", Target: pub.String(),
+		Metadata: fmt.Sprintf(`{"withdrawal":%q,"amount":%d,"code":%q}`, id, amount, code)})
+	s.notifyManagers(tenant, "mgr_withdraw_request", map[string]string{"ten": name, "so_tien": vnd(amount), "ngan_hang": bank.label(), "link": s.publicBase(ctx) + "/payment/payouts"})
+	return fmt.Sprintf("%s %s: lệnh rút %s (%s) chờ duyệt · %s", code, name, vnd(amount), id, bank.label()), nil
+}

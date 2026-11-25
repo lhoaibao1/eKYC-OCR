@@ -93,6 +93,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "member-create" {
 		os.Exit(memberCreate(ctx, srv, os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "withdraw-for" {
+		os.Exit(withdrawFor(ctx, srv, os.Args[2:]))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "member-code" {
 		os.Exit(memberCode(ctx, srv, os.Args[2:]))
 	}
@@ -447,6 +450,30 @@ func memberCreate(ctx context.Context, srv *server.Server, args []string) int {
 	fmt.Println("created member", id)
 	srv.WaitNotifications(30 * time.Second)
 	return 0
+}
+
+// withdrawFor: bin/api withdraw-for -tenant dev-north [-amount N] [-dry] RD260203 RD260121 … — withdrawal requests made
+// by an admin for the members (owner, 2026-11-25); amount 0 = each one's whole withdrawable balance.
+func withdrawFor(ctx context.Context, srv *server.Server, args []string) int {
+	fs := flag.NewFlagSet("withdraw-for", flag.ContinueOnError)
+	tenant := fs.String("tenant", "dev-north", "unit slug")
+	amount := fs.Int64("amount", 0, "amount in đồng (0 = whole withdrawable balance)")
+	dry := fs.Bool("dry", false, "only report")
+	if err := fs.Parse(args); err != nil || fs.NArg() == 0 {
+		return 2
+	}
+	code := 0
+	for _, c := range fs.Args() {
+		out, err := srv.WithdrawFor(ctx, *tenant, c, *amount, *dry)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "withdraw-for:", err)
+			code = 1
+			continue
+		}
+		fmt.Println(out)
+	}
+	srv.WaitNotifications(30 * time.Second)
+	return code
 }
 
 // resale: bin/api resale -project <id> [-dry] — orders take the value the project's config field gives.
