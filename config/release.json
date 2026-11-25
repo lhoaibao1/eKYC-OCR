@@ -1,11 +1,18 @@
 {
   "desktop": {
-    "version": "2.1.42",
-    "date": "2026-11-24",
+    "version": "2.1.43",
+    "date": "2026-11-25",
     "notes": [
-      "Đơn thêm thủ công được báo cho đối tác là đơn mới"
+      "Nạp số dư: một người có thể nhận nhiều khoản trong cùng một kỳ (ví dụ Hoa hồng có thuế và Thưởng không thuế); tải lại đúng file đã nạp vẫn được bỏ qua"
     ],
     "history": [
+      {
+        "version": "2.1.42",
+        "date": "2026-11-24",
+        "notes": [
+          "Đơn thêm thủ công được báo cho đối tác là đơn mới"
+        ]
+      },
       {
         "version": "2.1.41",
         "date": "2026-11-20",
@@ -229,15 +236,6 @@
         "notes": [
           "Sửa Banner thông báo không hiện và không up được ảnh; up được ảnh GIF; banner hiện to đúng khung ảnh",
           "Sửa trang Cài đặt → Chia sẻ link"
-        ]
-      },
-      {
-        "version": "2.1.12",
-        "date": "2026-11-02",
-        "notes": [
-          "Đổi Khoán / Chia hoa hồng: case Đã giải ngân cũng được tính lại theo mức mới",
-          "Đổi hoa hồng thì đội tài chính nhận Thông báo trong Đối soát",
-          "Banner khuyến mãi: up được ảnh GIF"
         ]
       }
     ]
