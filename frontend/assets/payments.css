@@ -124,3 +124,7 @@
 .fin-release input { height: 38px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--hub-line, var(--color-border-default)); background: transparent; color: var(--hub-text, inherit); font: inherit; }
 .fin-release small { font-weight: 400; }
 .fin-release-all { width: auto !important; }
+
+/* Rút tiền hộ button on Số dư thành viên (owner, 2026-11-30: "Thêm cái nút admin tự bấm rút tiền hộ user như bữa t bảo") */
+.fin-wf { padding: 5px 12px; border-radius: 999px; border: 1px solid var(--hub-line, var(--color-border-default)); background: transparent; color: var(--hub-accent, inherit); font: inherit; font-size: .82rem; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.fin-wf:disabled { opacity: .45; cursor: not-allowed; }

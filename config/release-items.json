@@ -46,5 +46,11 @@
     "title": "Báo cáo nguồn (UTM / Sub) và thêm cột Báo cáo Click",
     "desktop": "Báo cáo → Báo cáo nguồn: gộp lượt click theo UTM, sub, trang dẫn tới hoặc link, kèm số đơn và đơn đã duyệt. Báo cáo Click thêm cột Link, Nguồn, Sub, UTM, Mã đơn.",
     "mobile": ""
+  },
+  {
+    "key": "rut_tien_ho",
+    "title": "Rút tiền hộ thành viên",
+    "desktop": "Người quản lý thanh toán tạo lệnh rút hộ thành viên (đủ định danh, ngân hàng, hợp đồng, số dư; tự tính Thuế TNCN); lệnh chờ ở Duyệt rút tiền.",
+    "mobile": ""
   }
 ]

@@ -6,12 +6,20 @@ import { formatMinor } from "~/lib/format/money"
 import { formatStamp } from "~/lib/format/date"
 import type { PayMemberBalance } from "~/composables/usePayoutAdmin"
 import "~/assets/payments.css"
+import WithdrawForDialog from "~/components/payment/WithdrawForDialog.vue"
 
 // Tài chính → Số dư thành viên (owner, 2026-10-20: Tài chính split by task): per member, what was loaded, what waits
 // to be transferred, what was withdrawn and what is left to withdraw. A row opens the member's ledger (sổ chi tiết,
 // 2026-10-22): every load and withdrawal in date order with the running balance.
 definePageMeta({ layout: "tenant", middleware: ["tenant"] })
-const { admin, data, total } = usePayoutAdmin()
+const { admin, data, total, refresh } = usePayoutAdmin()
+// Rút tiền hộ (owner, 2026-11-30: "Thêm cái nút admin tự bấm rút tiền hộ user như bữa t bảo"): a button on each row for the people who manage payments, behind the
+// release item rut_tien_ho; the request then waits on Duyệt rút tiền.
+const { can } = useAccess()
+const { feature } = useFeatures()
+const canWithdrawFor = computed(() => feature("rut_tien_ho") && can("payments.manage"))
+const withdrawFor = ref<PayMemberBalance | null>(null)
+const withdrawOpen = computed({ get: () => Boolean(withdrawFor.value), set: (v: boolean) => { if (!v) withdrawFor.value = null } })
 const balances = computed(() => data.value?.balances ?? [])
 const q = ref("")
 const onlyLeft = ref(false)
@@ -50,14 +58,16 @@ const ledger = computed<Line[]>(() => {
   let bal = 0
   return lines.map((l) => ({ ...l, balance: (bal += l.plus - l.minus) }))
 })
-const columns = [
+const columns = computed(() => [
   { accessorKey: "name", header: "Thành viên", cell: (i: { row: { original: PayMemberBalance } }) => h("button", { type: "button", class: "fin-name", title: "Xem sổ chi tiết", onClick: () => (ledgerOf.value = i.row.original) }, [h("b", i.row.original.name), h("small", i.row.original.code || "—")]) },
   { accessorKey: "credited", header: "Đã nạp", cell: payMoney },
   { accessorKey: "held", header: "Tạm tính", cell: (i: { row: { original: PayMemberBalance } }) => (i.row.original.held ? h("span", { class: "fin-held" }, [h("b", formatMinor(i.row.original.held)), h("small", `rút từ ${dayOf(i.row.original.next_release)}`)]) : "—") },
   { accessorKey: "pending", header: "Chờ chuyển", cell: payMoney },
   { accessorKey: "withdrawn", header: "Đã rút", cell: payMoney },
   { accessorKey: "available", header: "Được rút", cell: (i: { getValue: () => unknown }) => h("b", formatMinor(Number(i.getValue()) || 0)) },
-]
+  ...(canWithdrawFor.value ? [{ id: "withdraw_for", header: "", enableSorting: false, cell: (i: { row: { original: PayMemberBalance } }) =>
+    h("button", { type: "button", class: "fin-wf", disabled: !(i.row.original.available > 0), title: i.row.original.available > 0 ? "Tạo lệnh rút thay thành viên" : "Chưa có số dư được rút", onClick: () => (withdrawFor.value = i.row.original) }, "Rút hộ") }] : []),
+])
 const phone = usePhone()
 const shownN = ref(30)
 const ledgerPager = usePager(ledger)
@@ -110,6 +120,7 @@ const ledgerPager = usePager(ledger)
       <label class="fin-search"><Search :size="15" /><input v-model="q" placeholder="Tìm tên, mã NV" /></label>
       <div class="fin-chips"><button type="button" :aria-pressed="onlyLeft" @click="onlyLeft = !onlyLeft">Chỉ người còn số dư / chờ chuyển</button></div>
     </div>
+    <WithdrawForDialog v-if="withdrawFor" v-model:open="withdrawOpen" :publisher-id="withdrawFor.publisher_id" :name="withdrawFor.name" @done="refresh()" />
     <DataTable export-name="Số dư thành viên" :rows="shown as unknown as Record<string, unknown>[]" :columns="columns as unknown as ColumnDef<Record<string, unknown>, unknown>[]" :loading="admin.isPending.value" empty-title="Chưa ai có số dư" :empty-body="q || onlyLeft ? 'Không có ai khớp bộ lọc.' : 'Nạp hoa hồng ở trang Nạp hoa hồng.'" />
     <FormDialog v-model:open="ledgerOpen" size="lg" :title="`Sổ chi tiết · ${ledgerOf?.name ?? ''}`" :description="ledgerOf ? `${ledgerOf.code || '—'} · còn ${formatMinor(ledgerOf.available)}${ledgerOf.pending ? ` · chờ chuyển ${formatMinor(ledgerOf.pending)}` : ''}` : ''">
       <div class="imp-wrap">

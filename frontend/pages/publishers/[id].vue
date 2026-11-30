@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { movedPath } from "~/lib/routeMoves"
 import { useQuery, useQueryClient } from "@tanstack/vue-query"
-import { ArrowLeft, Trash2, BadgeCheck, CircleAlert, Clock, IdCard, KeyRound, LogIn, LogOut, Mail, MonitorSmartphone, Pencil, ShieldAlert, X } from "lucide-vue-next"
+import { ArrowLeft, Trash2, BadgeCheck, CircleAlert, Clock, IdCard, KeyRound, LogIn, LogOut, Mail, MonitorSmartphone, Pencil, ShieldAlert, Wallet, X } from "lucide-vue-next"
 import { resendMemberMail } from "~/lib/memberMail"
+import WithdrawForDialog from "~/components/payment/WithdrawForDialog.vue"
 import { api, ApiError } from "~/lib/api/client"
 import { localizeMessage } from "~/lib/copy"
 import { errorMessage } from "~/lib/feedback"
@@ -27,6 +28,9 @@ type View = {
 }
 const id = computed(() => String(useRoute().params.id))
 const { can } = useAccess()
+// Rút tiền hộ from the member's own page (owner, 2026-11-30: "Thêm cái nút admin tự bấm rút tiền hộ user như bữa t bảo").
+const { feature } = useFeatures()
+const withdrawForOpen = ref(false)
 const client = useQueryClient()
 const key = computed(() => [`/api/v1/publishers/${id.value}/profile`])
 const query = useQuery({ queryKey: key, queryFn: () => api<{ data: View }>(`/api/v1/publishers/${id.value}/profile`) })
@@ -322,6 +326,7 @@ function reject() {
         </div>
         <div class="mv-actions">
           <Button v-if="can('publishers.manage')" type="button" @click="editing = true"><Pencil :size="15" /> Sửa</Button>
+          <Button v-if="feature('rut_tien_ho') && can('payments.manage')" type="button" variant="outline" @click="withdrawForOpen = true"><Wallet :size="15" /> Rút tiền hộ</Button>
           <Button v-if="can('publishers.manage')" type="button" variant="outline" @click="resendMemberMail(id, String(m.name || m.email || ''))"><Mail :size="15" /> Gửi lại email</Button>
           <Button v-if="can('publishers.manage') && view.login" type="button" variant="outline" @click="reset2FA"><ShieldAlert :size="15" /> Tắt 2 lớp</Button>
           <Button v-if="can('members.manage') && view.login" type="button" variant="outline" @click="makeResetLink"><KeyRound :size="15" /> Link đặt lại mật khẩu</Button>
@@ -330,6 +335,7 @@ function reject() {
       </section>
       <MemberEditDialog v-if="editing" :id="id" @close="editing = false; query.refetch()" />
       <MemberDangerDialog v-model:open="danger" :id="id" :name="m.name ?? ''" :email="m.email ?? ''" :code="m.rd_code" :locked="view.login?.status === 'locked'" @deleted="navigateTo('/user_manager/members')" @changed="query.refetch()" />
+      <WithdrawForDialog v-if="withdrawForOpen" v-model:open="withdrawForOpen" :publisher-id="id" :name="String(m.name || '')" />
 
       <Tabs v-model="tab">
         <TabsList class="flex h-auto flex-wrap">

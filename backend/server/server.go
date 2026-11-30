@@ -644,6 +644,8 @@ func (s *Server) Handler() http.Handler {
 				r.Get("/wallet-admin", s.walletAdmin)
 				r.Get("/withdrawals/bank-file.xlsx", s.withdrawalBankFile)
 				r.Post("/withdrawals/{id}/paid", s.markWithdrawalPaid)
+				r.Get("/withdrawals/for/{publisher}", s.withdrawForPreview) // Rút tiền hộ (withdraw_for_http.go)
+				r.Post("/withdrawals/for/{publisher}", s.withdrawForHTTP)
 				r.Post("/wallet-credits/release", s.releaseWalletCredits)
 				// Bản quyền & chữ ký số 3RDVN (sign_key.go, license_http.go, doc_sign.go).
 				r.Get("/signing", s.getSigning)
