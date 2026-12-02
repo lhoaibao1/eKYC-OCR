@@ -10,7 +10,7 @@ import fs from "node:fs"
 import path from "node:path"
 
 const [dirArg, portArg, webArg] = process.argv.slice(2)
-const WEB_PATHS = /^\/(reset-password|verify-email|confirm-email|auth|terms|privacy|xac-thuc|_nuxt)(\/|$|\?)/
+const WEB_PATHS = /^\/(reset-password|verify-email|confirm-email|auth|terms|privacy|xac-thuc|dk|_nuxt)(\/|$|\?)/
 if (!dirArg || !portArg) {
   console.error("usage: node pwa-serve.mjs <dir> <port>")
   process.exit(2)

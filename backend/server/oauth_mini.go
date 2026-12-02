@@ -96,15 +96,37 @@ func (s *Server) oauthMiniResult(w http.ResponseWriter, r *http.Request) {
 	platformhttp.WriteData(w, http.StatusOK, res)
 }
 
-// writeMiniDone: the page the phone's browser shows after a mini-app sign-in.
+// writeMiniDone: the page the phone's browser shows after a mini-app sign-in. It must say plainly how to get back
+// (owner, 2026-12-01, screenshot of the bare "Đăng nhập xong" page: "Là sao nữa đây"): the brand, a clear sign of
+// success or failure, and where to tap — iPhone shows "◀ Zalo" at the top left, Android uses its back button.
 func writeMiniDone(w http.ResponseWriter, ok bool) {
-	title, body := "Đăng nhập xong", "Quay lại Zalo, 3RDVN HUB sẽ tự vào tài khoản của bạn."
+	title := "Đăng nhập thành công"
+	lead := "Bạn đã đăng nhập bằng Google / Microsoft. Giờ chỉ cần quay lại Zalo, 3RDHub sẽ tự vào tài khoản của bạn."
+	icon := `<svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+	tone := "#22c55e"
 	if !ok {
-		title, body = "Chưa đăng nhập được", "Tài khoản Google / Microsoft này chưa gắn với thành viên 3RDVN HUB. Quay lại Zalo để đăng nhập bằng email, hoặc nhắn hỗ trợ."
+		title = "Chưa đăng nhập được"
+		lead = "Tài khoản Google / Microsoft này chưa gắn với thành viên 3RDHub. Quay lại Zalo để đăng nhập bằng email, hoặc nhắn bộ phận hỗ trợ."
+		icon = `<svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path d="M12 7.5v6M12 17h.01" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>`
+		tone = "#f59e0b"
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write([]byte(`<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>` + title + `</title>
-<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#07060f;color:#f5f3ff;font:16px/1.5 system-ui,-apple-system,sans-serif}main{max-width:340px;padding:28px;text-align:center}h1{font-size:22px;margin:0 0 8px}p{color:#c9c6e0;margin:0}</style></head>
-<body><main><h1>` + title + `</h1><p>` + body + `</p></main></body></html>`))
+	_, _ = w.Write([]byte(`<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0b1026"><title>` + title + ` · 3RDHub Vietnam</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px 16px;background:radial-gradient(120% 80% at 50% 0%,#18224a 0%,#0b1026 55%,#070a18 100%);color:#f4f6ff;font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{width:100%;max-width:380px;padding:28px 22px 24px;border:1px solid rgba(255,255,255,.09);border-radius:22px;background:rgba(255,255,255,.04);box-shadow:0 20px 60px rgba(0,0,0,.35);text-align:center}
+.brand{font-weight:900;letter-spacing:.2px;font-size:17px;margin-bottom:22px}.brand b{color:#ff8a1f}
+.mark{display:grid;place-items:center;width:62px;height:62px;margin:0 auto 16px;border-radius:50%;color:` + tone + `;background:color-mix(in srgb,` + tone + ` 16%,transparent);border:1px solid color-mix(in srgb,` + tone + ` 45%,transparent)}
+h1{font-size:22px;line-height:1.3;margin:0 0 8px}
+p{color:#c8cde6;margin:0}
+.how{margin-top:20px;padding:14px 14px 12px;border-radius:14px;background:rgba(255,255,255,.05);text-align:left;font-size:14.5px;color:#dfe3f7}
+.how strong{display:block;margin-bottom:6px;color:#fff;font-size:13px;letter-spacing:.3px;text-transform:uppercase;opacity:.75}
+.how li{margin:4px 0}.how ul{margin:0;padding-left:18px}
+.key{display:inline-block;padding:0 7px;border-radius:6px;background:rgba(255,255,255,.12);color:#fff;font-weight:700}
+</style></head>
+<body><main><div class="brand">3RDHub <b>Vietnam</b></div><div class="mark">` + icon + `</div><h1>` + title + `</h1><p>` + lead + `</p>
+<div class="how"><strong>Cách quay lại Zalo</strong><ul><li>iPhone: bấm <span class="key">◀ Zalo</span> ở góc trên bên trái màn hình.</li><li>Android: bấm nút <span class="key">Quay lại</span> của điện thoại.</li></ul></div>
+</main></body></html>`))
 }
