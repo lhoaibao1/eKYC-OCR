@@ -105,6 +105,16 @@ func (s *Server) listCatalogBanners(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, r, err)
 		return
 	}
+	// A banner that opens a campaign hidden from HUB is not shown (owner, 2026-12-02).
+	if hidden := s.hiddenCampaigns(r); len(hidden) > 0 {
+		kept := out[:0]
+		for _, b := range out {
+			if !hiddenCampaignPath(b.LinkURL, hidden) {
+				kept = append(kept, b)
+			}
+		}
+		out = kept
+	}
 	platformhttp.WriteData(w, http.StatusOK, out)
 }
 

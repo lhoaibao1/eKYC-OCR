@@ -79,7 +79,7 @@ func (s *Server) commentCampaign(w http.ResponseWriter, r *http.Request) (uuid.U
 		return uuid.Nil, false
 	}
 	tenant, _ := platformhttp.TenantID(r.Context())
-	if _, err := s.q.GetCampaign(r.Context(), dbgen.GetCampaignParams{ID: id, TenantID: tenant}); err != nil {
+	if _, err := s.q.GetCampaign(r.Context(), dbgen.GetCampaignParams{ID: id, TenantID: tenant}); err != nil || s.campaignHiddenFrom(r, id) {
 		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", "campaign not found")
 		return uuid.Nil, false
 	}

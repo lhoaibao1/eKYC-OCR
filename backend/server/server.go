@@ -81,6 +81,7 @@ func New(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) (*Server, erro
 	(&Server{pool: pool}).ensureReferralRewards(context.Background()) // migrations/0026: Mời CTV
 	(&Server{pool: pool}).ensureStatusHistory(context.Background())   // order status log (trigger) for the order detail
 	(&Server{pool: pool}).ensureInbox(context.Background())           // in-app notifications with links, phone push subscriptions
+	(&Server{pool: pool}).ensureHubHidden(context.Background())       // migrations/0032: campaigns hidden from HUB (Admin's B2B)
 	if err := ensureTenantRoles(context.Background(), lite, pool); err != nil {
 		return nil, err
 	}

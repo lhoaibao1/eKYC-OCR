@@ -178,7 +178,8 @@ func (s *Server) makeTrackingLink(r *http.Request, body linkInput) (int, string,
 	ctx := r.Context()
 	tenantID, _ := platformhttp.TenantID(ctx)
 	camp, err := s.q.GetCampaign(ctx, dbgen.GetCampaignParams{ID: body.CampaignID, TenantID: tenantID})
-	if err != nil || !s.dataScope(r).Campaign(camp.ID) {
+	// Hidden from HUB: no new links; the links made before keep working (owner, 2026-12-02).
+	if err != nil || !s.dataScope(r).Campaign(camp.ID) || s.campaignHiddenFrom(r, camp.ID) {
 		return http.StatusNotFound, "Không có chiến dịch này", t
 	}
 	if !campaignOpen(camp, time.Now()) {

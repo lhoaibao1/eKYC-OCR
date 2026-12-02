@@ -383,8 +383,9 @@ func (s *Server) listCampaigns(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]map[string]any, 0, len(rows))
 	scope := s.dataScope(r)
+	hidden := s.hiddenCampaigns(r) // B2B-only campaigns (owner, 2026-12-02), hub_hidden.go
 	for _, row := range rows {
-		if !scope.Campaign(row.ID) {
+		if _, h := hidden[row.ID]; h || !scope.Campaign(row.ID) {
 			continue
 		}
 		item := campaignJSON(row.ID, row.TenantID, row.ProjectID, row.Name, row.Slug, row.Status, row.DestinationUrl, row.Eligibility, row.Commission, row.ConversionCap)
@@ -428,7 +429,7 @@ func (s *Server) getCampaign(w http.ResponseWriter, r *http.Request) {
 	}
 	tenantID, _ := platformhttp.TenantID(r.Context())
 	row, err := s.q.GetCampaign(r.Context(), dbgen.GetCampaignParams{ID: id, TenantID: tenantID})
-	if isNotFound(err) {
+	if isNotFound(err) || (err == nil && s.campaignHiddenFrom(r, row.ID)) { // hidden from HUB (owner, 2026-12-02)
 		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", "campaign not found")
 		return
 	}
@@ -1213,6 +1214,10 @@ func (s *Server) listMemberships(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if s.campaignHiddenFrom(r, id) { // hidden from HUB (owner, 2026-12-02)
+		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", "campaign not found")
+		return
+	}
 	tenantID, _ := platformhttp.TenantID(r.Context())
 	rows, err := s.q.ListMemberships(r.Context(), dbgen.ListMembershipsParams{TenantID: tenantID, CampaignID: id})
 	if err != nil {
@@ -1357,7 +1362,7 @@ func (s *Server) campaignByCode(w http.ResponseWriter, r *http.Request) {
 	var id, project uuid.UUID
 	var slug string
 	err := s.pool.QueryRow(r.Context(), `SELECT id, project_id, slug FROM campaigns WHERE tenant_id = $1 AND upper(slug) = $2`, tenantID, code).Scan(&id, &project, &slug)
-	if isNotFound(err) {
+	if isNotFound(err) || (err == nil && s.campaignHiddenFrom(r, id)) { // hidden from HUB (owner, 2026-12-02)
 		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", "campaign not found")
 		return
 	}

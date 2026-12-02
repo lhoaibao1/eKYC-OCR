@@ -44,7 +44,7 @@ func (s *Server) campaignJoin(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	tenant, _ := platformhttp.TenantID(ctx)
 	camp, err := s.q.GetCampaign(ctx, dbgen.GetCampaignParams{ID: id, TenantID: tenant})
-	if isNotFound(err) {
+	if isNotFound(err) || (err == nil && s.campaignHiddenFrom(r, id)) { // hidden from HUB: no joining (owner, 2026-12-02)
 		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", "campaign not found")
 		return
 	}
@@ -105,10 +105,13 @@ func (s *Server) joinedCampaigns(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer rows.Close()
+		hidden := s.hiddenCampaigns(r) // no new links on campaigns hidden from HUB (owner, 2026-12-02)
 		for rows.Next() {
 			var id uuid.UUID
 			if rows.Scan(&id) == nil {
-				ids = append(ids, id)
+				if _, h := hidden[id]; !h {
+					ids = append(ids, id)
+				}
 			}
 		}
 	}
@@ -128,9 +131,15 @@ func (s *Server) myMemberships(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer rows.Close()
+		hidden := s.hiddenCampaigns(r) // campaigns hidden from HUB (owner, 2026-12-02)
 		for rows.Next() {
 			var id, st string
 			if rows.Scan(&id, &st) == nil {
+				if u, err := uuid.Parse(id); err == nil {
+					if _, h := hidden[u]; h {
+						continue
+					}
+				}
 				out[id] = st
 			}
 		}

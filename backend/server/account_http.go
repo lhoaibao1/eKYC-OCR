@@ -262,14 +262,14 @@ func (s *Server) searchHub(w http.ResponseWriter, r *http.Request) {
 	like := "%" + q + "%"
 	rows, err := s.pool.Query(r.Context(), `
 SELECT kind, id, label FROM (
-  SELECT 'campaign' AS kind, id::text, name AS label FROM campaigns WHERE tenant_id = $1 AND name ILIKE $2
+  SELECT 'campaign' AS kind, id::text, name AS label FROM campaigns WHERE tenant_id = $1 AND name ILIKE $2 AND (NOT hub_hidden OR $3)
   UNION ALL
   SELECT 'publisher', id::text, name FROM publishers WHERE tenant_id = $1 AND (name ILIKE $2 OR email ILIKE $2)
   UNION ALL
   SELECT 'advertiser', id::text, name FROM advertisers WHERE tenant_id = $1 AND name ILIKE $2
 ) s
 ORDER BY label
-LIMIT 12`, tenantID, like)
+LIMIT 12`, tenantID, like, s.seesHiddenCampaigns(r)) // $3: hidden-from-HUB campaigns (owner, 2026-12-02)
 	if err != nil {
 		writeInternal(w, r, err)
 		return

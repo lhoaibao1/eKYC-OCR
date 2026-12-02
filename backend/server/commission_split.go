@@ -773,7 +773,11 @@ func (s *Server) getMyRates(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	rows.Close()
+	hidden := s.hiddenCampaigns(r) // campaigns hidden from HUB (owner, 2026-12-02)
 	for _, c := range ids {
+		if _, h := hidden[c]; h {
+			continue
+		}
 		for _, lv := range s.campaignLevels(ctx, c) {
 			if rate := s.ownRate(ctx, tenant, c, me, lv.Label); rate != nil {
 				if out[c.String()] == nil {

@@ -285,7 +285,7 @@ func (c shareCampaignInfo) banner() string {
 }
 
 // lookupShareCampaign finds the campaign of a /campaigns/CODE or /campaigns/<uuid> link; ok false when the path is
-// not a shown campaign.
+// not a shown campaign. A campaign hidden from HUB has no preview (owner, 2026-12-02: "ẩn khỏi Hub").
 func (s *Server) lookupShareCampaign(r *http.Request, path string) (shareCampaignInfo, bool) {
 	code, found := strings.CutPrefix(path, "/campaigns/")
 	if !found || code == "" || strings.Contains(code, "/") {
@@ -295,7 +295,7 @@ func (s *Server) lookupShareCampaign(r *http.Request, path string) (shareCampaig
 	var status string
 	if err := s.pool.QueryRow(r.Context(), `SELECT c.id, c.name, c.slug, coalesce(a.name, ''), c.commission, c.status
 		FROM campaigns c LEFT JOIN projects p ON p.id = c.project_id LEFT JOIN advertisers a ON a.id = p.advertiser_id
-		WHERE upper(c.slug) = upper($1) OR c.id::text = lower($1) ORDER BY c.created_at LIMIT 1`, code).Scan(&c.ID, &c.Name, &c.Slug, &c.Advertiser, &c.Spec, &status); err != nil || status == "draft" || status == "archived" {
+		WHERE (upper(c.slug) = upper($1) OR c.id::text = lower($1)) AND NOT c.hub_hidden ORDER BY c.created_at LIMIT 1`, code).Scan(&c.ID, &c.Name, &c.Slug, &c.Advertiser, &c.Spec, &status); err != nil || status == "draft" || status == "archived" {
 		return shareCampaignInfo{}, false
 	}
 	c.Offer, _ = s.lite.Offer(r.Context(), c.ID)
