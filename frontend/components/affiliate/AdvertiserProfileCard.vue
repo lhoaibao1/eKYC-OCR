@@ -18,7 +18,8 @@ type Profile = {
   logo_url: string; api_url: string; api_pub_id: string; api_auth: string; has_api_key: boolean; api_key_tail: string; note: string
 }
 const { can } = useAccess()
-const manage = computed(() => can("advertisers.manage"))
+const { locked } = useAdminCatalog()
+const manage = computed(() => can("advertisers.manage") && !locked.value)
 const client = useQueryClient()
 const key = computed(() => ["/api/v1/advertisers", props.id, "profile"])
 const query = useQuery({ queryKey: key, queryFn: () => api<{ data: Profile }>(`/api/v1/advertisers/${props.id}/profile`) })

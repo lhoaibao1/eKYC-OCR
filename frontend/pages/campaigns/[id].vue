@@ -85,6 +85,9 @@ const myRates = useMyRates()
 const headline = computed(() => myRates.headline(row.value?.id, row.value?.commission, offer.value.commission_rates))
 const period = computed(() => (row.value ? offerPeriod(row.value) : ""))
 const manage = computed(() => can("campaigns.manage"))
+const { locked } = useAdminCatalog()
+// Pictures and content are Admin's (useAdminCatalog): managers here still see the settings tabs and approve members.
+const edit = computed(() => manage.value && !locked.value)
 // Dự án gộp vào đây (owner, 2026-10-27): a manager sees the campaign's configuration as tabs next to its offer page.
 const pageTabs = [{ key: "info", label: "Thông tin chiến dịch" }, ...manageTabs]
 const wantTab = route.query.tab === "sync" || route.query.tab === "macros" ? "config" : route.query.tab
@@ -402,7 +405,7 @@ async function saveOffer() {
             <button v-for="(g, i) in gallery" :key="g.url" type="button" :aria-label="`Ảnh ${i + 1}`" :aria-current="i === slide" @click="slide = i" />
           </div>
         </template>
-        <div v-if="manage" class="offer-hero__tools">
+        <div v-if="edit" class="offer-hero__tools">
           <span v-if="uploadNote" class="offer-tool offer-tool--note">{{ uploadNote }}</span>
           <label class="offer-tool" :class="{ 'is-busy': bannerBusy || gallery.length >= 10 }" :title="gallery.length >= 10 ? 'Tối đa 10 ảnh' : 'Chọn một hoặc nhiều ảnh'">
             <Upload :size="15" /> Thêm ảnh
@@ -412,7 +415,7 @@ async function saveOffer() {
           <button v-if="gallery.length" type="button" class="offer-tool" :disabled="bannerBusy" @click="removeBanner"><Trash2 :size="15" /> Gỡ ảnh này</button>
         </div>
         <CardEffect v-if="marks.effect" :kind="marks.effect" />
-        <span v-if="manage && gallery.length" class="offer-gallery__count">{{ slide + 1 }}/{{ gallery.length }}{{ slide === 0 ? " · ảnh bìa" : "" }}</span>
+        <span v-if="edit && gallery.length" class="offer-gallery__count">{{ slide + 1 }}/{{ gallery.length }}{{ slide === 0 ? " · ảnh bìa" : "" }}</span>
       </div>
       <div class="offer-hero__body">
         <div class="offer-hero__head">
@@ -438,7 +441,7 @@ async function saveOffer() {
           <button v-else-if="!joinStatus" type="button" class="offer-cta" :disabled="joining || join.isPending.value" @click="doJoin">{{ "Đăng ký tham gia" }}</button>
           <span v-else class="offer-cta offer-cta--wait">{{ joinLabel }}</span>
           <button v-if="manage" type="button" class="offer-ghost" @click="mtab = 'settings'"><Settings2 :size="15" /> Cấu hình &amp; postback</button>
-          <FormDialog v-if="manage" v-model:open="editOpen" title="Nội dung chiến dịch" description="Nội dung Publisher thấy trên trang này. Bảng hoa hồng là mức Publisher thực nhận." :dirty="dirty" size="lg">
+          <FormDialog v-if="edit" v-model:open="editOpen" title="Nội dung chiến dịch" description="Nội dung Publisher thấy trên trang này. Bảng hoa hồng là mức Publisher thực nhận." :dirty="dirty" size="lg">
             <template #trigger><button type="button" class="offer-ghost"><Pencil :size="15" /> Sửa nội dung</button></template>
             <form class="offer-editor" @submit.prevent="saveOffer">
               <div class="offer-editor__grid">

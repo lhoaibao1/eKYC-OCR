@@ -14,6 +14,7 @@ import { statusBadge } from "~/lib/affiliate/present"
 definePageMeta({ layout: "tenant", middleware: ["tenant"] })
 const client = useQueryClient()
 const { can } = useAccess()
+const { locked } = useAdminCatalog()
 const open = ref(false)
 const formError = ref("")
 // Extra columns an admin can switch on in "Cột" (hidden until chosen).
@@ -77,7 +78,8 @@ const submit = handleSubmit(async (values) => {
 <template>
   <RecordPage title="Advertiser" module="advertisers" path="/api/v1/advertisers" :columns="columns" description="Advertiser sở hữu chương trình. Kết nối là trạng thái tích hợp, không phải trạng thái chăm sóc khách." search>
     <template #actions>
-      <FormDialog v-if="can('advertisers.manage')" v-model:open="open" title="Advertiser mới" :dirty="meta.dirty">
+      <AdminManagedNote v-if="locked && can('advertisers.manage')" what="Advertiser" class="adv-locked" />
+      <FormDialog v-else-if="can('advertisers.manage')" v-model:open="open" title="Advertiser mới" :dirty="meta.dirty">
         <template #trigger><Button type="button">Tạo</Button></template>
         <form class="grid gap-3" @submit="submit">
           <Field label="Tên" :error="errors.name"><Input v-model="name" v-bind="nameAttrs" /></Field>

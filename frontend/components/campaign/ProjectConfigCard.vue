@@ -162,6 +162,8 @@ async function runNow() {
     running.value = false
   }
 }
+
+const { locked } = useAdminCatalog() // Admin owns this setting (owner, 2026-12-08): read-only here
 </script>
 <template>
   <section class="nova-card pcf">
@@ -258,7 +260,7 @@ async function runNow() {
         <div v-if="syncWeb" class="pcf__run">
           <span>Lần chạy gần nhất: <b>{{ lastRun }}</b><template v-if="sync.data.value?.data.config.last_note"> — {{ sync.data.value.data.config.last_note }}</template></span>
           <span class="pcf__btns">
-            <Button v-if="view?.editable && !editing" type="button" variant="outline" @click="startEdit"><Pencil :size="14" /> Sửa</Button>
+            <Button v-if="view?.editable && !editing && !locked" type="button" variant="outline" @click="startEdit"><Pencil :size="14" /> Sửa</Button>
             <NuxtLink :to="{ path: '/partner/projects/tools/api-test', query: { project: projectId } }" class="pcf__test">Xem trước (không ghi)</NuxtLink>
             <Button v-if="cfg.sync.enabled" type="button" variant="outline" :disabled="pulling || uat || sync.data.value?.data.running" @click="pull"><Download :size="14" /> Kéo đơn ngay</Button>
           </span>

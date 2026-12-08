@@ -25,7 +25,10 @@ type Profile = {
 }
 const id = computed(() => String(useRoute().params.id))
 const { can } = useAccess()
+const { locked } = useAdminCatalog()
 const manage = computed(() => can("advertisers.manage"))
+// Editing is Admin's (useAdminCatalog); managers here still see the API connection and payouts.
+const edit = computed(() => manage.value && !locked.value)
 const client = useQueryClient()
 const route = useRoute()
 const tab = ref(String(route.query.tab || "info"))
@@ -200,7 +203,7 @@ const advTabs = [["info", "Thông tin"], ["projects", "Dự án"], ["campaigns",
 <template>
   <div v-if="phone && row" class="mx-page advm">
     <MxHero :title="String(row.name)" :sub="p?.company_name || 'Chưa có tên công ty'" fallback="/partner/advertisers">
-      <template #right><button v-if="manage" type="button" class="mx-hero__btn" @click="editOpen = true"><Pencil :size="16" /> Sửa</button></template>
+      <template #right><button v-if="edit" type="button" class="mx-hero__btn" @click="editOpen = true"><Pencil :size="16" /> Sửa</button></template>
       <div class="advm-id">
         <span class="advm-logo"><img v-if="p?.logo_url" :src="p.logo_url" alt="" /><b v-else>{{ String(row.name).slice(0, 1) }}</b></span>
         <div class="advm-chips">
@@ -255,7 +258,7 @@ const advTabs = [["info", "Thông tin"], ["projects", "Dự án"], ["campaigns",
         </section>
         <section v-if="p?.note" class="mx-card"><div class="mx-sect"><h2>Ghi chú</h2></div><p class="mx-note advm-note">{{ p.note }}</p></section>
         <section class="mx-card"><div class="mx-sect"><h2>Chi trả</h2></div><p class="mx-note advm-note">Hoa hồng đối tác ghi nhận trên toàn bộ đơn (gồm chờ xử lý, chờ đối soát và từ chối): <b>{{ formatMinor(payout) }}</b></p></section>
-        <button v-if="manage" type="button" class="mx-btn mx-btn--danger" @click="remove"><Trash2 :size="18" /> Xóa Advertiser</button>
+        <button v-if="edit" type="button" class="mx-btn mx-btn--danger" @click="remove"><Trash2 :size="18" /> Xóa Advertiser</button>
       </template>
       <section v-else-if="tab === 'projects'" class="mx-card">
         <button v-for="x in ownProjects" :key="String(x.id)" type="button" class="mx-row advm-rowbtn" @click="showOrders('project', x.id)">
@@ -285,7 +288,7 @@ const advTabs = [["info", "Thông tin"], ["projects", "Dự án"], ["campaigns",
         <p v-if="!shownOrders.length" class="mx-note">{{ filtersOn ? "Không có đơn khớp bộ lọc." : "Chưa có đơn đi qua chiến dịch của Advertiser này." }}</p>
       </section>
     </div>
-    <FormDialog v-if="manage" v-model:open="editOpen" :title="`Sửa ${row.name}`" description="Tên, trạng thái, thông tin công ty, AM và kết nối API.">
+    <FormDialog v-if="edit" v-model:open="editOpen" :title="`Sửa ${row.name}`" description="Tên, trạng thái, thông tin công ty, AM và kết nối API.">
       <div class="advp__edit">
         <section class="nova-card advp__box">
           <div class="advp__basics">
@@ -300,12 +303,13 @@ const advTabs = [["info", "Thông tin"], ["projects", "Dự án"], ["campaigns",
   </div>
   <div v-else class="advp">
     <NuxtLink to="/partner/advertisers" class="advp__back">← Advertiser</NuxtLink>
+    <AdminManagedNote v-if="locked && manage" what="Advertiser" />
     <ErrorState v-if="error" :title="error" body="Không hiển thị Advertiser thay thế." />
     <LoadingState v-else-if="advertiser.isPending.value" />
     <template v-else-if="row">
       <section class="advp__hero">
         <div class="advp__band">
-          <div v-if="manage" class="advp__acts">
+          <div v-if="edit" class="advp__acts">
             <button type="button" class="advp__btn" @click="editOpen = true"><Pencil :size="15" /> Sửa</button>
             <button type="button" class="advp__btn advp__btn--del" :title="ownProjects.length ? 'Còn dự án — chuyển sang Tạm ngưng thay vì xóa' : 'Xóa Advertiser'" @click="remove"><Trash2 :size="15" /></button>
           </div>
@@ -363,7 +367,7 @@ const advTabs = [["info", "Thông tin"], ["projects", "Dự án"], ["campaigns",
                     <a v-if="a.zalo && zaloLink(a.zalo)" :href="zaloLink(a.zalo)" target="_blank" rel="noopener" class="advp__round" title="Nhắn Zalo"><MessageCircle :size="16" /></a>
                   </div>
                 </div>
-                <p v-if="!ams.length" class="advp__empty">Chưa có thông tin AM. <button v-if="manage" type="button" @click="editOpen = true">Thêm ngay</button></p>
+                <p v-if="!ams.length" class="advp__empty">Chưa có thông tin AM. <button v-if="edit" type="button" @click="editOpen = true">Thêm ngay</button></p>
               </section>
               <section class="advp__card">
                 <h3>Công ty</h3>
@@ -418,7 +422,7 @@ const advTabs = [["info", "Thông tin"], ["projects", "Dự án"], ["campaigns",
         </TabsContent>
       </Tabs>
 
-      <FormDialog v-if="manage" v-model:open="editOpen" :title="`Sửa ${row.name}`" description="Tên, trạng thái, thông tin công ty, AM và kết nối API." size="lg">
+      <FormDialog v-if="edit" v-model:open="editOpen" :title="`Sửa ${row.name}`" description="Tên, trạng thái, thông tin công ty, AM và kết nối API." size="lg">
         <div class="advp__edit">
           <section class="nova-card advp__box">
             <div class="advp__basics">

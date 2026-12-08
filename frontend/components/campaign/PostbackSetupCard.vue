@@ -65,6 +65,8 @@ const integ = useQuery({
 })
 // With a config file (owner, 2026-10-02) the partner's postback fields are the file's: shown here, not edited.
 const fileMode = computed(() => Boolean(integ.data.value?.data.file))
+const { locked } = useAdminCatalog() // Admin owns the postback setup (owner, 2026-12-08): read-only here
+const ro = computed(() => fileMode.value || locked.value)
 const link = useQuery({
   queryKey: computed(() => ["/api/v1/campaigns", cid.value, "postback-link"]),
   queryFn: () => api<{ data: { token: string; base: string } }>(`/api/v1/campaigns/${cid.value}/postback-link`),
@@ -187,7 +189,7 @@ const resultLabel: Record<string, string> = { accepted: "Đã nhận", rejected:
           <p v-else>Ghi macro đúng như tài liệu đối tác (vd. <code>{transaction_id}</code>, <code>[click_id]</code>, <code>%status%</code>). Link postback bên dưới tự ghép theo.</p>
         </div>
       </header>
-      <details v-if="!fileMode" class="pbs__catalog">
+      <details v-if="!ro" class="pbs__catalog">
         <summary>Thư viện macro đối tác<span v-if="catalog.data.value"> — {{ catalog.data.value.data.name }} ({{ catalog.data.value.data.macros.length }} macro)</span></summary>
         <div class="pbs__lib-bar">
           <div class="pbs__sources" role="tablist">
@@ -209,18 +211,18 @@ const resultLabel: Record<string, string> = { accepted: "Đã nhận", rejected:
         <label v-for="c in core" :key="c.key" class="pbs__row">
           <span class="pbs__field"><span>{{ c.label }}<b v-if="c.need">*</b></span><small>{{ c.hint }}</small></span>
           <code class="pbs__ours">{{ c.key }}</code>
-          <input v-model="macros[c.key]" class="pbs__input" spellcheck="false" :readonly="fileMode" :placeholder="c.key === 'click_id' && clickParam ? `{${clickParam}}` : '{macro}'" />
+          <input v-model="macros[c.key]" class="pbs__input" spellcheck="false" :readonly="ro" :placeholder="c.key === 'click_id' && clickParam ? `{${clickParam}}` : '{macro}'" />
         </label>
       </div>
       <section class="pbs__extra">
-        <header class="pbs__head pbs__head--row"><h3>Tham số bổ sung</h3><button v-if="!fileMode" type="button" class="pbs__add" :disabled="parameters.length >= 64 || saving" @click="addParameter()"><Plus :size="14" /> Thêm tham số</button></header>
-        <p v-if="!fileMode" class="pbs__muted">Thêm trường đối tác trả về để đưa vào link và gán sang cột báo cáo. Ví dụ <code>order_id</code> = <code>{order_id}</code>. Trường trùng tên được ghép một lần, ưu tiên trường hệ thống phía trên.</p>
+        <header class="pbs__head pbs__head--row"><h3>Tham số bổ sung</h3><button v-if="!ro" type="button" class="pbs__add" :disabled="parameters.length >= 64 || saving" @click="addParameter()"><Plus :size="14" /> Thêm tham số</button></header>
+        <p v-if="!ro" class="pbs__muted">Thêm trường đối tác trả về để đưa vào link và gán sang cột báo cáo. Ví dụ <code>order_id</code> = <code>{order_id}</code>. Trường trùng tên được ghép một lần, ưu tiên trường hệ thống phía trên.</p>
         <p v-if="!parameters.length" class="pbs__muted">{{ fileMode ? "File cấu hình không có tham số bổ sung." : "Chưa có tham số bổ sung. Thêm thủ công hoặc chọn từ thư viện ACCESSTRADE." }}</p>
         <div v-for="(p, i) in parameters" :key="i" class="pbs__parameter">
-          <input v-model="p.name" class="pbs__input" :readonly="fileMode" :aria-label="`Tên tham số ${i + 1}`" spellcheck="false" placeholder="Tên tham số, vd. order_id" />
+          <input v-model="p.name" class="pbs__input" :readonly="ro" :aria-label="`Tên tham số ${i + 1}`" spellcheck="false" placeholder="Tên tham số, vd. order_id" />
           <span>=</span>
-          <input v-model="p.macro" class="pbs__input" :readonly="fileMode" :aria-label="`Macro tham số ${i + 1}`" spellcheck="false" placeholder="{macro}" />
-          <button v-if="!fileMode" type="button" class="pbs__x" :aria-label="`Xóa tham số ${p.name || i + 1}`" @click="parameters.splice(i, 1)"><Trash2 :size="15" /></button>
+          <input v-model="p.macro" class="pbs__input" :readonly="ro" :aria-label="`Macro tham số ${i + 1}`" spellcheck="false" placeholder="{macro}" />
+          <button v-if="!ro" type="button" class="pbs__x" :aria-label="`Xóa tham số ${p.name || i + 1}`" @click="parameters.splice(i, 1)"><Trash2 :size="15" /></button>
         </div>
         <p v-if="parameterError" class="pbs__warn" role="alert">{{ parameterError }}</p>
       </section>
@@ -230,7 +232,7 @@ const resultLabel: Record<string, string> = { accepted: "Đã nhận", rejected:
     <section class="nova-card pbs__card">
       <header class="pbs__head pbs__head--row">
         <h2>Link postback gửi đối tác</h2>
-        <button type="button" class="pbs__ghost" :disabled="rotating" @click="rotate"><RefreshCw :size="14" /> {{ link.data.value?.data.token ? "Tạo link mới" : "Tạo link postback" }}</button>
+        <button v-if="!locked" type="button" class="pbs__ghost" :disabled="rotating" @click="rotate"><RefreshCw :size="14" /> {{ link.data.value?.data.token ? "Tạo link mới" : "Tạo link postback" }}</button>
       </header>
       <template v-if="link.isPending.value"></template>
       <p v-else-if="!link.data.value?.data.token" class="pbs__muted">Chiến dịch này tạo trước khi hệ thống lưu được link, hoặc chưa có link. Bấm “Tạo link postback” để có link mới (link cũ, nếu đã gửi đối tác, sẽ ngừng).</p>
@@ -246,7 +248,7 @@ const resultLabel: Record<string, string> = { accepted: "Đã nhận", rejected:
       <p class="pbs__muted">Trạng thái đối tác gửi trong postback được map ở tab <b>Trạng thái</b> của dự án (dùng chung với Đồng bộ API).</p>
     </section>
 
-    <div v-if="!fileMode" class="pbs__save"><Button type="button" :disabled="!dirty || saving || Boolean(parameterError)" @click="save"><Save :size="15" /> {{ "Lưu cấu hình postback" }}</Button></div>
+    <div v-if="!ro" class="pbs__save"><Button type="button" :disabled="!dirty || saving || Boolean(parameterError)" @click="save"><Save :size="15" /> {{ "Lưu cấu hình postback" }}</Button></div>
 
     <section class="nova-card pbs__card">
       <header class="pbs__head pbs__head--row"><h2>Postback nhận gần đây</h2><NuxtLink :to="{ path: '/partner/projects/tools/postback-test', query: { campaign: cid } }" class="pbs__link">Thử postback</NuxtLink></header>

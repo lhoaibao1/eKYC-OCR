@@ -96,6 +96,8 @@ async function save() {
     saving.value = false
   }
 }
+
+const { locked } = useAdminCatalog() // Admin owns this setting (owner, 2026-12-08): read-only here
 </script>
 <template>
   <section class="nova-card smc">
@@ -122,27 +124,27 @@ async function save() {
       <div class="smc__row smc__row--head"><span>Trạng thái đối tác</span><span /><span>Trạng thái bên mình</span><span /></div>
       <div v-for="(r, i) in rows" :key="i" class="smc__row" :class="{ 'is-empty': r.from && !r.to }">
         <span v-if="fileMode" class="smc__from"><code>{{ r.from }}</code><small v-if="fileLabels.get(r.from)">{{ fileLabels.get(r.from) }}</small><small v-else-if="!fileLabels.has(r.from)">đối tác gửi về, chưa có trong file</small></span>
-        <select v-else v-model="r.from" class="smc__select">
+        <select v-else v-model="r.from" class="smc__select" :disabled="locked">
           <option value="" disabled>Chọn trạng thái đối tác</option>
           <option v-for="o in partnerValues" :key="o.value" :value="o.value">{{ o.label }}</option>
         </select>
         <span class="smc__arrow">→</span>
-        <select v-model="r.to" class="smc__select">
+        <select v-model="r.to" class="smc__select" :disabled="locked">
           <option value="" disabled>Chọn trạng thái bên mình</option>
           <option v-for="o in options" :key="o.value" :value="o.value">{{ o.label }}</option>
         </select>
-        <button v-if="!fileMode" type="button" class="smc__x" title="Bỏ dòng" @click="rows.splice(i, 1)"><Trash2 :size="15" /></button>
+        <button v-if="!fileMode && !locked" type="button" class="smc__x" title="Bỏ dòng" @click="rows.splice(i, 1)"><Trash2 :size="15" /></button>
         <span v-else />
       </div>
       <p v-if="!rows.length" class="smc__hint">Chưa có dòng nào. Bấm “Lấy danh sách trạng thái từ đối tác”.</p>
     </div>
     <footer class="smc__foot">
       <div class="smc__left">
-        <button v-if="!fileMode" type="button" class="smc__add" @click="rows.push({ from: '', to: '' })"><Plus :size="14" /> Thêm dòng</button>
+        <button v-if="!fileMode && !locked" type="button" class="smc__add" @click="rows.push({ from: '', to: '' })"><Plus :size="14" /> Thêm dòng</button>
         <NuxtLink to="/setting/order-statuses" class="smc__a"><Settings2 :size="14" /> Sửa danh sách trạng thái bên mình</NuxtLink>
       </div>
       <span v-if="unassigned" class="smc__warn">{{ unassigned }} dòng chưa chọn{{ fileMode ? " (về là chờ xử lý)" : "" }}</span>
-      <Button type="button" :disabled="!dirty || saving" @click="save"><Save :size="15" /> {{saving?"Đang lưu và áp dụng…":"Lưu"}}</Button>
+      <Button v-if="!locked" type="button" :disabled="!dirty || saving" @click="save"><Save :size="15" /> {{saving?"Đang lưu và áp dụng…":"Lưu"}}</Button>
     </footer>
   </section>
 </template>

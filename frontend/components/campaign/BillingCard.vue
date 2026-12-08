@@ -80,9 +80,12 @@ async function save() {
     saving.value = false
   }
 }
+
+const { locked } = useAdminCatalog() // Admin owns this setting (owner, 2026-12-08): read-only here
 </script>
 <template>
   <div v-if="draft" class="bil">
+    <fieldset :disabled="locked" class="bil__lock">
     <section class="nova-card bil__card">
       <header class="bil__head"><span class="bil__icon"><TrendingUp :size="20" /></span><div><h2>Đối tác trả mình thế nào</h2><p>Bảng mốc phí dịch vụ. Một mốc = một mức cố định; nhiều mốc khi đối tác tăng giá theo số lượng hoặc doanh số.</p></div></header>
       <div class="bil__grid">
@@ -126,8 +129,9 @@ async function save() {
       </div>
       <label class="bil__check"><input v-model="draft.invoice" type="checkbox" /> Đối tác cần hóa đơn VAT trước khi thanh toán</label>
       <Field label="Ghi chú (đầu mối đối soát, file mẫu, điều kiện…)"><Textarea v-model="draft.note" rows="2" maxlength="1000" /></Field>
-      <div class="bil__save"><Button type="button" :disabled="!dirty || saving" @click="save"><Save :size="15" /> {{ "Lưu" }}</Button></div>
+      <div v-if="!locked" class="bil__save"><Button type="button" :disabled="!dirty || saving" @click="save"><Save :size="15" /> {{ "Lưu" }}</Button></div>
     </section>
+    </fieldset>
 
     <section class="nova-card bil__card">
       <header class="bil__head bil__head--row"><h2>Ước tính theo kỳ</h2><Select v-model="month" :options="months" placeholder="" class="bil__month" /></header>
@@ -156,6 +160,7 @@ async function save() {
   <LoadingState v-else />
 </template>
 <style scoped>
+.bil__lock { display: contents; border: 0; padding: 0; margin: 0; min-width: 0; }
 .bil { display: grid; gap: 14px; }
 .bil :deep(svg) { display: inline-block !important; vertical-align: -2px; }
 .bil__card { display: grid; gap: 12px; }

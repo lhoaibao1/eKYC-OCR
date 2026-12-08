@@ -22,7 +22,8 @@ const client = useQueryClient()
 const c = computed(() => props.campaign)
 const projectId = computed(() => String(c.value.project_id ?? ""))
 const link = computed(() => parseLink(String(c.value.destination_url ?? "")))
-const manage = computed(() => can("campaigns.manage"))
+const { locked } = useAdminCatalog()
+const manage = computed(() => can("campaigns.manage") && !locked.value)
 const editOpen = ref(false)
 const busy = ref(false)
 // Off = paused: links stop sending traffic and postbacks are refused; everything recorded stays.
@@ -82,6 +83,7 @@ const eligibility = (v: unknown) => (v === "open" ? "Tự do — đăng ký là 
 </script>
 <template>
   <div class="cmg">
+    <AdminManagedNote v-if="locked" what="Cấu hình chiến dịch, postback, trạng thái và đối soát" />
     <section v-if="tab === 'settings'" class="nova-card cmg__card">
       <header class="cmg__head">
         <h2>Cài đặt chiến dịch</h2>

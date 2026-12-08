@@ -22,6 +22,7 @@ type Banner = { id: string; image_url: string; link_url: string }
 const client = useQueryClient()
 const { can } = useAccess()
 const manage = computed(() => can("campaigns.manage"))
+const { locked } = useAdminCatalog()
 const myRates = useMyRates()
 const createOpen = ref(false)
 const campaigns = useQuery({
@@ -357,7 +358,7 @@ function banner(row: Row) {
         </template>
       </template>
       <NuxtLink v-if="manage && !arranging && can('projects.manage')" to="/partner/projects/tools" class="offer-arrange">Kiểm tra nguồn đơn</NuxtLink>
-      <CampaignSetupDialog v-if="manage && !arranging" v-model:open="createOpen">
+      <CampaignSetupDialog v-if="manage && !arranging && !locked" v-model:open="createOpen">
         <template #trigger><button type="button" class="offer-create"><Plus :size="16" /> Tạo chiến dịch</button></template>
       </CampaignSetupDialog>
     </div>

@@ -52,5 +52,11 @@
     "title": "Rút tiền hộ thành viên",
     "desktop": "Người quản lý thanh toán tạo lệnh rút hộ thành viên (đủ định danh, ngân hàng, hợp đồng, số dư; tự tính Thuế TNCN); lệnh chờ ở Duyệt rút tiền.",
     "mobile": ""
+  },
+  {
+    "key": "admin_catalog",
+    "title": "Advertiser, dự án, chiến dịch quản lý tại Admin",
+    "desktop": "Advertiser, dự án và chiến dịch được quản lý tại trang Admin; trên HUB các trang này chỉ xem.",
+    "mobile": ""
   }
 ]
