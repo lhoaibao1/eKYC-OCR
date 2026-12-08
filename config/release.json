@@ -1,11 +1,33 @@
 {
   "desktop": {
-    "version": "2.1.43",
-    "date": "2026-11-25",
+    "version": "2.1.46",
+    "date": "2026-12-08",
     "notes": [
-      "Nạp số dư: một người có thể nhận nhiều khoản trong cùng một kỳ (ví dụ Hoa hồng có thuế và Thưởng không thuế); tải lại đúng file đã nạp vẫn được bỏ qua"
+      "Advertiser, dự án và chiến dịch được quản lý tại trang Admin; trên HUB các trang này chỉ xem (không thêm, sửa, xoá)."
     ],
     "history": [
+      {
+        "version": "2.1.45",
+        "date": "2026-12-02",
+        "notes": [
+          "Chiến dịch chỉ chạy B2B không còn hiện trong danh sách, tìm kiếm và banner trên HUB; link đã tạo trước đó vẫn chạy và đơn cũ vẫn xem được trong báo cáo, ví.",
+          "Đăng nhập Google / Microsoft từ app trong Zalo: trang báo đăng nhập xong rõ ràng hơn, chỉ cách quay lại Zalo trên iPhone và Android."
+        ]
+      },
+      {
+        "version": "2.1.44",
+        "date": "2026-11-30",
+        "notes": [
+          "Rút tiền hộ: người quản lý thanh toán tạo lệnh rút thay thành viên từ Số dư thành viên hoặc trang thành viên; lệnh chờ ở Duyệt rút tiền."
+        ]
+      },
+      {
+        "version": "2.1.43",
+        "date": "2026-11-25",
+        "notes": [
+          "Nạp số dư: một người có thể nhận nhiều khoản trong cùng một kỳ (ví dụ Hoa hồng có thuế và Thưởng không thuế); tải lại đúng file đã nạp vẫn được bỏ qua"
+        ]
+      },
       {
         "version": "2.1.42",
         "date": "2026-11-24",
@@ -209,44 +231,24 @@
         "notes": [
           "Điện thoại không còn bị bắt cài ứng dụng (PWA): mở trình duyệt là dùng được; muốn cài vẫn cài ở phần cài đặt ứng dụng"
         ]
-      },
-      {
-        "version": "2.1.15",
-        "date": "2026-11-04",
-        "notes": [
-          "Mở chiến dịch mới VPBank - Vay tín chấp",
-          "Đơn được ghi nhận ổn định hơn",
-          "Lệnh chi: tạo lệnh theo kỳ tháng / năm, đối soát nhân sự đã chốt vào thẳng lệnh chi (không cần gửi mail); Giám đốc cũng lập được lệnh",
-          "Xem chi tiết đối soát, biên bản, lệnh chi, tiền về, case đều hiện popup"
-        ]
-      },
-      {
-        "version": "2.1.14",
-        "date": "2026-11-03",
-        "notes": [
-          "Chi tiền an toàn hơn: chi lệnh chi làm trọn một lần; một yêu cầu rút không thể vừa vào lệnh chi vừa bị chi tay hoặc gửi qua cổng chi hộ; mã lệnh chi không trùng",
-          "Trang chủ của thành viên tải nhanh hơn",
-          "Bảo mật: giới hạn số lần thử đăng nhập, đổi mật khẩu và passkey; đổi mật khẩu thì các thiết bị khác bị đăng xuất",
-          "Ổn định: tác vụ nền lỗi bất ngờ tự chạy lại; thêm chỉ mục để các truy vấn nặng nhanh hơn"
-        ]
-      },
-      {
-        "version": "2.1.13",
-        "date": "2026-11-02",
-        "notes": [
-          "Sửa Banner thông báo không hiện và không up được ảnh; up được ảnh GIF; banner hiện to đúng khung ảnh",
-          "Sửa trang Cài đặt → Chia sẻ link"
-        ]
       }
     ]
   },
   "mobile": {
-    "version": "3.0.0",
-    "date": "2026-11-24",
+    "version": "3.0.1",
+    "date": "2026-12-02",
     "notes": [
-      "Giao diện điện thoại mới"
+      "Mở link chiến dịch hay link HUB được chia sẻ qua Zalo giờ vào đúng màn hình trong app; chưa đăng nhập thì đăng nhập xong mở lại đúng trang đó.",
+      "Làm mới các màn báo lỗi: không tìm thấy trang, mất mạng, chiến dịch đã dừng đều có hướng dẫn và nút quay về rõ ràng."
     ],
     "history": [
+      {
+        "version": "3.0.0",
+        "date": "2026-11-24",
+        "notes": [
+          "Giao diện điện thoại mới"
+        ]
+      },
       {
         "version": "2.1.28",
         "date": "2026-11-15",
@@ -443,11 +445,12 @@
     ]
   },
   "mini": {
-    "version": "3.0.0",
+    "version": "3.0.1",
     "min": "2.1.1",
-    "date": "2026-11-24",
+    "date": "2026-12-02",
     "notes": [
-      "Giao diện điện thoại mới"
+      "Mở link chiến dịch hay link HUB được chia sẻ qua Zalo giờ vào đúng màn hình trong app; chưa đăng nhập thì đăng nhập xong mở lại đúng trang đó.",
+      "Làm mới các màn báo lỗi: không tìm thấy trang, mất mạng, chiến dịch đã dừng đều có hướng dẫn và nút quay về rõ ràng."
     ]
   }
 }
