@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 	"sort"
 	"strings"
@@ -377,38 +378,49 @@ func (s *Server) setMemberRoles(w http.ResponseWriter, r *http.Request) {
 		platformhttp.WriteError(w, r, http.StatusNotFound, "not_found", "member not found")
 		return
 	}
-	keepsAdmin := false
-	for _, id := range body.RoleIDs {
-		role, err := s.lite.GetRole(ctx, id, tenant)
-		if err != nil {
-			badRequest(w, r, "unknown role")
+	if refusal := s.replaceMemberRoles(ctx, tenant, memberID, body.RoleIDs); refusal != nil {
+		if refusal.status == http.StatusInternalServerError {
+			writeInternal(w, r, errors.New(refusal.msg))
 			return
+		}
+		platformhttp.WriteError(w, r, refusal.status, refusal.code, refusal.msg)
+		return
+	}
+	platformhttp.WriteData(w, http.StatusOK, map[string]any{"id": memberID})
+}
+
+// replaceMemberRoles gives a member exactly these roles (the last Admin keeps theirs); setMemberRoles and Admin's
+// changes applied on HUB (admin_apply.go) share it.
+func (s *Server) replaceMemberRoles(ctx context.Context, tenant, memberID uuid.UUID, roleIDs []uuid.UUID) *memberRefusal {
+	keepsAdmin := false
+	for _, id := range roleIDs {
+		role, err := s.lite.GetRole(ctx, id, tenant)
+		if errors.Is(err, sql.ErrNoRows) {
+			return &memberRefusal{http.StatusBadRequest, "validation", "unknown role"}
+		}
+		if err != nil {
+			return &memberRefusal{http.StatusInternalServerError, "internal", err.Error()}
 		}
 		keepsAdmin = keepsAdmin || role.Protected
 	}
 	isAdmin, err := s.lite.MemberProtected(ctx, memberID)
 	if err != nil {
-		writeInternal(w, r, err)
-		return
+		return &memberRefusal{http.StatusInternalServerError, "internal", err.Error()}
 	}
 	admins, err := s.lite.ProtectedCount(ctx, tenant)
 	if err != nil {
-		writeInternal(w, r, err)
-		return
+		return &memberRefusal{http.StatusInternalServerError, "internal", err.Error()}
 	}
 	if isAdmin > 0 && !keepsAdmin && admins <= 1 {
-		platformhttp.WriteError(w, r, http.StatusUnprocessableEntity, "last_admin", "cannot remove the last Admin")
-		return
+		return &memberRefusal{http.StatusUnprocessableEntity, "last_admin", "cannot remove the last Admin"}
 	}
-	if err := s.lite.ReplaceRoles(ctx, memberID, body.RoleIDs); err != nil {
-		writeInternal(w, r, err)
-		return
+	if err := s.lite.ReplaceRoles(ctx, memberID, roleIDs); err != nil {
+		return &memberRefusal{http.StatusInternalServerError, "internal", err.Error()}
 	}
 	if keepsAdmin { // an Admin has every permission, so old per-member denies must not linger
 		if err := s.lite.ReplaceOverrides(ctx, memberID, nil); err != nil {
-			writeInternal(w, r, err)
-			return
+			return &memberRefusal{http.StatusInternalServerError, "internal", err.Error()}
 		}
 	}
-	platformhttp.WriteData(w, http.StatusOK, map[string]any{"id": memberID})
+	return nil
 }

@@ -1,5 +1,11 @@
 [
   {
+    "key": "dong_bo_nhan_su_admin",
+    "title": "Đồng bộ nhân sự từ Admin",
+    "desktop": "HUB tiếp nhận thay đổi hồ sơ, quyền, quản lý, khóa đăng nhập và định danh do người có quyền thực hiện trên Admin.",
+    "mobile": ""
+  },
+  {
     "key": "login_v2",
     "title": "Màn đăng nhập mới",
     "desktop": "Màn đăng nhập mới (3RDHub Vietnam), logo Bộ Công Thương đã thông báo.",

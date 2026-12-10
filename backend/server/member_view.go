@@ -112,9 +112,20 @@ func (s *Server) requestKYC(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, r, "note is too long")
 		return
 	}
-	if err := s.lite.ensureKYC(ctx); err != nil {
+	k, err := s.askKYCAgain(r, uid, body.Note)
+	if err != nil {
 		writeInternal(w, r, err)
 		return
+	}
+	platformhttp.WriteData(w, http.StatusOK, k)
+}
+
+// askKYCAgain sends the person back to the eKYC step with the note and tells them (the exemption is ended by the
+// caller first); requestKYC and Admin's changes applied on HUB (admin_apply.go) share it.
+func (s *Server) askKYCAgain(r *http.Request, uid uuid.UUID, note string) (kycRecord, error) {
+	ctx := r.Context()
+	if err := s.lite.ensureKYC(ctx); err != nil {
+		return kycRecord{}, err
 	}
 	tenant, _ := platformhttp.TenantID(ctx)
 	actor, _ := platformhttp.UserID(ctx)
@@ -122,12 +133,11 @@ func (s *Server) requestKYC(w http.ResponseWriter, r *http.Request) {
 INSERT INTO kyc_request (user_id, tenant_id, status, id_number, full_name, front_file, back_file, note, submitted_at, reviewed_by, reviewed_at)
 VALUES (?,?,'requested','','','','',?,0,?,?)
 ON CONFLICT(user_id) DO UPDATE SET status = 'requested', note = excluded.note, reviewed_by = excluded.reviewed_by, reviewed_at = excluded.reviewed_at`,
-		uid.String(), tenant.String(), body.Note, actor.String(), time.Now().Unix())
+		uid.String(), tenant.String(), note, actor.String(), time.Now().Unix())
 	if err != nil {
-		writeInternal(w, r, err)
-		return
+		return kycRecord{}, err
 	}
 	k, _, _ := s.lite.KYC(ctx, uid)
-	s.notifyUsers(tenant, "kyc_requested", []uuid.UUID{uid}, map[string]string{"ly_do": body.Note, "link": s.appBase(r)})
-	platformhttp.WriteData(w, http.StatusOK, k)
+	s.notifyUsers(tenant, "kyc_requested", []uuid.UUID{uid}, map[string]string{"ly_do": note, "link": s.appBase(r)})
+	return k, nil
 }

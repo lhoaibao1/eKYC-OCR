@@ -88,20 +88,28 @@ func (s *Server) exemptKYC(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, r, "note is too long")
 		return
 	}
-	if err := s.lite.ensureKYCExempt(ctx); err != nil {
+	if err := s.setKYCExempt(ctx, uid, body.Exempt, body.Note); err != nil {
 		writeInternal(w, r, err)
 		return
+	}
+	platformhttp.WriteData(w, http.StatusOK, map[string]bool{"exempt": body.Exempt})
+}
+
+// setKYCExempt switches the exemption on or off; exemptKYC and Admin's changes applied on HUB (admin_apply.go)
+// share it.
+func (s *Server) setKYCExempt(ctx context.Context, uid uuid.UUID, exempt bool, note string) error {
+	if err := s.lite.ensureKYCExempt(ctx); err != nil {
+		return err
 	}
 	tenant, _ := platformhttp.TenantID(ctx)
 	actor, _ := platformhttp.UserID(ctx)
 	action := "member.kyc_exempt_off"
-	if body.Exempt {
+	if exempt {
 		action = "member.kyc_exempt_on"
 		if _, err := s.lite.db.ExecContext(ctx, `INSERT INTO kyc_exempt(user_id, tenant_id, granted_by, granted_at, note) VALUES (?,?,?,?,?)
 ON CONFLICT(user_id) DO UPDATE SET granted_by = excluded.granted_by, granted_at = excluded.granted_at, note = excluded.note`,
-			uid.String(), tenant.String(), actor.String(), time.Now().Unix(), body.Note); err != nil {
-			writeInternal(w, r, err)
-			return
+			uid.String(), tenant.String(), actor.String(), time.Now().Unix(), note); err != nil {
+			return err
 		}
 		// A pending "please redo eKYC" request would still send them to eKYC; the exemption replaces it.
 		_, _ = s.lite.db.ExecContext(ctx, `DELETE FROM kyc_request WHERE user_id = ? AND status = 'requested'`, uid.String())
@@ -114,5 +122,5 @@ ON CONFLICT(user_id) DO UPDATE SET granted_by = excluded.granted_by, granted_at 
 		TenantID: tenant, ActorUserID: pgUUID(actor), Action: action, Target: email,
 		Metadata: "{}", RequestID: platformhttp.RequestID(ctx),
 	})
-	platformhttp.WriteData(w, http.StatusOK, map[string]bool{"exempt": body.Exempt})
+	return nil
 }

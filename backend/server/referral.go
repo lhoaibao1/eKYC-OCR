@@ -374,9 +374,17 @@ func (s *Server) managerForInvitee(ctx context.Context, referrer uuid.UUID) uuid
 
 // memberRoleCode is the code of the member's (single) role, or "".
 func (l *liteDB) memberRoleCode(ctx context.Context, member uuid.UUID) string {
-	var code string
-	_ = l.db.QueryRowContext(ctx, `SELECT r.code FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.tenant_user_id = ? LIMIT 1`, member.String()).Scan(&code)
+	code, _ := l.readMemberRoleCode(ctx, member)
 	return code
+}
+
+func (l *liteDB) readMemberRoleCode(ctx context.Context, member uuid.UUID) (string, error) {
+	var code string
+	err := l.db.QueryRowContext(ctx, `SELECT r.code FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.tenant_user_id = ? LIMIT 1`, member.String()).Scan(&code)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return code, err
 }
 
 func (l *liteDB) ClearManager(ctx context.Context, member uuid.UUID) error {
@@ -417,8 +425,14 @@ func (s *Server) checkManager(ctx context.Context, tenant uuid.UUID, roleCode, m
 		return uuid.Nil, errWrongManager
 	}
 	var n int
-	_ = s.pool.QueryRow(ctx, `SELECT count(*) FROM tenant_users WHERE id = $1 AND tenant_id = $2`, mid, tenant).Scan(&n)
-	if n == 0 || !managerFits(roleCode, s.lite.memberRoleCode(ctx, mid)) {
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM tenant_users WHERE id = $1 AND tenant_id = $2`, mid, tenant).Scan(&n); err != nil {
+		return uuid.Nil, err
+	}
+	managerCode, err := s.lite.readMemberRoleCode(ctx, mid)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if n == 0 || !managerFits(roleCode, managerCode) {
 		return uuid.Nil, errWrongManager
 	}
 	return mid, nil

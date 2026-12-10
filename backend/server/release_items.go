@@ -78,6 +78,11 @@ func (s *Server) featureOn(ctx context.Context, key string) bool {
 	return slices.Contains(on, "*") || slices.Contains(on, key)
 }
 
+// AdminPeopleSyncEnabled controls the HUB receiver in the release console.
+func (s *Server) AdminPeopleSyncEnabled(ctx context.Context) bool {
+	return s.featureOn(ctx, "dong_bo_nhan_su_admin")
+}
+
 // featureGate answers 404 for a switched-off feature.
 func (s *Server) featureGate(w http.ResponseWriter, r *http.Request, key string) bool {
 	if s.featureOn(r.Context(), key) {

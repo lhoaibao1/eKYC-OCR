@@ -625,7 +625,6 @@ func (s *Server) reviewKYC(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ctx := r.Context()
 	var body struct {
 		Decision string `json:"decision"` // approved | rejected
 		Note     string `json:"note"`
@@ -643,19 +642,35 @@ func (s *Server) reviewKYC(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, r, "note is too long")
 		return
 	}
-	actor, _ := platformhttp.UserID(ctx)
-	res, err := s.lite.db.ExecContext(ctx, `UPDATE kyc_request SET status = ?, note = ?, reviewed_by = ?, reviewed_at = ? WHERE user_id = ? AND status = 'pending'`,
-		body.Decision, body.Note, actor.String(), time.Now().Unix(), uid.String())
+	k, err := s.decideKYC(r, uid, body.Decision, body.Note)
+	if errors.Is(err, errKYCNotPending) {
+		platformhttp.WriteError(w, r, http.StatusConflict, "conflict", "nothing waiting for review")
+		return
+	}
 	if err != nil {
 		writeInternal(w, r, err)
 		return
 	}
+	platformhttp.WriteData(w, http.StatusOK, k)
+}
+
+var errKYCNotPending = errors.New("nothing waiting for review")
+
+// decideKYC records an approve / send back on a pending identity and tells the person; reviewKYC and Admin's
+// changes applied on HUB (admin_apply.go) share it. errKYCNotPending when nothing waits for review.
+func (s *Server) decideKYC(r *http.Request, uid uuid.UUID, decision, note string) (kycRecord, error) {
+	ctx := r.Context()
+	actor, _ := platformhttp.UserID(ctx)
+	res, err := s.lite.db.ExecContext(ctx, `UPDATE kyc_request SET status = ?, note = ?, reviewed_by = ?, reviewed_at = ? WHERE user_id = ? AND status = 'pending'`,
+		decision, note, actor.String(), time.Now().Unix(), uid.String())
+	if err != nil {
+		return kycRecord{}, err
+	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		platformhttp.WriteError(w, r, http.StatusConflict, "conflict", "nothing waiting for review")
-		return
+		return kycRecord{}, errKYCNotPending
 	}
 	// No contract step yet: an approved identity approves the account.
-	if body.Decision == "approved" {
+	if decision == "approved" {
 		tenant, _ := platformhttp.TenantID(ctx)
 		_, _ = s.pool.Exec(ctx, `UPDATE publishers p SET status = 'approved', updated_at = now() FROM users u WHERE u.id = $2 AND p.email = u.email AND p.tenant_id = $1 AND p.status = 'pending'`, tenant, uid)
 		// Mời CTV (owner, 2026-11-07): an invited person who already has a disbursed order gets their inviter the MOI-CTV order now,
@@ -670,12 +685,12 @@ func (s *Server) reviewKYC(w http.ResponseWriter, r *http.Request) {
 			name = u.DisplayName
 		}
 		key := "kyc_approved"
-		if body.Decision == "rejected" {
+		if decision == "rejected" {
 			key = "kyc_rejected"
 		}
-		s.notifyUsers(tenant, key, []uuid.UUID{uid}, map[string]string{"ten": name, "ly_do": body.Note, "link": s.appBase(r)})
+		s.notifyUsers(tenant, key, []uuid.UUID{uid}, map[string]string{"ten": name, "ly_do": note, "link": s.appBase(r)})
 	}
-	platformhttp.WriteData(w, http.StatusOK, k)
+	return k, nil
 }
 
 // kycToMember copies the card onto the person's member record in this unit (name and identity), which is what

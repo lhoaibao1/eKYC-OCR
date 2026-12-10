@@ -224,7 +224,10 @@ func (s *Server) changeMemberEmail(r *http.Request, tenant, publisher uuid.UUID,
 	ctx := r.Context()
 	var user uuid.UUID
 	err := s.pool.QueryRow(ctx, `SELECT u.id FROM tenant_users tu JOIN users u ON u.id = tu.user_id WHERE tu.tenant_id = $1 AND u.email = $2`, tenant, old).Scan(&user)
-	if err != nil {
+	if err != nil && !isNotFound(err) {
+		return http.StatusInternalServerError, "could not read member login"
+	}
+	if isNotFound(err) {
 		var taken bool
 		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM publishers WHERE tenant_id = $1 AND email = $2 AND id <> $3)`, tenant, next, publisher).Scan(&taken); err != nil {
 			return http.StatusInternalServerError, "could not change email"
@@ -241,7 +244,9 @@ func (s *Server) changeMemberEmail(r *http.Request, tenant, publisher uuid.UUID,
 		return http.StatusForbidden, "only people who manage permissions can change a login email"
 	}
 	var elsewhere bool
-	_ = s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tenant_users WHERE user_id = $1 AND tenant_id <> $2)`, user, tenant).Scan(&elsewhere)
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tenant_users WHERE user_id = $1 AND tenant_id <> $2)`, user, tenant).Scan(&elsewhere); err != nil {
+		return http.StatusInternalServerError, "could not check member login"
+	}
 	if elsewhere {
 		return http.StatusConflict, "this login is also used in another unit"
 	}

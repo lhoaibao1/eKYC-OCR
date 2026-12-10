@@ -22,6 +22,23 @@ import (
 )
 
 func main() {
+	// Only the no-argument invocation starts the HTTP server. Validate commands before
+	// opening a database or running any startup jobs.
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "admin-apply", "advertiser-key", "at-merchants", "backup-fetch",
+			"backup-now", "backup-verify", "campaign-create", "clone-campaign",
+			"contract-request-all", "ember-studio-connect", "ember-voice-connect", "files-drop-local",
+			"files-export", "files-selftest", "files-sync", "files-verify",
+			"member-announce", "member-code", "member-create", "member-welcome",
+			"partner-probe", "postback-token", "project-restatus", "release-console",
+			"resale", "scope-report", "storage-alert-test", "storage-report",
+			"sweep-assets", "sync-test", "withdraw-for":
+		default:
+			fmt.Fprintln(os.Stderr, "Lệnh API không hợp lệ:", os.Args[1])
+			os.Exit(2)
+		}
+	}
 	// Bảng phát hành UAT → Prod (backend/server/release_console.go): its own small service, no database.
 	if len(os.Args) > 1 && os.Args[1] == "release-console" {
 		addr := "127.0.0.1:3430"
@@ -131,6 +148,24 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println("backup done")
+		os.Exit(0)
+	}
+	// Admin's changes to people (owner, 2026-12-09: "Sửa được cả hai bên"; server/admin_apply.go): run by
+	// scripts/shadow-lite-pull with the bundle it fetched.
+	if len(os.Args) > 2 && os.Args[1] == "admin-apply" {
+		if !srv.AdminPeopleSyncEnabled(ctx) {
+			fmt.Fprintln(os.Stderr, "Hạng mục đồng bộ nhân sự từ Admin chưa bật")
+			os.Exit(1)
+		}
+		lines, err := srv.AdminApply(ctx, os.Args[2])
+		for _, l := range lines {
+			fmt.Println(l)
+		}
+		srv.WaitNotifications(30 * time.Second)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "admin-apply:", err)
+			os.Exit(1)
+		}
 		os.Exit(0)
 	}
 	// Files on RustFS (server/filestore.go): copy what is missing (and compare every file), or a write/read round.
@@ -378,6 +413,10 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "member-welcome" {
 		os.Exit(memberWelcome(ctx, srv, os.Args[2:]))
+	}
+	if len(os.Args) > 1 {
+		fmt.Fprintln(os.Stderr, "Thiếu hoặc sai tham số cho lệnh", os.Args[1])
+		os.Exit(2)
 	}
 	httpSrv := &http.Server{Addr: cfg.HTTPAddr, Handler: srv.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	workers, stopWorkers := context.WithCancel(context.Background())

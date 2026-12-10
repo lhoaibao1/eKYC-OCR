@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Đảo chiều (owner, 2026-12-01: "có, đảo chiều luôn cho adv, dự án, chiến dịch"): Admin's advertiser / campaign
+# content rows, project settings and config/projects/*.json come to HUB. Admin writes the bundle (bin/api shadow-push
+# --lite-out); this fetches it and applies it with scripts/shadow-apply-lite.py: upsert only, nothing deleted, only
+# what really differs, so an unchanged bundle never touches HUB's SQLite.
+set -euo pipefail
+cd /opt/3rdvn-affiliate-saas
+TMP=$(mktemp -d /tmp/3rdvn-shadow-lite.XXXXXX); chmod 700 "$TMP"; trap 'rm -rf "$TMP"' EXIT
+scp -q -o BatchMode=yes -o ConnectTimeout=15 -i /root/.ssh/id_ed25519_newvps root@180.93.195.224:/opt/3rdvn-network-prod/shadow/hub-lite.json "$TMP/bundle.json"
+python3 -I scripts/shadow-apply-lite.py "$TMP/bundle.json" data/hub.sqlite config/projects
+# Sửa được cả hai bên (owner, 2026-12-09: "Admin sửa user thì HUB méo đổi luôn? ... có thật sự đồng bộ chưa"): a
+# version-2 bundle also carries Admin's changes to people ("ops"); bin/api admin-apply runs them through HUB's own
+# code, once each (backend/server/admin_apply.go). Its failure is logged and never undoes or stops the apply above.
+# Only a binary that knows admin-apply gets it: an older one would read the unknown word as "start the server" and
+# boot a second Prod API with every background loop (QA, 2026-12-09).
+if python3 -I -c 'import json, sys; sys.exit(0 if json.load(open(sys.argv[1])).get("ops") else 1)' "$TMP/bundle.json" 2>/dev/null; then
+  if ! grep -aqF 'admin-apply' bin/api; then
+    echo "shadow-lite-pull: bin/api chưa có admin-apply, bỏ qua thay đổi người dùng từ Admin" >&2
+  else
+  ( set -a; . ./.env; set +a; export GOMEMLIMIT=90MiB; exec bin/api admin-apply "$TMP/bundle.json" ) || echo "shadow-lite-pull: admin-apply lỗi (mã $?), phần SQLite ở trên vẫn giữ" >&2
+  fi
+fi

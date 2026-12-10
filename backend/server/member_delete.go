@@ -44,21 +44,32 @@ func (s *Server) resolveMember(r *http.Request, id uuid.UUID) (memberTarget, *me
 		return t, &memberRefusal{http.StatusInternalServerError, "internal", "could not read the member"}
 	}
 	t.row = row
-	if err := s.pool.QueryRow(ctx, `SELECT tu.id, u.id FROM tenant_users tu JOIN users u ON u.id = tu.user_id WHERE tu.tenant_id = $1 AND u.email = $2`, tenant, row.Email).Scan(&t.member, &t.user); err == nil {
+	err = s.pool.QueryRow(ctx, `SELECT tu.id, u.id FROM tenant_users tu JOIN users u ON u.id = tu.user_id WHERE tu.tenant_id = $1 AND u.email = $2`, tenant, row.Email).Scan(&t.member, &t.user)
+	if err != nil && !isNotFound(err) {
+		return t, &memberRefusal{http.StatusInternalServerError, "internal", "could not read the member login"}
+	}
+	if err == nil {
 		t.hasLogin = true
-		t.role = s.lite.memberRoleCode(ctx, t.member)
+		t.role, err = s.lite.readMemberRoleCode(ctx, t.member)
+		if err != nil {
+			return t, &memberRefusal{http.StatusInternalServerError, "internal", "could not read the member role"}
+		}
 		actor, _ := platformhttp.UserID(ctx)
 		t.isSelf = t.user == actor
 		if t.role == "admin" {
 			var admins int
-			_ = s.lite.db.QueryRowContext(ctx, `SELECT count(*) FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE r.tenant_id = ? AND r.code = 'admin'`, tenant.String()).Scan(&admins)
+			if err := s.lite.db.QueryRowContext(ctx, `SELECT count(*) FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE r.tenant_id = ? AND r.code = 'admin'`, tenant.String()).Scan(&admins); err != nil {
+				return t, &memberRefusal{http.StatusInternalServerError, "internal", "could not count admins"}
+			}
 			t.lastAdmin = admins <= 1
 			if !s.can(r, "rbac.manage") {
 				return t, &memberRefusal{http.StatusForbidden, "forbidden", "only people who manage permissions can change an admin"}
 			}
 		}
 		var platform bool
-		_ = s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM platform_users WHERE user_id = $1)`, t.user).Scan(&platform)
+		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM platform_users WHERE user_id = $1)`, t.user).Scan(&platform); err != nil {
+			return t, &memberRefusal{http.StatusInternalServerError, "internal", "could not check system account"}
+		}
 		if platform {
 			return t, &memberRefusal{http.StatusConflict, "conflict", "this is a system account and cannot be changed here"}
 		}
@@ -242,29 +253,44 @@ func (s *Server) applyMemberLock(r *http.Request, t memberTarget, locked bool) *
 	if locked && (t.isSelf || t.lastAdmin) {
 		return &memberRefusal{http.StatusConflict, "conflict", "you cannot lock your own account or the last admin"}
 	}
-	if locked {
+	internal := &memberRefusal{http.StatusInternalServerError, "internal", "could not update member access"}
+	status, publisherStatus, action := "locked", "disabled", "member.lock"
+	if !locked {
+		status, publisherStatus, action = "active", "pending", "member.unlock"
 		if t.hasLogin {
-			_, _ = s.pool.Exec(ctx, `UPDATE users SET status = 'locked', updated_at = now() WHERE id = $1`, t.user)
-			_, _ = s.pool.Exec(ctx, `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`, t.user)
-		}
-		_, _ = s.pool.Exec(ctx, `UPDATE publishers SET status = 'disabled', updated_at = now() WHERE id = $1 AND tenant_id = $2`, t.row.ID, tenant)
-	} else {
-		if t.hasLogin {
-			_, _ = s.pool.Exec(ctx, `UPDATE users SET status = 'active', updated_at = now() WHERE id = $1`, t.user)
-		}
-		next := "pending"
-		if t.hasLogin {
-			if k, _, err := s.lite.KYC(ctx, t.user); err == nil && k.Status == "approved" {
-				next = "approved"
+			k, _, err := s.lite.KYC(ctx, t.user)
+			if err != nil {
+				return internal
+			}
+			if k.Status == "approved" {
+				publisherStatus = "approved"
 			}
 		}
-		_, _ = s.pool.Exec(ctx, `UPDATE publishers SET status = $3, updated_at = now() WHERE id = $1 AND tenant_id = $2`, t.row.ID, tenant, next)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return internal
+	}
+	defer tx.Rollback(ctx)
+	if t.hasLogin {
+		if _, err := tx.Exec(ctx, `UPDATE users SET status=$1, updated_at=now() WHERE id=$2`, status, t.user); err != nil {
+			return internal
+		}
+		if locked {
+			if _, err := tx.Exec(ctx, `UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL`, t.user); err != nil {
+				return internal
+			}
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE publishers SET status=$3, updated_at=now() WHERE id=$1 AND tenant_id=$2`, t.row.ID, tenant, publisherStatus); err != nil {
+		return internal
 	}
 	actor, _ := platformhttp.UserID(ctx)
-	action := "member.unlock"
-	if locked {
-		action = "member.lock"
+	if err := s.q.WithTx(tx).InsertTenantAudit(ctx, dbgen.InsertTenantAuditParams{TenantID: tenant, ActorUserID: pgUUID(actor), Action: action, Target: t.row.Email, Metadata: "{}", RequestID: platformhttp.RequestID(ctx)}); err != nil {
+		return internal
 	}
-	_ = s.q.InsertTenantAudit(ctx, dbgen.InsertTenantAuditParams{TenantID: tenant, ActorUserID: pgUUID(actor), Action: action, Target: t.row.Email, Metadata: "{}", RequestID: platformhttp.RequestID(ctx)})
+	if err := tx.Commit(ctx); err != nil {
+		return internal
+	}
 	return nil
 }

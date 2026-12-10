@@ -1,11 +1,18 @@
 {
   "desktop": {
-    "version": "2.1.46",
-    "date": "2026-12-08",
+    "version": "2.1.47",
+    "date": "2026-12-09",
     "notes": [
-      "Advertiser, dự án và chiến dịch được quản lý tại trang Admin; trên HUB các trang này chỉ xem (không thêm, sửa, xoá)."
+      "Đồng bộ hồ sơ nhân sự và trạng thái định danh giữa Admin và HUB. HUB kiểm tra quyền người sửa và ghi lịch sử thay đổi."
     ],
     "history": [
+      {
+        "version": "2.1.46",
+        "date": "2026-12-08",
+        "notes": [
+          "Advertiser, dự án và chiến dịch được quản lý tại trang Admin; trên HUB các trang này chỉ xem (không thêm, sửa, xoá)."
+        ]
+      },
       {
         "version": "2.1.45",
         "date": "2026-12-02",
@@ -223,13 +230,6 @@
         "date": "2026-11-05",
         "notes": [
           "Báo mất đơn: thêm cột Người báo; bấm vào phiếu xem chi tiết, ảnh và Lịch sử xử lý (ai làm, lúc nào)"
-        ]
-      },
-      {
-        "version": "2.1.16",
-        "date": "2026-11-04",
-        "notes": [
-          "Điện thoại không còn bị bắt cài ứng dụng (PWA): mở trình duyệt là dùng được; muốn cài vẫn cài ở phần cài đặt ứng dụng"
         ]
       }
     ]
