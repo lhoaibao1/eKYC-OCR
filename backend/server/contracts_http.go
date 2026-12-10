@@ -821,7 +821,7 @@ func (s *Server) approveWith(ctx context.Context, tenant uuid.UUID, c memberCont
 	ext := strings.ToLower(filepath.Ext(fileName))
 	signer, found := digitalSignature(ext, data)
 	if !found {
-		return "", "File này chưa có chữ ký số. Ký số bằng chữ ký của công ty (MISA eSign / token) rồi tải lên lại."
+		return "", noDigitalSignatureMsg
 	}
 	name := c.ID.String() + ext
 	if err := s.putFile(ctx, areaContracts, name, data, 0o640); err != nil {
@@ -841,6 +841,8 @@ func (s *Server) approveWith(ctx context.Context, tenant uuid.UUID, c memberCont
 	return signer, ""
 }
 
+const noDigitalSignatureMsg = "File này chưa có chữ ký số. Ký số bằng chữ ký của công ty (MISA eSign / token) rồi tải lên lại."
+
 var (
 	contractNoInName  = regexp.MustCompile(`(?i)PUCN[-_/ .]?(\d{9,12})`)
 	contractLanInName = regexp.MustCompile(`(?i)lan[-_ ]?(\d{1,3})`)
@@ -856,16 +858,43 @@ func (s *Server) approveContractsBatch(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	tenant := s.tenantOf(r)
+	files, ok := contractUploads(w, r)
+	if !ok {
+		return
+	}
+	by, base := s.adminName(r), s.appBase(r)
+	out, err := s.matchContractUploads(ctx, tenant, files, func(c memberContract, f contractUpload) (string, string) {
+		return s.approveWith(ctx, tenant, c, f.data, f.name, by, base)
+	})
+	if err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	platformhttp.WriteData(w, http.StatusOK, out)
+}
+
+type contractUpload struct {
+	name string
+	data []byte
+}
+
+type contractBatchResult struct {
+	File   string `json:"file"`
+	Number string `json:"number,omitempty"`
+	Member string `json:"member,omitempty"`
+	OK     bool   `json:"ok"`
+	Note   string `json:"note,omitempty"`
+}
+
+// contractUploads: the files of an approve-batch request, each .zip opened; ok false: the request was answered.
+// (Shared with Admin, which queues the matches for HUB — owner, 2026-12-10, admin_apply_commands.go.)
+func contractUploads(w http.ResponseWriter, r *http.Request) ([]contractUpload, bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, 300<<20)
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
 		badRequest(w, r, "Tổng dung lượng tối đa 300 MB")
-		return
+		return nil, false
 	}
-	type upload struct {
-		name string
-		data []byte
-	}
-	var files []upload
+	var files []contractUpload
 	for _, fh := range r.MultipartForm.File["files"] {
 		f, err := fh.Open()
 		if err != nil {
@@ -876,7 +905,7 @@ func (s *Server) approveContractsBatch(w http.ResponseWriter, r *http.Request) {
 		if strings.EqualFold(filepath.Ext(fh.Filename), ".zip") {
 			zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 			if err != nil {
-				files = append(files, upload{fh.Filename, nil})
+				files = append(files, contractUpload{fh.Filename, nil})
 				continue
 			}
 			for _, zf := range zr.File {
@@ -890,21 +919,26 @@ func (s *Server) approveContractsBatch(w http.ResponseWriter, r *http.Request) {
 				}
 				b, _ := io.ReadAll(io.LimitReader(rc, maxCompanyFile+1))
 				rc.Close()
-				files = append(files, upload{filepath.Base(zf.Name), b})
+				files = append(files, contractUpload{filepath.Base(zf.Name), b})
 			}
 			continue
 		}
-		files = append(files, upload{fh.Filename, data})
+		files = append(files, contractUpload{fh.Filename, data})
 	}
 	if len(files) == 0 {
 		badRequest(w, r, "Chọn các file đã ký số (.pdf, .docx hoặc một file .zip)")
-		return
+		return nil, false
 	}
+	return files, true
+}
+
+// matchContractUploads matches each file to the contract waiting for the company (by its number) and calls approve
+// for a match; approve answers (note when done, refusal to show).
+func (s *Server) matchContractUploads(ctx context.Context, tenant uuid.UUID, files []contractUpload, approve func(memberContract, contractUpload) (string, string)) ([]contractBatchResult, error) {
 	// The contracts waiting for the company, by number.
 	rows, err := s.lite.db.QueryContext(ctx, `SELECT `+contractDocCols+` FROM contract_doc WHERE tenant_id = ? AND status = 'signed'`, tenant.String())
 	if err != nil {
-		writeInternal(w, r, err)
-		return
+		return nil, err
 	}
 	waiting := map[string][]memberContract{}
 	for rows.Next() {
@@ -913,17 +947,9 @@ func (s *Server) approveContractsBatch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	rows.Close()
-	type result struct {
-		File   string `json:"file"`
-		Number string `json:"number,omitempty"`
-		Member string `json:"member,omitempty"`
-		OK     bool   `json:"ok"`
-		Note   string `json:"note,omitempty"`
-	}
-	out := []result{}
-	by, base := s.adminName(r), s.appBase(r)
+	out := []contractBatchResult{}
 	for _, f := range files {
-		res := result{File: f.name}
+		res := contractBatchResult{File: f.name}
 		switch {
 		case f.data == nil:
 			res.Note = "Không mở được file .zip"
@@ -963,17 +989,17 @@ func (s *Server) approveContractsBatch(w http.ResponseWriter, r *http.Request) {
 			}
 			c := list[0]
 			res.Member = c.PartyB.Name
-			signer, msg := s.approveWith(ctx, tenant, c, f.data, f.name, by, base)
+			note, msg := approve(c, f)
 			if msg != "" {
 				res.Note = msg
 				break
 			}
-			res.OK, res.Note = true, signer
+			res.OK, res.Note = true, note
 			delete(waiting, res.Number)
 		}
 		out = append(out, res)
 	}
-	platformhttp.WriteData(w, http.StatusOK, out)
+	return out, nil
 }
 
 // docxPlainText: the words of a .docx, for finding its contract number.

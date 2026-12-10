@@ -6,6 +6,12 @@
     "mobile": ""
   },
   {
+    "key": "hop_dong_ekyc_admin",
+    "title": "Hợp đồng và cài đặt eKYC từ Admin",
+    "desktop": "HUB tiếp nhận yêu cầu ký, nhắc ký, hủy yêu cầu, tạo lại và duyệt hợp đồng, thông tin Bên A và cài đặt eKYC do quản trị thực hiện trên Admin.",
+    "mobile": ""
+  },
+  {
     "key": "login_v2",
     "title": "Màn đăng nhập mới",
     "desktop": "Màn đăng nhập mới (3RDHub Vietnam), logo Bộ Công Thương đã thông báo.",

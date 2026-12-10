@@ -1,0 +1,350 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// Quản trị eKYC và hợp đồng từ Admin (owner, 2026-12-10): HUB runs Admin's contract / eKYC commands through its own
+// handlers, compare-and-set, once each.
+
+func aaCommandsOn(t *testing.T) {
+	t.Helper()
+	featureCache.Lock()
+	featureCache.on, featureCache.at = []string{adminCommandFeature}, time.Now().Add(time.Hour)
+	featureCache.Unlock()
+	t.Cleanup(func() {
+		featureCache.Lock()
+		featureCache.at = time.Time{}
+		featureCache.Unlock()
+	})
+}
+
+func aaCommand(t *testing.T, s *Server, tenant uuid.UUID, op string, key uuid.UUID, before any, cmd adminCommand) peopleOp {
+	t.Helper()
+	if before == nil {
+		raw, err := s.commandState(context.Background(), tenant, op, cmd.Action, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before = raw
+	}
+	return aaOp(tenant, op, key, before, cmd)
+}
+
+func aaContract(t *testing.T, s *Server, tenant, pub uuid.UUID) contractDocState {
+	t.Helper()
+	raw, err := s.commandState(context.Background(), tenant, "contract", "request", pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st contractDocState
+	_ = json.Unmarshal(raw, &st)
+	return st
+}
+
+func TestAdminApplyContractCommands(t *testing.T) {
+	s, _, _ := bootSignupServer(t)
+	ctx := context.Background()
+	tenant, slug := aaTenant(t, s)
+	m, _ := aaMember(t, s, tenant, slug, "Signer", "publisher")
+	admin, _ := aaMember(t, s, tenant, slug, "Admin", "admin")
+	aaCommandsOn(t)
+	if err := s.lite.ensureContracts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = s.lite.db.Exec(`DELETE FROM contract_doc WHERE tenant_id = ?`, tenant.String()) })
+	apply := func(actor personIDs, ops ...peopleOp) ([]string, error) {
+		t.Helper()
+		for i := range ops {
+			ops[i].Actor = actor.User.String()
+		}
+		return s.AdminApply(ctx, aaBundle(t, time.Now(), ops...))
+	}
+	expect := func(op peopleOp, want, note string) {
+		t.Helper()
+		got, n := aaResult(t, s, op.ID)
+		if got != want || !strings.Contains(n, note) {
+			t.Fatalf("%s: %s (%s), want %s (%s)", string(op.After)[:min(80, len(op.After))], got, n, want, note)
+		}
+	}
+	versions := func() int {
+		var n int
+		_ = s.lite.db.QueryRow(`SELECT count(*) FROM contract_doc WHERE tenant_id = ? AND publisher_id = ?`, tenant.String(), m.Publisher.String()).Scan(&n)
+		return n
+	}
+
+	// eKYC not done: HUB's handler refuses (4xx) → conflict with its message.
+	if _, err := s.pool.Exec(ctx, `UPDATE publishers SET status = 'pending' WHERE id = $1`, m.Publisher); err != nil {
+		t.Fatal(err)
+	}
+	early := aaCommand(t, s, tenant, "contract", m.Publisher, nil, adminCommand{Action: "request"})
+	if _, err := apply(admin, early); err != nil {
+		t.Fatal(err)
+	}
+	expect(early, "conflict", "chưa hoàn tất định danh")
+	if _, err := s.pool.Exec(ctx, `UPDATE publishers SET status = 'approved' WHERE id = $1`, m.Publisher); err != nil {
+		t.Fatal(err)
+	}
+
+	// An actor who is not the unit's admin on HUB: refused, nothing asked.
+	member := aaCommand(t, s, tenant, "contract", m.Publisher, nil, adminCommand{Action: "request"})
+	if _, err := apply(m, member); err != nil {
+		t.Fatal(err)
+	}
+	expect(member, "conflict", "quản trị đơn vị")
+	if versions() != 0 {
+		t.Fatal("refused actor asked to sign")
+	}
+
+	// A 5xx from HUB's handler is not recorded (retried); the same bundle applies once the fault is gone.
+	req := aaCommand(t, s, tenant, "contract", m.Publisher, nil, adminCommand{Action: "request"})
+	req.Actor = admin.User.String()
+	bundle := aaBundle(t, time.Now(), req)
+	if _, err := s.lite.db.Exec(`CREATE TRIGGER lab_fail_contract BEFORE INSERT ON contract_doc BEGIN SELECT RAISE(ABORT,'lab'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AdminApply(ctx, bundle); err == nil {
+		t.Fatal("5xx must fail the run")
+	}
+	var seen int
+	_ = s.lite.db.QueryRow(`SELECT count(*) FROM admin_applied_ops WHERE op_id = ?`, req.ID).Scan(&seen)
+	if seen != 0 {
+		t.Fatal("5xx recorded")
+	}
+	if _, err := s.lite.db.Exec(`DROP TRIGGER lab_fail_contract`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AdminApply(ctx, bundle); err != nil {
+		t.Fatal(err)
+	}
+	expect(req, "applied", "")
+	first := aaContract(t, s, tenant, m.Publisher)
+	if first.Status != "requested" || versions() != 1 {
+		t.Fatalf("request on HUB: %+v, %d versions", first, versions())
+	}
+	// The same bundle again: nothing new. The same click again (older before): HUB already asked.
+	lines, err := s.AdminApply(ctx, bundle)
+	if err != nil || !strings.Contains(lines[0], "đã có 1") || versions() != 1 {
+		t.Fatalf("idempotent re-run: %v %v, %d versions", lines, err, versions())
+	}
+	twice := aaCommand(t, s, tenant, "contract", m.Publisher, contractDocState{Status: "none"}, adminCommand{Action: "request"})
+	if _, err := apply(admin, twice); err != nil {
+		t.Fatal(err)
+	}
+	expect(twice, "applied", "HUB đã yêu cầu ký")
+	if versions() != 1 {
+		t.Fatal("asked twice")
+	}
+
+	// remind: applied on the same request; on another one (HUB changed) conflict.
+	remind := aaCommand(t, s, tenant, "contract", m.Publisher, nil, adminCommand{Action: "remind"})
+	stale := aaCommand(t, s, tenant, "contract", m.Publisher, contractDocState{ID: uuid.NewString(), Status: "requested"}, adminCommand{Action: "remind"})
+	if _, err := apply(admin, remind, stale); err != nil {
+		t.Fatal(err)
+	}
+	expect(remind, "applied", "")
+	expect(stale, "conflict", "HUB đã đổi khác")
+	// A second reminder within 10 minutes is not sent again.
+	remind2 := aaCommand(t, s, tenant, "contract", m.Publisher, nil, adminCommand{Action: "remind"})
+	if _, err := apply(admin, remind2); err != nil {
+		t.Fatal(err)
+	}
+	expect(remind2, "applied", "đã nhắc trong 10 phút")
+
+	// cancel: applied, then the same cancel again is a no-op.
+	cancel := aaCommand(t, s, tenant, "contract", m.Publisher, nil, adminCommand{Action: "cancel"})
+	again := aaOp(tenant, "contract", m.Publisher, first, adminCommand{Action: "cancel"})
+	if _, err := apply(admin, cancel, again); err != nil {
+		t.Fatal(err)
+	}
+	expect(cancel, "applied", "")
+	expect(again, "applied", "HUB đã hủy yêu cầu")
+	if st := aaContract(t, s, tenant, m.Publisher); st.Status != "cancelled" {
+		t.Fatalf("cancel on HUB: %+v", st)
+	}
+
+	// Ask again, the member signs; reissue voids it and asks for a new version.
+	ask := aaCommand(t, s, tenant, "contract", m.Publisher, nil, adminCommand{Action: "request"})
+	if _, err := apply(admin, ask); err != nil {
+		t.Fatal(err)
+	}
+	expect(ask, "applied", "")
+	second := aaContract(t, s, tenant, m.Publisher)
+	if _, err := s.lite.db.Exec(`UPDATE contract_doc SET status = 'signed', signed_at = ? WHERE id = ?`, time.Now().Unix(), second.ID); err != nil {
+		t.Fatal(err)
+	}
+	noReason := aaCommand(t, s, tenant, "contract", m.Publisher, nil, adminCommand{Action: "reissue"})
+	reissue := aaCommand(t, s, tenant, "contract", m.Publisher, nil, adminCommand{Action: "reissue", Reason: "Sai số tài khoản"})
+	if _, err := apply(admin, noReason, reissue); err != nil {
+		t.Fatal(err)
+	}
+	expect(noReason, "conflict", "không hợp lệ")
+	expect(reissue, "applied", "")
+	third := aaContract(t, s, tenant, m.Publisher)
+	old, err := s.contractByID(ctx, tenant, uuid.MustParse(second.ID))
+	if err != nil || old.Status != "void" || old.CloseReason != "Sai số tài khoản" || third.Status != "requested" || third.ID == second.ID {
+		t.Fatalf("reissue on HUB: old %s (%v), now %+v", old.Status, err, third)
+	}
+	redo := aaOp(tenant, "contract", m.Publisher, contractDocState{ID: second.ID, Status: "signed"}, adminCommand{Action: "reissue", Reason: "Sai số tài khoản"})
+	if _, err := apply(admin, redo); err != nil {
+		t.Fatal(err)
+	}
+	expect(redo, "applied", "HUB đã tạo lại hợp đồng")
+
+	// approve with the company-signed file: on a version not signed → conflict; signed → approved; again → no-op.
+	key := uuid.MustParse(third.ID)
+	pdf := []byte("%PDF-1.7\n1 0 obj << /Type /Sig /ByteRange [0 10 20 30] /Name (LAB Company) >> endobj\n%%EOF")
+	early2 := aaOp(tenant, "contract", key, contractDocState{ID: third.ID, Status: "signed"}, adminCommand{Action: "approve", FileName: "Hop-dong.pdf", File: pdf})
+	if _, err := apply(admin, early2); err != nil {
+		t.Fatal(err)
+	}
+	expect(early2, "conflict", "HUB đã đổi khác")
+	if _, err := s.lite.db.Exec(`UPDATE contract_doc SET status = 'signed', signed_at = ? WHERE id = ?`, time.Now().Unix(), third.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Bigger than admin-apply should hold: refused unread.
+	huge := aaCommand(t, s, tenant, "contract", key, nil, adminCommand{Action: "approve", FileName: "Hop-dong.pdf", File: make([]byte, 5<<20)})
+	if _, err := apply(admin, huge); err != nil {
+		t.Fatal(err)
+	}
+	expect(huge, "conflict", "File quá lớn")
+	unsigned := aaCommand(t, s, tenant, "contract", key, nil, adminCommand{Action: "approve", FileName: "Hop-dong.pdf", File: []byte("%PDF-1.7 plain")})
+	approve := aaCommand(t, s, tenant, "contract", key, nil, adminCommand{Action: "approve", FileName: "Hop-dong.pdf", File: pdf})
+	approve2 := aaCommand(t, s, tenant, "contract", key, nil, adminCommand{Action: "approve", FileName: "Hop-dong.pdf", File: pdf})
+	if _, err := apply(admin, unsigned, approve, approve2); err != nil {
+		t.Fatal(err)
+	}
+	expect(unsigned, "conflict", "chưa có chữ ký số")
+	expect(approve, "applied", "")
+	expect(approve2, "applied", "HUB đã duyệt")
+	if c, err := s.contractByID(ctx, tenant, key); err != nil || c.Status != "approved" || c.CompanySigner != "LAB Company" {
+		t.Fatalf("approve on HUB: %+v %v", c.Status, err)
+	}
+	// The audit row names the action, never the file.
+	var meta string
+	if err := s.pool.QueryRow(ctx, `SELECT metadata::text FROM audit_logs WHERE tenant_id = $1 AND request_id = $2`, tenant, "admin-apply:"+approve.ID).Scan(&meta); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(meta, `"approve"`) || strings.Contains(meta, "PDF") || strings.Contains(meta, "JVBER") {
+		t.Fatalf("audit metadata: %s", meta)
+	}
+
+	// Bên A: applied, no-op, conflict.
+	partyA := &contractPartyA{TaxCode: "0312345678", AccountNumber: "0011002233", Bank: "LAB Bank"}
+	setA := aaCommand(t, s, tenant, "contract", tenant, nil, adminCommand{Action: "party_a", PartyA: partyA})
+	sameA := aaOp(tenant, "contract", tenant, contractPartyA{}, adminCommand{Action: "party_a", PartyA: partyA})
+	otherA := aaOp(tenant, "contract", tenant, contractPartyA{TaxCode: "999"}, adminCommand{Action: "party_a", PartyA: &contractPartyA{TaxCode: "111"}})
+	wrongKey := aaOp(tenant, "contract", m.Publisher, contractPartyA{}, adminCommand{Action: "party_a", PartyA: partyA})
+	if _, err := apply(admin, setA, sameA, otherA, wrongKey); err != nil {
+		t.Fatal(err)
+	}
+	expect(setA, "applied", "")
+	expect(sameA, "applied", "HUB đã giống")
+	expect(otherA, "conflict", "HUB đã đổi khác")
+	expect(wrongKey, "conflict", "key hỏng")
+	if a := s.contractPartyA(ctx, tenant); a != *partyA {
+		t.Fatalf("Bên A on HUB: %+v", a)
+	}
+}
+
+func TestAdminApplyContractRequestAll(t *testing.T) {
+	s, _, _ := bootSignupServer(t)
+	ctx := context.Background()
+	tenant, slug := aaTenant(t, s)
+	m, _ := aaMember(t, s, tenant, slug, "Everyone", "publisher")
+	m2, _ := aaMember(t, s, tenant, slug, "Everyone2", "publisher")
+	admin, _ := aaMember(t, s, tenant, slug, "Admin", "admin")
+	was := requestAllPerRun
+	requestAllPerRun = 1 // two to ask: one per run
+	t.Cleanup(func() { requestAllPerRun = was })
+	if err := s.lite.ensureContracts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = s.lite.db.Exec(`DELETE FROM contract_doc WHERE tenant_id = ?`, tenant.String()) })
+	if _, err := s.pool.Exec(ctx, `UPDATE publishers SET status = CASE WHEN id IN ($2, $3) THEN 'approved' ELSE 'pending' END WHERE tenant_id = $1`, tenant, m.Publisher, m2.Publisher); err != nil {
+		t.Fatal(err)
+	}
+	all := aaCommand(t, s, tenant, "contract", tenant, nil, adminCommand{Action: "request_all"})
+	all.Actor = admin.User.String()
+	// Release item off: HUB refuses (conflict), nothing asked.
+	featureCache.Lock()
+	featureCache.on, featureCache.at = []string{}, time.Now().Add(time.Hour)
+	featureCache.Unlock()
+	off := all
+	off.ID = uuid.NewString()
+	if _, err := s.AdminApply(ctx, aaBundle(t, time.Now(), off)); err != nil {
+		t.Fatal(err)
+	}
+	if got, note := aaResult(t, s, off.ID); got != "conflict" || !strings.Contains(note, "chưa bật") {
+		t.Fatalf("release item off: %s %s", got, note)
+	}
+	aaCommandsOn(t)
+	// First run: one asked, the rest left for the next bundle (transient, not recorded).
+	bundle := aaBundle(t, time.Now(), all)
+	if _, err := s.AdminApply(ctx, bundle); err == nil || !strings.Contains(err.Error(), "còn 1") {
+		t.Fatalf("request_all first run: %v", err)
+	}
+	var seen int
+	_ = s.lite.db.QueryRow(`SELECT count(*) FROM admin_applied_ops WHERE op_id = ?`, all.ID).Scan(&seen)
+	if seen != 0 {
+		t.Fatal("partial request_all recorded")
+	}
+	if _, err := s.AdminApply(ctx, bundle); err != nil {
+		t.Fatal(err)
+	}
+	if got, note := aaResult(t, s, all.ID); got != "applied" || !strings.Contains(note, "1 thành viên") {
+		t.Fatalf("request_all: %s %s", got, note)
+	}
+	for _, p := range []personIDs{m, m2} {
+		if st := aaContract(t, s, tenant, p.Publisher); st.Status != "requested" {
+			t.Fatalf("request_all on HUB: %+v", st)
+		}
+	}
+}
+
+func TestAdminApplyEKYCSettings(t *testing.T) {
+	s, _, _ := bootSignupServer(t)
+	ctx := context.Background()
+	tenant, slug := aaTenant(t, s)
+	m, _ := aaMember(t, s, tenant, slug, "Member", "publisher")
+	admin, _ := aaMember(t, s, tenant, slug, "Admin", "admin")
+	aaCommandsOn(t)
+	t.Cleanup(func() { _ = s.lite.SaveTenantSetting(ctx, uuid.Nil, ekycSetting, "") })
+	want := &ekycSettingsState{URL: "https://ekyc.lab.example", Enabled: false}
+	set := aaCommand(t, s, tenant, "ekyc_settings", tenant, nil, adminCommand{Action: "ekyc_settings", EKYC: want})
+	if !sameState(set.Before, json.RawMessage(`{"url":"","enabled":true}`)) {
+		t.Fatalf("before: %s", set.Before)
+	}
+	byMember := aaCommand(t, s, tenant, "ekyc_settings", tenant, nil, adminCommand{Action: "ekyc_settings", EKYC: want})
+	byMember.Actor = m.User.String()
+	set.Actor = admin.User.String()
+	same := aaOp(tenant, "ekyc_settings", tenant, ekycSettingsState{Enabled: true}, adminCommand{Action: "ekyc_settings", EKYC: want})
+	same.Actor = admin.User.String()
+	other := aaOp(tenant, "ekyc_settings", tenant, ekycSettingsState{URL: "https://old.example", Enabled: true}, adminCommand{Action: "ekyc_settings", EKYC: &ekycSettingsState{Enabled: true}})
+	other.Actor = admin.User.String()
+	bundle := aaBundle(t, time.Now(), byMember, set, same, other)
+	if _, err := s.AdminApply(ctx, bundle); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		op         peopleOp
+		want, note string
+	}{{byMember, "conflict", "quản lý cài đặt"}, {set, "applied", ""}, {same, "applied", "HUB đã giống"}, {other, "conflict", "HUB đã đổi khác"}} {
+		if got, note := aaResult(t, s, c.op.ID); got != c.want || !strings.Contains(note, c.note) {
+			t.Fatalf("%s: %s (%s), want %s", c.op.ID, got, note, c.want)
+		}
+	}
+	if url, _ := s.lite.TenantSetting(ctx, uuid.Nil, ekycSetting); url != want.URL || s.ekycEnabled(ctx, tenant) {
+		t.Fatalf("eKYC on HUB: %q enabled=%v", url, s.ekycEnabled(ctx, tenant))
+	}
+	lines, err := s.AdminApply(ctx, bundle)
+	if err != nil || !strings.Contains(lines[0], "đã có 4") {
+		t.Fatalf("idempotent re-run: %v %v", lines, err)
+	}
+}

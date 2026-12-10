@@ -29,6 +29,23 @@ func (s *Server) peopleRequest(ctx context.Context, tenant, actor, key uuid.UUID
 	if err != nil {
 		return nil, err
 	}
+	// Contracts and eKYC settings (admin_apply_commands.go): the right the HUB route asks for.
+	switch op.Op {
+	case "contract":
+		if !s.isUnitAdmin(r) {
+			return nil, refusePeopleChange("cần quyền quản trị đơn vị trên HUB để quản lý hợp đồng")
+		}
+		return r, nil
+	case "ekyc_settings":
+		grants, _, err := s.authz(r)
+		if err != nil {
+			return nil, err
+		}
+		if !grants["settings.manage"].Allowed {
+			return nil, refusePeopleChange("cần quyền quản lý cài đặt trên HUB")
+		}
+		return r, nil
+	}
 	var subjectQuery string
 	switch op.Op {
 	case "lock", "member":

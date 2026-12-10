@@ -30,7 +30,8 @@ import (
 // Ops (the key is in brackets): lock [publisher] the login lock; member [publisher] name, email, phone and bank on
 // the member record; account [user] a person's own display name, phone and bank; roles / manager [tenant user];
 // kyc [user] approve / send back a pending identity or ask again; kyc_exempt [user]. Never identity fields,
-// passwords, sessions, 2FA, passkeys, OAuth, API keys or KYC files.
+// passwords, sessions, 2FA, passkeys, OAuth, API keys or KYC files. Commands (contract, ekyc_settings; owner,
+// 2026-12-10) run HUB's own handler instead: admin_apply_commands.go.
 
 const (
 	adminApplyMaxAge = 120 * time.Second
@@ -342,12 +343,15 @@ func (s *Server) applyPeopleOp(ctx context.Context, op peopleOp) (string, string
 	if err != nil || key == uuid.Nil {
 		return "conflict", "key hỏng", nil
 	}
-	if !slices.Contains(peopleOpKinds, op.Op) {
+	if !slices.Contains(peopleOpKinds, op.Op) && !isAdminCommand(op.Op) {
 		return "conflict", "thao tác lạ", nil
 	}
 	actor, err := uuid.Parse(op.Actor)
 	if err != nil || actor == uuid.Nil {
 		return "conflict", "thiếu người sửa", nil
+	}
+	if isAdminCommand(op.Op) {
+		return s.applyAdminCommand(ctx, tenant, key, actor, op) // contracts and eKYC settings (admin_apply_commands.go)
 	}
 	op.After, err = canonicalPeopleAfter(op)
 	if err != nil {

@@ -441,7 +441,11 @@ func (s *Server) sendVerification(mailCfg smtpConfig, cfg signupConfig, brand, e
 
 // sendAsync sends after the reply so every sign-up answer takes the same time; failures are logged.
 func (s *Server) sendAsync(cfg smtpConfig, msg mailMessage) {
+	// Counted with the notifications, so a short-lived command (bin/api admin-apply asking members to sign, owner,
+	// 2026-12-10) waits for its mail before exiting (WaitNotifications).
+	s.notifyWG.Add(1)
 	goSafe("signup_http:443", func() {
+		defer s.notifyWG.Done()
 		if err := sendMail(context.Background(), cfg, msg); err != nil {
 			s.log.Warn("mail send failed", "to_domain", msg.To[strings.LastIndex(msg.To, "@")+1:], "err", err)
 		}
