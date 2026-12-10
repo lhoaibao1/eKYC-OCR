@@ -117,6 +117,7 @@ func (s *Server) autoApproveContract(ctx context.Context, tenant uuid.UUID, c me
 	if n, _ := res.RowsAffected(); n == 0 {
 		return nil
 	}
+	s.idLog(ctx, tenant, uuid.Nil, "contract.approved", c.PublisherID, map[string]any{"version": c.Version, "file": fileName + ".pdf", "auto": true}) // identity_log.go
 	if uid, memberName := s.userOfPublisher(ctx, tenant, c.PublisherID); uid != uuid.Nil {
 		s.notifyUsers(tenant, "contract_approved", []uuid.UUID{uid}, map[string]string{"ten": memberName, "so_hop_dong": c.Number, "link": s.publicBase(ctx) + "/account/contract"})
 	}

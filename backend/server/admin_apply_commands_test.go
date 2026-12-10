@@ -348,3 +348,66 @@ func TestAdminApplyEKYCSettings(t *testing.T) {
 		t.Fatalf("idempotent re-run: %v %v", lines, err)
 	}
 }
+
+// Mẫu email from Admin (owner, 2026-12-10: "eKYC và Hợp đồng là cài đặt và config luôn á m ơi"): HUB saves the texts
+// through its own handler, compare-and-set on the whole stored value, behind its own release item; the contract
+// mails changing leaves a line in the identity log.
+func TestAdminApplyMailTemplates(t *testing.T) {
+	s, _, _ := bootSignupServer(t)
+	ctx := context.Background()
+	tenant, slug := aaTenant(t, s)
+	m, _ := aaMember(t, s, tenant, slug, "Member", "publisher")
+	admin, _ := aaMember(t, s, tenant, slug, "Admin", "admin")
+	t.Cleanup(func() { _ = s.lite.SaveTenantSetting(ctx, uuid.Nil, mailTemplatesKey, "") })
+	want := &mailTemplatesState{Templates: map[string]mailTemplate{"contract_request": mergeTemplate(defaultMailTemplates()["contract_request"], mailTemplate{Subject: "LAB ký hợp đồng"})}}
+	cmd := adminCommand{Action: "mail_templates", Mail: want}
+
+	// The release item off: refused.
+	off := aaCommand(t, s, tenant, "mail_templates", tenant, nil, cmd)
+	off.Actor = admin.User.String()
+	if _, err := s.AdminApply(ctx, aaBundle(t, time.Now(), off)); err != nil {
+		t.Fatal(err)
+	}
+	if got, note := aaResult(t, s, off.ID); got != "conflict" || !strings.Contains(note, "mẫu email") {
+		t.Fatalf("item off: %s %s", got, note)
+	}
+	featureCache.Lock()
+	featureCache.on, featureCache.at = []string{adminCommandFeature, mailCommandFeature}, time.Now().Add(time.Hour)
+	featureCache.Unlock()
+	t.Cleanup(func() {
+		featureCache.Lock()
+		featureCache.at = time.Time{}
+		featureCache.Unlock()
+	})
+	set := aaCommand(t, s, tenant, "mail_templates", tenant, nil, cmd)
+	if !sameState(set.Before, json.RawMessage(`{"templates":{}}`)) {
+		t.Fatalf("before: %s", set.Before)
+	}
+	set.Actor = admin.User.String()
+	byMember := aaCommand(t, s, tenant, "mail_templates", tenant, nil, cmd)
+	byMember.Actor = m.User.String()
+	same := aaOp(tenant, "mail_templates", tenant, mailTemplatesState{Templates: map[string]mailTemplate{}}, cmd)
+	same.Actor = admin.User.String()
+	other := aaOp(tenant, "mail_templates", tenant, mailTemplatesState{Templates: map[string]mailTemplate{"verify": {Subject: "x"}}}, adminCommand{Action: "mail_templates", Mail: &mailTemplatesState{}})
+	other.Actor = admin.User.String()
+	if _, err := s.AdminApply(ctx, aaBundle(t, time.Now(), byMember, set, same, other)); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		op         peopleOp
+		want, note string
+	}{{byMember, "conflict", "quản lý cài đặt"}, {set, "applied", ""}, {same, "applied", "HUB đã giống"}, {other, "conflict", "HUB đã đổi khác"}} {
+		if got, note := aaResult(t, s, c.op.ID); got != c.want || !strings.Contains(note, c.note) {
+			t.Fatalf("%s: %s (%s), want %s", c.op.ID, got, note, c.want)
+		}
+	}
+	if got := s.mailTemplates(ctx)["contract_request"].Subject; got != "LAB ký hợp đồng" {
+		t.Fatalf("subject on HUB: %q", got)
+	}
+	var logged, synced int
+	_ = s.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE action = 'contract.template_changed' AND actor_user_id = $2),
+		count(*) FILTER (WHERE action = 'admin_sync.mail_templates') FROM audit_logs WHERE tenant_id = $1`, tenant, admin.User).Scan(&logged, &synced)
+	if logged != 1 || synced != 2 {
+		t.Fatalf("audit: template_changed %d, admin_sync %d", logged, synced)
+	}
+}

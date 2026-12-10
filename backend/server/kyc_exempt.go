@@ -116,6 +116,7 @@ ON CONFLICT(user_id) DO UPDATE SET granted_by = excluded.granted_by, granted_at 
 	} else {
 		s.lite.clearKYCExempt(ctx, uid)
 	}
+	s.idLog(ctx, tenant, actor, strings.Replace(action, "member.kyc_", "kyc.", 1), uid, map[string]any{"note": note}) // identity_log.go
 	email := ""
 	_ = s.pool.QueryRow(ctx, `SELECT email FROM users WHERE id = $1`, uid).Scan(&email)
 	_ = s.q.InsertTenantAudit(ctx, dbgen.InsertTenantAuditParams{

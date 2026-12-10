@@ -41,11 +41,21 @@ import (
 // on/off switch and an address; Bên A is the company's tax code, account and bank. The company-signed file of an
 // approval is carried in the bundle (base64) and never logged, audited or written to admin_applied_ops.
 
-var adminCommandKinds = []string{"contract", "ekyc_settings"}
+var adminCommandKinds = []string{"contract", "ekyc_settings", "mail_templates"}
 
 var contractCommandActions = []string{"request", "request_all", "remind", "cancel", "reissue", "approve", "party_a"}
 
 const adminCommandFeature = "hop_dong_ekyc_admin"
+
+// The email texts (Mẫu email: the contract request and OTP mails among them) from Admin (owner, 2026-12-10: "eKYC và
+// Hợp đồng là cài đặt và config luôn á m ơi"): op "mail_templates", key = the tenant, compare-and-set on the whole
+// stored value (the changes from the default). Behind its own release item on HUB.
+const mailCommandFeature = "cai_dat_dinh_danh_admin"
+
+// mailTemplatesState: the stored mail texts (only what differs from the default; empty = all defaults).
+type mailTemplatesState struct {
+	Templates map[string]mailTemplate `json:"templates"`
+}
 
 // adminCommandMaxBytes: a bigger command (an approval's file; Admin caps it at 4 MB, base64 adds a third) is refused
 // unread — admin-apply runs in 128 MB (QA, 2026-12-10).
@@ -68,19 +78,20 @@ type ekycSettingsState struct {
 
 // adminCommand: `after` of a command op.
 type adminCommand struct {
-	Action   string             `json:"action"`
-	Reason   string             `json:"reason,omitempty"`
-	FileName string             `json:"file_name,omitempty"`
-	File     []byte             `json:"file,omitempty"`
-	PartyA   *contractPartyA    `json:"party_a,omitempty"`
-	EKYC     *ekycSettingsState `json:"ekyc,omitempty"`
+	Action   string              `json:"action"`
+	Reason   string              `json:"reason,omitempty"`
+	FileName string              `json:"file_name,omitempty"`
+	File     []byte              `json:"file,omitempty"`
+	PartyA   *contractPartyA     `json:"party_a,omitempty"`
+	EKYC     *ekycSettingsState  `json:"ekyc,omitempty"`
+	Mail     *mailTemplatesState `json:"mail,omitempty"`
 }
 
 func isAdminCommand(op string) bool { return slices.Contains(adminCommandKinds, op) }
 
 // tenantKeyed: the command is about the unit, its key is the tenant id.
 func tenantKeyed(op, action string) bool {
-	return op == "ekyc_settings" || action == "request_all" || action == "party_a"
+	return op == "ekyc_settings" || op == "mail_templates" || action == "request_all" || action == "party_a"
 }
 
 // commandState reads what a command is compared on, here (Admin's `before`; HUB's current state).
@@ -93,6 +104,12 @@ func (s *Server) commandState(ctx context.Context, tenant uuid.UUID, op, action 
 			return nil, err
 		}
 		v = ekycSettingsState{URL: url, Enabled: s.ekycEnabled(ctx, tenant)}
+	case op == "mail_templates":
+		saved, err := s.savedMailTemplates(ctx)
+		if err != nil {
+			return nil, err
+		}
+		v = mailTemplatesState{Templates: saved}
 	case action == "party_a":
 		v = s.contractPartyA(ctx, tenant)
 	case action == "request_all":
@@ -129,6 +146,9 @@ func validAdminCommand(op string, cmd adminCommand) bool {
 	if op == "ekyc_settings" {
 		return cmd.Action == "ekyc_settings" && cmd.EKYC != nil
 	}
+	if op == "mail_templates" {
+		return cmd.Action == "mail_templates" && cmd.Mail != nil
+	}
 	switch cmd.Action {
 	case "reissue":
 		return cmd.Reason != ""
@@ -145,6 +165,12 @@ func commandWant(op string, cmd adminCommand) json.RawMessage {
 	var raw []byte
 	if op == "ekyc_settings" {
 		raw, _ = json.Marshal(cmd.EKYC)
+	} else if op == "mail_templates" {
+		m := mailTemplatesState{Templates: cmd.Mail.Templates}
+		if m.Templates == nil {
+			m.Templates = map[string]mailTemplate{}
+		}
+		raw, _ = json.Marshal(m)
 	} else if cmd.Action == "party_a" {
 		raw, _ = json.Marshal(cmd.PartyA)
 	}
@@ -214,7 +240,11 @@ func (s *Server) applyAdminCommand(ctx context.Context, tenant, key, actor uuid.
 	if tenantKeyed(op.Op, cmd.Action) && key != tenant {
 		return "conflict", "key hỏng", nil
 	}
-	if !s.featureOn(ctx, adminCommandFeature) {
+	if op.Op == "mail_templates" {
+		if !s.featureOn(ctx, mailCommandFeature) {
+			return "conflict", "HUB chưa bật nhận cài đặt mẫu email từ Admin", nil
+		}
+	} else if !s.featureOn(ctx, adminCommandFeature) {
 		return "conflict", "HUB chưa bật nhận thao tác hợp đồng / eKYC từ Admin", nil
 	}
 	requestID := "admin-apply:" + op.ID
@@ -296,6 +326,9 @@ func (s *Server) runAdminCommand(r *http.Request, tenant, key uuid.UUID, op stri
 	case op == "ekyc_settings":
 		method, h = http.MethodPut, s.putEKYCSettings
 		body, _ = json.Marshal(map[string]any{"url": cmd.EKYC.URL, "enabled": cmd.EKYC.Enabled})
+	case op == "mail_templates":
+		method, h = http.MethodPut, s.putMailTemplates
+		body, _ = json.Marshal(map[string]any{"templates": cmd.Mail.Templates})
 	case cmd.Action == "party_a":
 		method, h = http.MethodPut, s.putContractPartyA
 		body, _ = json.Marshal(cmd.PartyA)

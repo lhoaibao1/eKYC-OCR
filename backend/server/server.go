@@ -398,6 +398,7 @@ func (s *Server) Handler() http.Handler {
 				r.Post("/account/passkeys", s.passkeyRegisterFinish)
 				r.Delete("/account/passkeys/{id}", s.deletePasskey)
 				r.Get("/ekyc-settings", s.getEKYCSettings)
+				r.Get("/identity-log", s.identityLog) // Nhật ký định danh & hợp đồng (identity_log.go, owner 2026-12-10)
 				r.Put("/ekyc-settings", s.putEKYCSettings)
 				r.Get("/account/kyc/{side:front|back|portrait|portrait_left|portrait_right|step_[0-9]}", s.ownKYCImage)
 				r.Get("/kyc", s.listKYC)

@@ -77,6 +77,11 @@ func (s *Server) econtractOpen(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, r, err)
 		return
 	}
+	if tid, err := uuid.Parse(tenant); err == nil { // identity_log.go
+		uid, _ := uuid.Parse(user)
+		pid, _ := uuid.Parse(pub)
+		s.idLog(ctx, tid, uid, "contract.link_opened", pid, map[string]any{"device": deviceOf(r.UserAgent())})
+	}
 	platformhttp.WriteData(w, http.StatusOK, map[string]string{"session": session})
 }
 
@@ -214,6 +219,7 @@ ON CONFLICT(tenant_id, publisher_id) DO UPDATE SET code_hash = excluded.code_has
 	vars := map[string]string{"thuong_hieu": s.loadAppearance(ctx).ProductName, "ten": b.Name, "email": who.email, "ma": code,
 		"so_hop_dong": contractNumber(b.IDNumber), "thoi_han": "10 phút"}
 	s.sendKind("contract_otp", mailCfg, renderMail(s.mailTemplates(ctx)["contract_otp"], s.mailFrame(ctx), who.email, "", vars))
+	s.idLog(ctx, who.tenant, who.user, "contract.otp_sent", who.pub, map[string]any{"email": maskEmail(who.email)}) // never the code
 	platformhttp.WriteData(w, http.StatusOK, map[string]any{"sent": true, "email": maskEmail(who.email), "wait": int(contractOTPGap.Seconds())})
 }
 
@@ -255,6 +261,7 @@ func (s *Server) econtractSign(w http.ResponseWriter, r *http.Request) {
 	}
 	if hashOTP(who.pub, strings.TrimSpace(body.Code)) != hash {
 		_, _ = s.lite.db.ExecContext(ctx, `UPDATE contract_otp SET tries = tries + 1 WHERE tenant_id = ? AND publisher_id = ?`, tenant, pub)
+		s.idLog(ctx, who.tenant, who.user, "contract.otp_wrong", who.pub, map[string]any{"tries_left": max(contractOTPTries-tries-1, 0)})
 		msg := fmt.Sprintf("Mã không đúng, còn %d lần thử", contractOTPTries-tries-1)
 		if contractOTPTries-tries-1 <= 0 {
 			msg = "Mã không đúng. Bấm gửi lại mã."
@@ -277,6 +284,7 @@ WHERE id = ? AND tenant_id = ? AND status = 'requested'`,
 		return
 	}
 	_, _ = s.lite.db.ExecContext(ctx, `DELETE FROM contract_otp WHERE tenant_id = ? AND publisher_id = ?`, tenant, pub)
+	s.idLog(ctx, who.tenant, who.user, "contract.signed", who.pub, map[string]any{"version": c.Version, "ip": platformhttp.ClientIP(r), "device": deviceOf(r.UserAgent())})
 	s.notifyManagers(who.tenant, "mgr_contract_signed", map[string]string{"ten": b.Name, "so_hop_dong": number, "link": s.appBase(r) + "/user_manager/contracts"})
 	// Party A signs by itself and approves (contract_auto.go); the minute loop retries if this run fails.
 	s.autoApproveSoon()

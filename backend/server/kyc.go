@@ -501,6 +501,7 @@ ON CONFLICT(user_id) DO UPDATE SET tenant_id=excluded.tenant_id, status='pending
 		_ = s.lite.SaveAccount(ctx, uid, p)
 	}
 	s.kycToMember(ctx, tenant, uid, k)
+	s.idLog(ctx, tenant, uid, "kyc.submitted", uid, map[string]any{"from_qr": fromQR, "device": deviceOf(r.UserAgent()), "ip": platformhttp.ClientIP(r)}) // identity_log.go
 	s.endEKYCSession(r)
 	if u, err := s.q.GetUserByID(ctx, uid); err == nil {
 		name := u.DisplayName
@@ -678,6 +679,7 @@ func (s *Server) decideKYC(r *http.Request, uid uuid.UUID, decision, note string
 		s.scanReferralUserSoon(tenant, uid)
 	}
 	k, _, _ := s.lite.KYC(ctx, uid)
+	s.idLog(ctx, uuid.Nil, uuid.Nil, "kyc."+decision, uid, map[string]any{"note": note}) // identity_log.go
 	{
 		tenant, _ := platformhttp.TenantID(ctx)
 		name := ""

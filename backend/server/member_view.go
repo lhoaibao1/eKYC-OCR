@@ -137,6 +137,7 @@ ON CONFLICT(user_id) DO UPDATE SET status = 'requested', note = excluded.note, r
 	if err != nil {
 		return kycRecord{}, err
 	}
+	s.idLog(ctx, tenant, actor, "kyc.requested", uid, map[string]any{"note": note}) // identity_log.go
 	k, _, _ := s.lite.KYC(ctx, uid)
 	s.notifyUsers(tenant, "kyc_requested", []uuid.UUID{uid}, map[string]string{"ly_do": note, "link": s.appBase(r)})
 	return k, nil

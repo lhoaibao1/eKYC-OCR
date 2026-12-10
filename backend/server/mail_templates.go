@@ -216,32 +216,68 @@ func (s *Server) putMailTemplates(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, r, "invalid json")
 		return
 	}
+	clean, err := cleanMailTemplates(body.Templates)
+	if err != nil {
+		badRequest(w, r, err.Error())
+		return
+	}
+	was := s.mailTemplates(r.Context())
+	if err := s.lite.SaveTenantSetting(r.Context(), uuid.Nil, mailTemplatesKey, mailTemplatesValue(clean)); err != nil {
+		writeInternal(w, r, err)
+		return
+	}
+	// The contract mails changed: one line in the identity log (owner, 2026-12-10, identity_log.go).
+	now := s.mailTemplates(r.Context())
+	var changed []string
+	for _, kind := range mailTemplateKinds {
+		if strings.HasPrefix(kind, "contract_") && was[kind] != now[kind] {
+			changed = append(changed, kind)
+		}
+	}
+	if len(changed) > 0 {
+		s.idLog(r.Context(), s.tenantOf(r), uuid.Nil, "contract.template_changed", uuid.Nil, map[string]any{"templates": changed})
+	}
+	s.getMailTemplates(w, r)
+}
+
+// cleanMailTemplates checks the templates sent and keeps only what differs from the default (what is stored); Admin
+// checks a change the same way before sending it to HUB (shadow_hub_commands.go).
+func cleanMailTemplates(in map[string]mailTemplate) (map[string]mailTemplate, error) {
 	defs := defaultMailTemplates()
 	clean := map[string]mailTemplate{}
-	for kind, t := range body.Templates {
+	for kind, t := range in {
 		def, ok := defs[kind]
 		if !ok {
-			badRequest(w, r, "unknown template")
-			return
+			return nil, errors.New("unknown template")
 		}
 		if err := validTemplate(t); err != nil {
-			badRequest(w, r, err.Error())
-			return
+			return nil, err
 		}
 		if merged := mergeTemplate(def, t); merged != def { // store only what differs from the default
 			clean[kind] = merged
 		}
 	}
-	value := ""
-	if len(clean) > 0 {
-		raw, _ := json.Marshal(clean)
-		value = string(raw)
+	return clean, nil
+}
+
+// mailTemplatesValue: the stored setting ("" = all defaults).
+func mailTemplatesValue(clean map[string]mailTemplate) string {
+	if len(clean) == 0 {
+		return ""
 	}
-	if err := s.lite.SaveTenantSetting(r.Context(), uuid.Nil, mailTemplatesKey, value); err != nil {
-		writeInternal(w, r, err)
-		return
+	raw, _ := json.Marshal(clean)
+	return string(raw)
+}
+
+// savedMailTemplates: the stored changes as a map (empty when none), what Admin's command compares on.
+func (s *Server) savedMailTemplates(ctx context.Context) (map[string]mailTemplate, error) {
+	out := map[string]mailTemplate{}
+	raw, err := s.lite.TenantSetting(ctx, uuid.Nil, mailTemplatesKey)
+	if err != nil || raw == "" {
+		return out, err
 	}
-	s.getMailTemplates(w, r)
+	_ = json.Unmarshal([]byte(raw), &out)
+	return out, nil
 }
 
 // previewMailTemplate renders an unsaved template with sample values; with "to" it also sends it.

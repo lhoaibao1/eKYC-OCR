@@ -1,11 +1,18 @@
 {
   "desktop": {
-    "version": "2.1.47",
-    "date": "2026-12-09",
+    "version": "2.1.48",
+    "date": "2026-12-10",
     "notes": [
-      "Đồng bộ hồ sơ nhân sự và trạng thái định danh giữa Admin và HUB. HUB kiểm tra quyền người sửa và ghi lịch sử thay đổi."
+      "Quản trị hợp đồng (gửi yêu cầu ký, nhắc ký, hủy, tạo lại, duyệt, thông tin Bên A) và cài đặt eKYC làm được trên trang Admin; HUB kiểm tra quyền người làm và ghi lịch sử."
     ],
     "history": [
+      {
+        "version": "2.1.47",
+        "date": "2026-12-09",
+        "notes": [
+          "Đồng bộ hồ sơ nhân sự và trạng thái định danh giữa Admin và HUB. HUB kiểm tra quyền người sửa và ghi lịch sử thay đổi."
+        ]
+      },
       {
         "version": "2.1.46",
         "date": "2026-12-08",
@@ -223,13 +230,6 @@
         "date": "2026-11-07",
         "notes": [
           "Link rút gọn tạo trên UAT mở được ngay trên UAT để test (trước đây trỏ nhầm sang Prod, báo không tìm thấy link)"
-        ]
-      },
-      {
-        "version": "2.1.17",
-        "date": "2026-11-05",
-        "notes": [
-          "Báo mất đơn: thêm cột Người báo; bấm vào phiếu xem chi tiết, ảnh và Lịch sử xử lý (ai làm, lúc nào)"
         ]
       }
     ]

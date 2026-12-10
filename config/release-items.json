@@ -12,6 +12,12 @@
     "mobile": ""
   },
   {
+    "key": "cai_dat_dinh_danh_admin",
+    "title": "Mẫu email hợp đồng và nhật ký định danh",
+    "desktop": "HUB nhận mẫu email (trong đó có thư yêu cầu ký và thư mã ký hợp đồng) do quản trị sửa trên Admin, và ghi nhật ký từng bước định danh và ký hợp đồng (ai làm, lúc nào) để xem trên Admin.",
+    "mobile": ""
+  },
+  {
     "key": "login_v2",
     "title": "Màn đăng nhập mới",
     "desktop": "Màn đăng nhập mới (3RDHub Vietnam), logo Bộ Công Thương đã thông báo.",

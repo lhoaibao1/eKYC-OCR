@@ -36,7 +36,7 @@ func (s *Server) peopleRequest(ctx context.Context, tenant, actor, key uuid.UUID
 			return nil, refusePeopleChange("cần quyền quản trị đơn vị trên HUB để quản lý hợp đồng")
 		}
 		return r, nil
-	case "ekyc_settings":
+	case "ekyc_settings", "mail_templates":
 		grants, _, err := s.authz(r)
 		if err != nil {
 			return nil, err

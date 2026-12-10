@@ -431,7 +431,8 @@ func (s *Server) getContractPartyA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a := s.contractPartyA(r.Context(), s.tenantOf(r))
-	platformhttp.WriteData(w, http.StatusOK, map[string]any{"party_a": a, "ready": a.TaxCode != "" && a.AccountNumber != "" && a.Bank != ""})
+	// template: the version new requests use (fixed in code; owner, 2026-12-10: shown on Định danh & Hợp đồng).
+	platformhttp.WriteData(w, http.StatusOK, map[string]any{"party_a": a, "ready": a.TaxCode != "" && a.AccountNumber != "" && a.Bank != "", "template": contractTemplateNow})
 }
 
 func publisherParam(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
@@ -487,6 +488,7 @@ func (s *Server) askToSign(ctx context.Context, tenant, pub uuid.UUID, by, appBa
 		c.ID.String(), tenant.String(), pub.String(), c.Version, c.Status, c.RequestedAt.Unix(), c.RequestedBy, c.Template); err != nil {
 		return c, err
 	}
+	s.idLog(ctx, tenant, uuid.Nil, "contract.requested", pub, map[string]any{"version": c.Version, "template": c.Template}) // identity_log.go
 	s.tellContractRequest(ctx, tenant, pub, appBase)
 	return c, nil
 }
@@ -580,8 +582,9 @@ func (s *Server) requestAllContracts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	by, base := s.adminName(r), s.appBase(r)
+	bg := context.WithoutCancel(r.Context()) // the admin stays the actor of each request in the log (identity_log.go)
 	goSafe("contracts_http:583", func() {
-		if _, err := s.askAll(context.Background(), tenant, pubs, by, base); err != nil {
+		if _, err := s.askAll(bg, tenant, pubs, by, base); err != nil {
 			s.log.Warn("contract request-all", "err", err.Error())
 		}
 	})
@@ -652,6 +655,7 @@ func (s *Server) remindContract(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.tellContractRequest(r.Context(), tenant, pub, s.appBase(r))
+	s.idLog(r.Context(), tenant, uuid.Nil, "contract.reminded", pub, map[string]any{"version": c.Version}) // identity_log.go
 	platformhttp.WriteData(w, http.StatusOK, map[string]any{"sent": true})
 }
 
@@ -662,6 +666,11 @@ func (s *Server) closeContract(r *http.Request, tenant uuid.UUID, c memberContra
 		status, time.Now().Unix(), s.adminName(r), reason, c.ID.String(), tenant.String())
 	if err == nil {
 		s.revokeContractLinks(ctx, tenant, c.PublisherID)
+		action, meta := "contract.cancelled", map[string]any{"version": c.Version}
+		if status == "void" {
+			action, meta["reason"] = "contract.reissued", reason
+		}
+		s.idLog(ctx, tenant, uuid.Nil, action, c.PublisherID, meta) // identity_log.go
 	}
 	return err
 }
@@ -835,6 +844,7 @@ func (s *Server) approveWith(ctx context.Context, tenant uuid.UUID, c memberCont
 	if n, _ := res.RowsAffected(); n == 0 {
 		return "", "Hợp đồng không còn ở trạng thái chờ duyệt"
 	}
+	s.idLog(ctx, tenant, uuid.Nil, "contract.approved", c.PublisherID, map[string]any{"version": c.Version, "file": trim(fileName, 200)}) // identity_log.go
 	if uid, memberName := s.userOfPublisher(ctx, tenant, c.PublisherID); uid != uuid.Nil {
 		s.notifyUsers(tenant, "contract_approved", []uuid.UUID{uid}, map[string]string{"ten": memberName, "so_hop_dong": c.Number, "link": appBase + "/account/contract"})
 	}
@@ -1091,9 +1101,19 @@ func (s *Server) putContractPartyA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	raw, _ := json.Marshal(a)
+	was := s.contractPartyA(r.Context(), s.tenantOf(r))
 	if err := s.lite.SaveTenantSetting(r.Context(), s.tenantOf(r), contractPartyAKey, string(raw)); err != nil {
 		writeInternal(w, r, err)
 		return
+	}
+	if was != a { // which fields changed, not their values (identity_log.go)
+		var changed []string
+		for _, f := range [][3]string{{"tax_code", was.TaxCode, a.TaxCode}, {"account_number", was.AccountNumber, a.AccountNumber}, {"bank", was.Bank, a.Bank}} {
+			if f[1] != f[2] {
+				changed = append(changed, f[0])
+			}
+		}
+		s.idLog(r.Context(), s.tenantOf(r), uuid.Nil, "contract.party_a_changed", uuid.Nil, map[string]any{"fields": changed})
 	}
 	platformhttp.WriteData(w, http.StatusOK, a)
 }

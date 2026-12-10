@@ -88,6 +88,21 @@ func (l *liteDB) ensureLicenses(ctx context.Context) error {
 
 const installedLicenseKey = "installed_license"
 
+// signingAtHub: this is Admin with the people sync on (owner, 2026-12-10: "eKYC và Hợp đồng là cài đặt và config luôn
+// á m ơi"). 3RDVN's key, the licences issued and the one installed are HUB's (its key never leaves HUB): Admin shows
+// HUB's key fingerprint and signed documents (imported) and refuses making a key, issuing or installing a licence.
+var signingAtHub = func() bool { return false }
+
+const signingAtHubMsg = "Làm việc này tại HUB"
+
+func signingRefused(w http.ResponseWriter, r *http.Request) bool {
+	if signingAtHub() {
+		platformhttp.WriteError(w, r, http.StatusConflict, "hub_only", signingAtHubMsg)
+		return true
+	}
+	return false
+}
+
 // GET /signing — the key, this system's license and the licenses issued.
 func (s *Server) getSigning(w http.ResponseWriter, r *http.Request) {
 	if !s.can(r, "settings.manage") {
@@ -97,6 +112,20 @@ func (s *Server) getSigning(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	tenant := s.tenantOf(r)
 	out := map[string]any{"key": nil, "installed": nil, "issued": []any{}, "documents": []any{}}
+	if signingAtHub() {
+		// HUB's key as its signed documents name it; the public key, licences issued and installed stay on HUB.
+		out["hub_only"], out["message"] = true, "Khóa ký, bản quyền đã cấp và bản quyền đã cài nằm trên HUB; ở đây chỉ xem."
+		var fp string
+		if s.lite.ensureDocSignatures(ctx) == nil {
+			_ = s.lite.db.QueryRowContext(ctx, `SELECT key_fp FROM doc_signature WHERE tenant_id = ? ORDER BY signed_at DESC LIMIT 1`, tenant.String()).Scan(&fp)
+		}
+		if fp != "" {
+			out["key"] = map[string]string{"fingerprint": fp, "public_key": ""}
+		}
+		out["documents"] = s.recentSignedDocs(ctx, tenant, 50)
+		platformhttp.WriteData(w, http.StatusOK, out)
+		return
+	}
 	if k, err := loadSignKey(); err == nil {
 		out["key"] = map[string]string{"fingerprint": k.Fingerprint(), "public_key": k.PublicB64()}
 	} else if err != errNoSignKey {
@@ -137,6 +166,9 @@ func (s *Server) createSigningKey(w http.ResponseWriter, r *http.Request) {
 		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "missing permission")
 		return
 	}
+	if signingRefused(w, r) {
+		return
+	}
 	k, err := createSignKey()
 	if err != nil {
 		writeInternal(w, r, err)
@@ -150,6 +182,9 @@ func (s *Server) createSigningKey(w http.ResponseWriter, r *http.Request) {
 func (s *Server) issueSoftwareLicense(w http.ResponseWriter, r *http.Request) {
 	if !s.can(r, "settings.manage") {
 		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "missing permission")
+		return
+	}
+	if signingRefused(w, r) {
 		return
 	}
 	var body licensePayload
@@ -236,6 +271,9 @@ func (s *Server) licenseFileDownload(w http.ResponseWriter, r *http.Request) {
 func (s *Server) installLicense(w http.ResponseWriter, r *http.Request) {
 	if !s.can(r, "settings.manage") {
 		platformhttp.WriteError(w, r, http.StatusForbidden, "forbidden", "missing permission")
+		return
+	}
+	if signingRefused(w, r) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)

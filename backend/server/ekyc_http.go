@@ -200,6 +200,7 @@ func (s *Server) kycHandoff(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, r, err)
 		return
 	}
+	s.idLog(ctx, tenant, uid, "ekyc.link_sent", uid, map[string]any{"phone": opts.Phone}) // identity_log.go
 	platformhttp.WriteData(w, http.StatusOK, map[string]any{"url": s.ekycLink(r, token), "expires_at": now.Add(handoffTTL)})
 }
 
@@ -234,6 +235,7 @@ func (s *Server) ekycPhoneLink(w http.ResponseWriter, r *http.Request) {
 		writeInternal(w, r, err)
 		return
 	}
+	s.idLog(ctx, tenant, uid, "ekyc.link_sent", uid, map[string]any{"phone": true, "from": "ekyc"})
 	platformhttp.WriteData(w, http.StatusOK, map[string]string{"url": s.ekycLink(r, token)})
 }
 
@@ -281,6 +283,10 @@ func (s *Server) ekycOpen(w http.ResponseWriter, r *http.Request) {
 	if err := tx.Commit(); err != nil {
 		writeInternal(w, r, err)
 		return
+	}
+	if tid, err := uuid.Parse(tenant); err == nil {
+		uid, _ := uuid.Parse(user)
+		s.idLog(ctx, tid, uid, "ekyc.opened", uid, map[string]any{"via": kind, "device": deviceOf(r.UserAgent())})
 	}
 	platformhttp.WriteData(w, http.StatusOK, map[string]string{"session": session})
 }
@@ -387,6 +393,8 @@ func (s *Server) putEKYCSettings(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, r, "invalid json")
 		return
 	}
+	before, _ := s.lite.TenantSetting(r.Context(), uuid.Nil, ekycSetting)
+	wasOn := s.ekycEnabled(r.Context(), s.tenantOf(r))
 	if body.Enabled != nil {
 		on := "1"
 		if !*body.Enabled {
@@ -409,6 +417,9 @@ func (s *Server) putEKYCSettings(w http.ResponseWriter, r *http.Request) {
 	if err := s.lite.SaveTenantSetting(r.Context(), uuid.Nil, ekycSetting, url); err != nil {
 		writeInternal(w, r, err)
 		return
+	}
+	if on := s.ekycEnabled(r.Context(), s.tenantOf(r)); before != url || on != wasOn {
+		s.idLog(r.Context(), s.tenantOf(r), uuid.Nil, "ekyc.settings_changed", uuid.Nil, map[string]any{"enabled": on, "url": url}) // identity_log.go
 	}
 	s.getEKYCSettings(w, r)
 }
