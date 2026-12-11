@@ -28,7 +28,7 @@ func aaCommandsOn(t *testing.T) {
 func aaCommand(t *testing.T, s *Server, tenant uuid.UUID, op string, key uuid.UUID, before any, cmd adminCommand) peopleOp {
 	t.Helper()
 	if before == nil {
-		raw, err := s.commandState(context.Background(), tenant, op, cmd.Action, key)
+		raw, err := s.commandState(context.Background(), tenant, op, cmd, key)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -39,7 +39,7 @@ func aaCommand(t *testing.T, s *Server, tenant uuid.UUID, op string, key uuid.UU
 
 func aaContract(t *testing.T, s *Server, tenant, pub uuid.UUID) contractDocState {
 	t.Helper()
-	raw, err := s.commandState(context.Background(), tenant, "contract", "request", pub)
+	raw, err := s.commandState(context.Background(), tenant, "contract", adminCommand{Action: "request"}, pub)
 	if err != nil {
 		t.Fatal(err)
 	}

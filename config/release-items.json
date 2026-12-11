@@ -1,5 +1,11 @@
 [
   {
+    "key": "khoan_gia_admin",
+    "title": "Khoán hoa hồng từ Admin",
+    "desktop": "Khoán giá và chia hoa hồng làm trên Admin được áp dụng cho HUB; hoa hồng các đơn được tính lại theo giá mới.",
+    "mobile": ""
+  },
+  {
     "key": "dong_bo_nhan_su_admin",
     "title": "Đồng bộ nhân sự từ Admin",
     "desktop": "HUB tiếp nhận thay đổi hồ sơ, quyền, quản lý, khóa đăng nhập và định danh do người có quyền thực hiện trên Admin.",

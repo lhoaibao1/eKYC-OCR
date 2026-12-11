@@ -41,7 +41,7 @@ import (
 // on/off switch and an address; Bên A is the company's tax code, account and bank. The company-signed file of an
 // approval is carried in the bundle (base64) and never logged, audited or written to admin_applied_ops.
 
-var adminCommandKinds = []string{"contract", "ekyc_settings", "mail_templates"}
+var adminCommandKinds = []string{"contract", "ekyc_settings", "mail_templates", "pricing"} // pricing: admin_apply_pricing.go
 
 var contractCommandActions = []string{"request", "request_all", "remind", "cancel", "reissue", "approve", "party_a"}
 
@@ -85,6 +85,7 @@ type adminCommand struct {
 	PartyA   *contractPartyA     `json:"party_a,omitempty"`
 	EKYC     *ekycSettingsState  `json:"ekyc,omitempty"`
 	Mail     *mailTemplatesState `json:"mail,omitempty"`
+	Pricing  *pricingCommand     `json:"pricing,omitempty"` // op "pricing" (admin_apply_pricing.go)
 }
 
 func isAdminCommand(op string) bool { return slices.Contains(adminCommandKinds, op) }
@@ -95,7 +96,11 @@ func tenantKeyed(op, action string) bool {
 }
 
 // commandState reads what a command is compared on, here (Admin's `before`; HUB's current state).
-func (s *Server) commandState(ctx context.Context, tenant uuid.UUID, op, action string, key uuid.UUID) (json.RawMessage, error) {
+func (s *Server) commandState(ctx context.Context, tenant uuid.UUID, op string, cmd adminCommand, key uuid.UUID) (json.RawMessage, error) {
+	if op == "pricing" {
+		return s.pricingState(ctx, tenant, cmd)
+	}
+	action := cmd.Action
 	var v any
 	switch {
 	case op == "ekyc_settings":
@@ -143,6 +148,9 @@ func (s *Server) commandState(ctx context.Context, tenant uuid.UUID, op, action 
 
 // validAdminCommand: the command is complete for its kind.
 func validAdminCommand(op string, cmd adminCommand) bool {
+	if op == "pricing" {
+		return validPricingCommand(cmd)
+	}
 	if op == "ekyc_settings" {
 		return cmd.Action == "ekyc_settings" && cmd.EKYC != nil
 	}
@@ -240,7 +248,14 @@ func (s *Server) applyAdminCommand(ctx context.Context, tenant, key, actor uuid.
 	if tenantKeyed(op.Op, cmd.Action) && key != tenant {
 		return "conflict", "key hỏng", nil
 	}
-	if op.Op == "mail_templates" {
+	if op.Op == "pricing" {
+		if pricingKey(tenant, cmd) != key {
+			return "conflict", "key hỏng", nil
+		}
+		if !s.featureOn(ctx, pricingCommandFeature) {
+			return "conflict", "HUB chưa bật nhận khoán hoa hồng từ Admin", nil
+		}
+	} else if op.Op == "mail_templates" {
 		if !s.featureOn(ctx, mailCommandFeature) {
 			return "conflict", "HUB chưa bật nhận cài đặt mẫu email từ Admin", nil
 		}
@@ -260,7 +275,7 @@ func (s *Server) applyAdminCommand(ctx context.Context, tenant, key, actor uuid.
 	if err != nil {
 		return peopleApplyFailure(err)
 	}
-	cur, err := s.commandState(ctx, tenant, op.Op, cmd.Action, key)
+	cur, err := s.commandState(ctx, tenant, op.Op, cmd, key)
 	if err != nil {
 		return "", "", err
 	}
@@ -294,7 +309,7 @@ func (s *Server) applyAdminCommand(ctx context.Context, tenant, key, actor uuid.
 		}
 		note = msg
 		if want := commandWant(op.Op, cmd); want != nil {
-			now, err := s.commandState(ctx, tenant, op.Op, cmd.Action, key)
+			now, err := s.commandState(ctx, tenant, op.Op, cmd, key)
 			if err != nil {
 				return "", "", err
 			}
@@ -318,11 +333,13 @@ func (s *Server) applyAdminCommand(ctx context.Context, tenant, key, actor uuid.
 // answer: its status and, when refused, its message; request_all calls what the route starts in the background,
 // synchronously (admin-apply is a short-lived process).
 func (s *Server) runAdminCommand(r *http.Request, tenant, key uuid.UUID, op string, cmd adminCommand) (int, string, error) {
-	method, ctype := http.MethodPost, "application/json"
+	method := http.MethodPost
 	params := map[string]string{}
 	var body []byte
 	var h http.HandlerFunc
 	switch {
+	case op == "pricing":
+		return s.runPricingCommand(r, cmd)
 	case op == "ekyc_settings":
 		method, h = http.MethodPut, s.putEKYCSettings
 		body, _ = json.Marshal(map[string]any{"url": cmd.EKYC.URL, "enabled": cmd.EKYC.Enabled})
@@ -385,27 +402,28 @@ func (s *Server) runAdminCommand(r *http.Request, tenant, key uuid.UUID, op stri
 			return http.StatusBadRequest, "thao tác lạ", nil
 		}
 	}
+	code, resp := serveAs(r, method, params, "", body, h)
+	if code < 300 {
+		return code, "", nil
+	}
+	return code, errorMessageOf(resp, code), nil
+}
+
+// serveAs runs handler h on a copy of r (the actor's request) with the route's parameters, query and JSON body; the
+// answer's status and body.
+func serveAs(r *http.Request, method string, params map[string]string, query string, body []byte, h http.HandlerFunc) (int, []byte) {
 	rctx := chi.NewRouteContext()
 	for k, v := range params {
 		rctx.URLParams.Add(k, v)
 	}
 	req := r.Clone(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))
 	req.Method = method
-	req.Header = http.Header{"Content-Type": {ctype}}
+	u := *r.URL
+	u.RawQuery = query
+	req.URL = &u
+	req.Header = http.Header{"Content-Type": {"application/json"}}
 	req.Body, req.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
 	rec := httptest.NewRecorder()
 	h(rec, req)
-	if rec.Code < 300 {
-		return rec.Code, "", nil
-	}
-	var e struct {
-		Error struct {
-			Message string `json:"message"`
-		} `json:"error"`
-	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &e)
-	if e.Error.Message == "" {
-		e.Error.Message = http.StatusText(rec.Code)
-	}
-	return rec.Code, e.Error.Message, nil
+	return rec.Code, rec.Body.Bytes()
 }

@@ -170,7 +170,9 @@ FROM conversions c JOIN publishers p ON p.id = c.publisher_id WHERE c.id = $1 AN
 // recomputeAfterPricing reprices the campaigns a pricing change touched, in the background so the page answers at
 // once; the live stream then refreshes the reports.
 func (s *Server) recomputeAfterPricing(tenant uuid.UUID, campaigns []uuid.UUID) {
+	pricingRecompute.Add(1) // admin-apply waits for it (admin_apply_pricing.go; owner, 2026-12-11)
 	goSafe("commission_recompute:164", func() {
+		defer pricingRecompute.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
 		seen := map[uuid.UUID]bool{}

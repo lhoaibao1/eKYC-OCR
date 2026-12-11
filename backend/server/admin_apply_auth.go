@@ -45,6 +45,11 @@ func (s *Server) peopleRequest(ctx context.Context, tenant, actor, key uuid.UUID
 			return nil, refusePeopleChange("cần quyền quản lý cài đặt trên HUB")
 		}
 		return r, nil
+	case "pricing": // Khoán / Chia hoa hồng (admin_apply_pricing.go; owner, 2026-12-11)
+		if err := s.pricingActorCheck(r, tenant, membership, op); err != nil {
+			return nil, err
+		}
+		return r, nil
 	}
 	var subjectQuery string
 	switch op.Op {
