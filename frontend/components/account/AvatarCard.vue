@@ -1,28 +1,32 @@
 <script setup lang="ts">
 import { Camera, Trash2 } from "lucide-vue-next"
-import { normalizeImage } from "~/lib/image/normalize"
 import { api } from "~/lib/api/client"
 import { errorMessage } from "~/lib/feedback"
-import { shrinkImage } from "~/lib/image/shrink"
 import { toast } from "~/stores/toast"
 
-// Your avatar: the mascot until you upload a photo of your own. The photo is cut to a square by the server.
+// Your avatar: the mascot until you upload a photo of your own. The chosen photo opens in AvatarCropper (drag / zoom,
+// owner 2026-12-12) and goes up as the square the person picked.
 const session = useSessionStore()
 const busy = ref(false)
 const input = ref<HTMLInputElement | null>(null)
 const name = computed(() => session.user?.display_name || session.user?.email || "")
 
-async function pick(event: Event) {
+const picked = ref<File | null>(null)
+
+function pick(event: Event) {
   const el = event.target as HTMLInputElement
   const file = el.files?.[0]
   el.value = ""
   if (!file) return
   if (file.type && !file.type.startsWith("image/") && !/\.(heic|heif)$/i.test(file.name)) return toast({ tone: "error", title: "Hãy chọn một tệp ảnh" })
+  picked.value = file
+}
+async function upload(blob: Blob) {
+  picked.value = null
   busy.value = true
   try {
-    const small = await shrinkImage(await normalizeImage(file), 1024, 0.9) // phone photos are huge; the server scales to 256 px anyway
     const form = new FormData()
-    form.append("file", small, "avatar.jpg")
+    form.append("file", blob, "avatar.jpg")
     const res = await api<{ data: { avatar_url: string } }>("/api/v1/tenant/account/avatar", { method: "POST", body: form })
     if (session.user) session.user.avatar_url = res.data.avatar_url
     toast({ tone: "success", title: "Đã đổi ảnh đại diện" })
@@ -57,6 +61,7 @@ async function remove() {
       </div>
       <input ref="input" type="file" accept="image/*,.heic,.heif" hidden @change="pick" />
     </div>
+    <AvatarCropper v-if="picked" :file="picked" @done="upload" @cancel="picked = null" />
   </section>
 </template>
 <style scoped>

@@ -1,5 +1,11 @@
 [
   {
+    "key": "anh_dai_dien_admin",
+    "title": "Ảnh đại diện từ Admin",
+    "desktop": "Ảnh đại diện đổi trên Admin được cập nhật sang HUB.",
+    "mobile": ""
+  },
+  {
     "key": "khoan_gia_admin",
     "title": "Khoán hoa hồng từ Admin",
     "desktop": "Khoán giá và chia hoa hồng làm trên Admin được áp dụng cho HUB; hoa hồng các đơn được tính lại theo giá mới.",

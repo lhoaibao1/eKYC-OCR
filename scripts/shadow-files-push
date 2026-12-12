@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Shadow run (owner, 2026-12-01: "bên Hub từ trả lại hs định danh mà bên admin vẫn chờ duyệt?" — Admin shows HUB's
+# Định danh / Hợp đồng): HUB's eKYC and contract files (sealed, as stored) go to the Admin stack every few minutes.
+# HUB's own files-export reads them (read only); rsync copies only what changed; the sealing key is never copied.
+set -euo pipefail
+cd /opt/3rdvn-affiliate-saas
+TMP=$(mktemp -d /tmp/3rdvn-shadow-files.XXXXXX)
+chmod 700 "$TMP"
+trap 'rm -rf "$TMP"' EXIT
+./bin/api files-export "$TMP" >/dev/null
+E="ssh -o BatchMode=yes -o ConnectTimeout=15 -i /root/.ssh/id_ed25519_newvps"
+B=root@180.93.195.224:/opt/3rdvn-network-prod/data
+rsync -a --exclude=key --chown=network_prod:network_prod --chmod=D700,F600 -e "$E" "$TMP/kyc/" "$B/kyc/"
+rsync -a --chown=network_prod:network_prod --chmod=D750,F640 -e "$E" "$TMP/contracts/" "$B/contracts/"
+# Ảnh đại diện (owner, 2026-12-12: "đổi avta mà k đồng bộ?"): Admin shows HUB's photos. --checksum since every export
+# writes new times (a changed time would re-version the photo's URL).
+mkdir -p "$TMP/avatars"
+rsync -a --checksum --chown=network_prod:network_prod --chmod=D700,F600 -e "$E" "$TMP/avatars/" "$B/avatars/"

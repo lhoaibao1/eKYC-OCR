@@ -1,8 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"image"
+	"image/png"
 	"strings"
 	"testing"
 	"time"
@@ -409,5 +412,53 @@ func TestAdminApplyMailTemplates(t *testing.T) {
 		count(*) FILTER (WHERE action = 'admin_sync.mail_templates') FROM audit_logs WHERE tenant_id = $1`, tenant, admin.User).Scan(&logged, &synced)
 	if logged != 1 || synced != 2 {
 		t.Fatalf("audit: template_changed %d, admin_sync %d", logged, synced)
+	}
+}
+
+// Ảnh đại diện đổi trên Admin (owner, 2026-12-12: "đổi avta mà k đồng bộ?"): HUB stores the photo of the person who
+// changed it, never someone else's, behind its own release item; empty = back to the mascot.
+func TestAdminApplyAvatar(t *testing.T) {
+	s, _, _ := bootSignupServer(t)
+	ctx := context.Background()
+	tenant, slug := aaTenant(t, s)
+	m, _ := aaMember(t, s, tenant, slug, "Member", "publisher")
+	other, _ := aaMember(t, s, tenant, slug, "Other", "publisher")
+	featureCache.Lock()
+	featureCache.on, featureCache.at = []string{avatarCommandFeature}, time.Now().Add(time.Hour)
+	featureCache.Unlock()
+	t.Cleanup(func() {
+		featureCache.Lock()
+		featureCache.at = time.Time{}
+		featureCache.Unlock()
+		s.deleteFile(ctx, areaAvatars, m.User.String()+".jpg")
+	})
+	img := image.NewRGBA(image.Rect(0, 0, 40, 30))
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	set := aaCommand(t, s, tenant, "avatar", m.User, nil, adminCommand{Action: "avatar", Avatar: buf.Bytes()})
+	set.Actor = m.User.String()
+	forOther := aaCommand(t, s, tenant, "avatar", other.User, nil, adminCommand{Action: "avatar", Avatar: buf.Bytes()})
+	forOther.Actor = m.User.String()
+	if _, err := s.AdminApply(ctx, aaBundle(t, time.Now(), set, forOther)); err != nil {
+		t.Fatal(err)
+	}
+	if got, note := aaResult(t, s, set.ID); got != "applied" {
+		t.Fatalf("own photo: %s (%s)", got, note)
+	}
+	if got, note := aaResult(t, s, forOther.ID); got != "conflict" || !strings.Contains(note, "ảnh của mình") {
+		t.Fatalf("someone else's photo: %s (%s)", got, note)
+	}
+	if s.avatarURL(m.User) == "" || s.avatarURL(other.User) != "" {
+		t.Fatalf("photos on HUB: %q %q", s.avatarURL(m.User), s.avatarURL(other.User))
+	}
+	clear := aaCommand(t, s, tenant, "avatar", m.User, nil, adminCommand{Action: "avatar"})
+	clear.Actor = m.User.String()
+	if _, err := s.AdminApply(ctx, aaBundle(t, time.Now(), clear)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := aaResult(t, s, clear.ID); got != "applied" || s.avatarURL(m.User) != "" {
+		t.Fatalf("back to the mascot: %s %q", got, s.avatarURL(m.User))
 	}
 }

@@ -41,7 +41,13 @@ import (
 // on/off switch and an address; Bên A is the company's tax code, account and bank. The company-signed file of an
 // approval is carried in the bundle (base64) and never logged, audited or written to admin_applied_ops.
 
-var adminCommandKinds = []string{"contract", "ekyc_settings", "mail_templates", "pricing"} // pricing: admin_apply_pricing.go
+var adminCommandKinds = []string{"contract", "ekyc_settings", "mail_templates", "pricing", "avatar"} // pricing: admin_apply_pricing.go
+
+// Ảnh đại diện đổi trên Admin (owner, 2026-12-12: "đổi avta mà k đồng bộ?"): op "avatar", key = the person (only their
+// own photo), after = {action "avatar", avatar: the square JPEG Admin stored; empty = back to the mascot}. Not
+// compare-and-set (a person's own photo, last change wins); HUB cuts it again (squareAvatar) and stores it as its own
+// upload would. HUB's photos go to Admin with the files push (scripts/shadow-files-push). Behind its own release item.
+const avatarCommandFeature = "anh_dai_dien_admin"
 
 var contractCommandActions = []string{"request", "request_all", "remind", "cancel", "reissue", "approve", "party_a"}
 
@@ -86,6 +92,7 @@ type adminCommand struct {
 	EKYC     *ekycSettingsState  `json:"ekyc,omitempty"`
 	Mail     *mailTemplatesState `json:"mail,omitempty"`
 	Pricing  *pricingCommand     `json:"pricing,omitempty"` // op "pricing" (admin_apply_pricing.go)
+	Avatar   []byte              `json:"avatar,omitempty"`  // op "avatar": the photo (JPEG), empty = mascot
 }
 
 func isAdminCommand(op string) bool { return slices.Contains(adminCommandKinds, op) }
@@ -99,6 +106,9 @@ func tenantKeyed(op, action string) bool {
 func (s *Server) commandState(ctx context.Context, tenant uuid.UUID, op string, cmd adminCommand, key uuid.UUID) (json.RawMessage, error) {
 	if op == "pricing" {
 		return s.pricingState(ctx, tenant, cmd)
+	}
+	if op == "avatar" {
+		return json.RawMessage(`{}`), nil
 	}
 	action := cmd.Action
 	var v any
@@ -151,6 +161,9 @@ func validAdminCommand(op string, cmd adminCommand) bool {
 	if op == "pricing" {
 		return validPricingCommand(cmd)
 	}
+	if op == "avatar" {
+		return cmd.Action == "avatar" && len(cmd.Avatar) <= avatarMaxBytes
+	}
 	if op == "ekyc_settings" {
 		return cmd.Action == "ekyc_settings" && cmd.EKYC != nil
 	}
@@ -187,7 +200,7 @@ func commandWant(op string, cmd adminCommand) json.RawMessage {
 
 // commandVerdict: run HUB's handler, or "applied" (HUB already shows the result) / "conflict" with a note.
 func (s *Server) commandVerdict(ctx context.Context, tenant, key uuid.UUID, op string, cmd adminCommand, before, cur json.RawMessage) (run bool, result, note string, err error) {
-	if cmd.Action == "request_all" {
+	if cmd.Action == "request_all" || op == "avatar" {
 		return true, "", "", nil
 	}
 	if want := commandWant(op, cmd); want != nil {
@@ -254,6 +267,10 @@ func (s *Server) applyAdminCommand(ctx context.Context, tenant, key, actor uuid.
 		}
 		if !s.featureOn(ctx, pricingCommandFeature) {
 			return "conflict", "HUB chưa bật nhận khoán hoa hồng từ Admin", nil
+		}
+	} else if op.Op == "avatar" {
+		if !s.featureOn(ctx, avatarCommandFeature) {
+			return "conflict", "HUB chưa bật nhận ảnh đại diện từ Admin", nil
 		}
 	} else if op.Op == "mail_templates" {
 		if !s.featureOn(ctx, mailCommandFeature) {
@@ -340,6 +357,19 @@ func (s *Server) runAdminCommand(r *http.Request, tenant, key uuid.UUID, op stri
 	switch {
 	case op == "pricing":
 		return s.runPricingCommand(r, cmd)
+	case op == "avatar":
+		if len(cmd.Avatar) == 0 {
+			s.deleteFile(r.Context(), areaAvatars, key.String()+".jpg")
+			return http.StatusOK, "về mascot", nil
+		}
+		jpg, err := squareAvatar(cmd.Avatar)
+		if err != nil {
+			return http.StatusBadRequest, err.Error(), nil
+		}
+		if err := s.putFile(r.Context(), areaAvatars, key.String()+".jpg", jpg, 0o600); err != nil {
+			return 0, "", err
+		}
+		return http.StatusOK, "đổi ảnh", nil
 	case op == "ekyc_settings":
 		method, h = http.MethodPut, s.putEKYCSettings
 		body, _ = json.Marshal(map[string]any{"url": cmd.EKYC.URL, "enabled": cmd.EKYC.Enabled})
