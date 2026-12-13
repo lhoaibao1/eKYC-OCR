@@ -41,7 +41,7 @@ import (
 // on/off switch and an address; Bên A is the company's tax code, account and bank. The company-signed file of an
 // approval is carried in the bundle (base64) and never logged, audited or written to admin_applied_ops.
 
-var adminCommandKinds = []string{"contract", "ekyc_settings", "mail_templates", "pricing", "avatar"} // pricing: admin_apply_pricing.go
+var adminCommandKinds = []string{"contract", "ekyc_settings", "mail_templates", "pricing", "avatar", "membership"} // pricing: admin_apply_pricing.go
 
 // Ảnh đại diện đổi trên Admin (owner, 2026-12-12: "đổi avta mà k đồng bộ?"): op "avatar", key = the person (only their
 // own photo), after = {action "avatar", avatar: the square JPEG Admin stored; empty = back to the mascot}. Not
@@ -93,6 +93,7 @@ type adminCommand struct {
 	Mail     *mailTemplatesState `json:"mail,omitempty"`
 	Pricing  *pricingCommand     `json:"pricing,omitempty"` // op "pricing" (admin_apply_pricing.go)
 	Avatar   []byte              `json:"avatar,omitempty"`  // op "avatar": the photo (JPEG), empty = mascot
+	Member   *membershipCommand  `json:"member,omitempty"`  // op "membership" (admin_apply_membership.go)
 }
 
 func isAdminCommand(op string) bool { return slices.Contains(adminCommandKinds, op) }
@@ -109,6 +110,12 @@ func (s *Server) commandState(ctx context.Context, tenant uuid.UUID, op string, 
 	}
 	if op == "avatar" {
 		return json.RawMessage(`{}`), nil
+	}
+	if op == "membership" {
+		if cmd.Member == nil {
+			return nil, errors.New("thiếu dữ liệu tham gia")
+		}
+		return s.membershipStateOf(ctx, tenant, cmd.Member)
 	}
 	action := cmd.Action
 	var v any
@@ -164,6 +171,9 @@ func validAdminCommand(op string, cmd adminCommand) bool {
 	if op == "avatar" {
 		return cmd.Action == "avatar" && len(cmd.Avatar) <= avatarMaxBytes
 	}
+	if op == "membership" {
+		return validMembershipCommand(cmd)
+	}
 	if op == "ekyc_settings" {
 		return cmd.Action == "ekyc_settings" && cmd.EKYC != nil
 	}
@@ -184,7 +194,9 @@ func validAdminCommand(op string, cmd adminCommand) bool {
 // commandWant: the state a settings command leaves.
 func commandWant(op string, cmd adminCommand) json.RawMessage {
 	var raw []byte
-	if op == "ekyc_settings" {
+	if op == "membership" {
+		raw, _ = json.Marshal(membershipState{Status: cmd.Member.Status})
+	} else if op == "ekyc_settings" {
 		raw, _ = json.Marshal(cmd.EKYC)
 	} else if op == "mail_templates" {
 		m := mailTemplatesState{Templates: cmd.Mail.Templates}
@@ -267,6 +279,13 @@ func (s *Server) applyAdminCommand(ctx context.Context, tenant, key, actor uuid.
 		}
 		if !s.featureOn(ctx, pricingCommandFeature) {
 			return "conflict", "HUB chưa bật nhận khoán hoa hồng từ Admin", nil
+		}
+	} else if op.Op == "membership" {
+		if membershipKey(*cmd.Member) != key {
+			return "conflict", "key hỏng", nil
+		}
+		if !s.featureOn(ctx, membershipCommandFeature) {
+			return "conflict", "HUB chưa bật nhận duyệt Publisher tham gia từ Admin", nil
 		}
 	} else if op.Op == "avatar" {
 		if !s.featureOn(ctx, avatarCommandFeature) {
@@ -357,6 +376,8 @@ func (s *Server) runAdminCommand(r *http.Request, tenant, key uuid.UUID, op stri
 	switch {
 	case op == "pricing":
 		return s.runPricingCommand(r, cmd)
+	case op == "membership":
+		return s.runMembershipCommand(r, cmd)
 	case op == "avatar":
 		if len(cmd.Avatar) == 0 {
 			s.deleteFile(r.Context(), areaAvatars, key.String()+".jpg")

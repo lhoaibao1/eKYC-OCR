@@ -462,3 +462,93 @@ func TestAdminApplyAvatar(t *testing.T) {
 		t.Fatalf("back to the mascot: %s %q", got, s.avatarURL(m.User))
 	}
 }
+
+// Publisher tham gia chiến dịch từ Admin (owner, 2026-12-13): HUB runs its own upsertMembership for the actor when the
+// status is still what Admin saw; already there → applied; HUB changed meanwhile → conflict; a member without the
+// campaigns right is refused; behind its own release item.
+func TestAdminApplyMembership(t *testing.T) {
+	s, _, _ := bootSignupServer(t)
+	ctx := context.Background()
+	tenant, slug := aaTenant(t, s)
+	m, _ := aaMember(t, s, tenant, slug, "Joiner", "publisher")
+	admin, _ := aaMember(t, s, tenant, slug, "Admin", "admin")
+	adv, project, camp := uuid.New(), uuid.New(), uuid.New()
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO advertisers(id,tenant_id,name,status,integration_status) VALUES($1,$2,'Member adv','active','unconfigured')`, []any{adv, tenant}},
+		{`INSERT INTO projects(id,tenant_id,advertiser_id,name,status) VALUES($1,$2,$3,'Member proj','active')`, []any{project, tenant, adv}},
+		{`INSERT INTO campaigns(id,tenant_id,project_id,name,slug,status,destination_url,postback_token_hash,eligibility,commission) VALUES($1,$2,$3,'Member camp',$4,'active','https://example.test',$5,'open','{}')`, []any{camp, tenant, project, "MEM" + camp.String()[:8], hashToken(camp.String())}},
+		{`INSERT INTO campaign_memberships(tenant_id,campaign_id,publisher_id,status) VALUES($1,$2,$3,'pending')`, []any{tenant, camp, m.Publisher}},
+	} {
+		if _, err := s.pool.Exec(ctx, q.sql, q.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = s.pool.Exec(context.Background(), `DELETE FROM campaign_memberships WHERE campaign_id = $1`, camp)
+		_, _ = s.pool.Exec(context.Background(), `DELETE FROM campaigns WHERE id = $1`, camp)
+		_, _ = s.pool.Exec(context.Background(), `DELETE FROM projects WHERE id = $1`, project)
+		_, _ = s.pool.Exec(context.Background(), `DELETE FROM advertisers WHERE id = $1`, adv)
+	})
+	cmd := func(status string) adminCommand {
+		return adminCommand{Action: "membership", Member: &membershipCommand{Campaign: camp, Publisher: m.Publisher, Status: status}}
+	}
+	key := membershipKey(*cmd("approved").Member)
+	status := func() string {
+		var st string
+		_ = s.pool.QueryRow(ctx, `SELECT status FROM campaign_memberships WHERE campaign_id=$1 AND publisher_id=$2`, camp, m.Publisher).Scan(&st)
+		return st
+	}
+
+	// Switch off: refused, nothing written.
+	off := aaCommand(t, s, tenant, "membership", key, nil, cmd("approved"))
+	off.Actor = admin.User.String()
+	if _, err := s.AdminApply(ctx, aaBundle(t, time.Now(), off)); err != nil {
+		t.Fatal(err)
+	}
+	if got, note := aaResult(t, s, off.ID); got != "conflict" || !strings.Contains(note, "chưa bật") || status() != "pending" {
+		t.Fatalf("switch off: %s (%s) status %s", got, note, status())
+	}
+
+	featureCache.Lock()
+	featureCache.on, featureCache.at = []string{membershipCommandFeature}, time.Now().Add(time.Hour)
+	featureCache.Unlock()
+	t.Cleanup(func() {
+		featureCache.Lock()
+		featureCache.at = time.Time{}
+		featureCache.Unlock()
+	})
+	approve := aaCommand(t, s, tenant, "membership", key, nil, cmd("approved"))
+	approve.Actor = admin.User.String()
+	byMember := aaCommand(t, s, tenant, "membership", key, nil, cmd("approved"))
+	byMember.Actor = m.User.String()
+	stale := aaOp(tenant, "membership", key, membershipState{Status: "rejected"}, cmd("disabled"))
+	stale.Actor = admin.User.String()
+	// A member without campaigns.manage first (status must stay pending), then the admin.
+	if _, err := s.AdminApply(ctx, aaBundle(t, time.Now(), byMember, stale)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := aaResult(t, s, byMember.ID); got != "conflict" || status() != "pending" {
+		t.Fatalf("member without the right: %s, status %s", got, status())
+	}
+	if got, note := aaResult(t, s, stale.ID); got != "conflict" {
+		t.Fatalf("HUB differs from before: %s (%s)", got, note)
+	}
+	if _, err := s.AdminApply(ctx, aaBundle(t, time.Now(), approve)); err != nil {
+		t.Fatal(err)
+	}
+	if got, note := aaResult(t, s, approve.ID); got != "applied" || status() != "approved" {
+		t.Fatalf("approve: %s (%s) status %s", got, note, status())
+	}
+	// Already approved on HUB: the same wish is applied without a second run.
+	again := aaOp(tenant, "membership", key, membershipState{Status: "pending"}, cmd("approved"))
+	again.Actor = admin.User.String()
+	if _, err := s.AdminApply(ctx, aaBundle(t, time.Now(), again)); err != nil {
+		t.Fatal(err)
+	}
+	if got, note := aaResult(t, s, again.ID); got != "applied" || !strings.Contains(note, "HUB đã giống") {
+		t.Fatalf("already there: %s (%s)", got, note)
+	}
+}

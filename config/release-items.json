@@ -1,5 +1,11 @@
 [
   {
+    "key": "tham_gia_admin",
+    "title": "Duyệt Publisher tham gia từ Admin",
+    "desktop": "Duyệt, từ chối, tạm khóa hoặc thêm Publisher vào chiến dịch làm trên Admin được áp dụng cho HUB.",
+    "mobile": ""
+  },
+  {
     "key": "anh_dai_dien_admin",
     "title": "Ảnh đại diện từ Admin",
     "desktop": "Ảnh đại diện đổi trên Admin được cập nhật sang HUB.",

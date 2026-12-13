@@ -45,6 +45,8 @@ func (s *Server) peopleRequest(ctx context.Context, tenant, actor, key uuid.UUID
 			return nil, refusePeopleChange("cần quyền quản lý cài đặt trên HUB")
 		}
 		return r, nil
+	case "membership": // the HUB route's own right (campaigns.manage) is checked by its handler (admin_apply_membership.go)
+		return r, nil
 	case "avatar": // only one's own photo (admin_apply_commands.go; owner, 2026-12-12)
 		if actor != key {
 			return nil, refusePeopleChange("chỉ được đổi ảnh của mình")
