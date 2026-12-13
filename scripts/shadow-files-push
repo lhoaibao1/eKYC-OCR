@@ -12,7 +12,9 @@ E="ssh -o BatchMode=yes -o ConnectTimeout=15 -i /root/.ssh/id_ed25519_newvps"
 B=root@180.93.195.224:/opt/3rdvn-network-prod/data
 rsync -a --exclude=key --chown=network_prod:network_prod --chmod=D700,F600 -e "$E" "$TMP/kyc/" "$B/kyc/"
 rsync -a --chown=network_prod:network_prod --chmod=D750,F640 -e "$E" "$TMP/contracts/" "$B/contracts/"
-# Ảnh đại diện (owner, 2026-12-12: "đổi avta mà k đồng bộ?"): Admin shows HUB's photos. --checksum since every export
-# writes new times (a changed time would re-version the photo's URL).
+# Ảnh đại diện (owner, 2026-12-12: "đổi avta mà k đồng bộ?"; 2026-12-13: "xóa luôn đi"): Admin shows HUB's photos, and
+# a photo removed on HUB goes from Admin too (--delete, this folder only). --checksum since every export writes new
+# times (a changed time would re-version the photo's URL). A photo changed on Admin waits here until HUB has applied it
+# (avatar op, 1–6 minutes) — HUB wins, as everywhere.
 mkdir -p "$TMP/avatars"
-rsync -a --checksum --chown=network_prod:network_prod --chmod=D700,F600 -e "$E" "$TMP/avatars/" "$B/avatars/"
+rsync -a --no-times --checksum --delete --chown=network_prod:network_prod --chmod=D700,F600 -e "$E" "$TMP/avatars/" "$B/avatars/"
