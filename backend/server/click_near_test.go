@@ -92,3 +92,76 @@ func TestImportAttachesMembersClickByClickTime(t *testing.T) {
 		t.Fatalf("far click time: %v", got)
 	}
 }
+
+// owner, 2026-12-13: Tinvay order 501621459 came back with no member and no click. The member had clicked the old
+// TINVAY link, the order returned under TINVAY-CPS2 and both are the same AccessTrade deep link, so the click time was
+// only looked up in CPS2. The click on a campaign with the same deep link now counts — and only then: another deep
+// link, or a shared Scaleo /click, never does.
+func TestImportFindsMemberByClickOnSameDeepLinkCampaign(t *testing.T) {
+	s, _, tenant := bootSignupServer(t)
+	ctx := context.Background()
+	adv, project, camp, old, otherLink, scaleoA, scaleoB, pub := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := s.pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all := []uuid.UUID{camp, old, otherLink, scaleoA, scaleoB}
+	t.Cleanup(func() {
+		for _, c := range all {
+			_, _ = s.pool.Exec(ctx, `DELETE FROM ledger_entries WHERE conversion_id IN (SELECT id FROM conversions WHERE campaign_id=$1)`, c)
+			_, _ = s.pool.Exec(ctx, `DELETE FROM earnings WHERE conversion_id IN (SELECT id FROM conversions WHERE campaign_id=$1)`, c)
+			_, _ = s.pool.Exec(ctx, `DELETE FROM conversions WHERE campaign_id=$1`, c)
+			_, _ = s.pool.Exec(ctx, `DELETE FROM clicks WHERE campaign_id=$1`, c)
+			_, _ = s.pool.Exec(ctx, `DELETE FROM campaigns WHERE id=$1`, c)
+		}
+		_, _ = s.pool.Exec(ctx, `DELETE FROM projects WHERE id=$1`, project)
+		_, _ = s.pool.Exec(ctx, `DELETE FROM advertisers WHERE id=$1`, adv)
+		_, _ = s.pool.Exec(ctx, `DELETE FROM publishers WHERE id=$1`, pub)
+	})
+	exec(`INSERT INTO advertisers(id,tenant_id,name,status,integration_status) VALUES($1,$2,'Link test','active','unconfigured')`, adv, tenant)
+	exec(`INSERT INTO projects(id,tenant_id,advertiser_id,name,status) VALUES($1,$2,$3,'Link test','active')`, project, tenant, adv)
+	exec(`INSERT INTO publishers(id,tenant_id,name,email,status) VALUES($1,$2,'Link test',$3,'approved')`, pub, tenant, pub.String()+"@example.test")
+	mk := func(id uuid.UUID, url string) {
+		exec(`INSERT INTO campaigns(id,tenant_id,project_id,name,slug,status,destination_url,postback_token_hash,eligibility,commission) VALUES($1,$2,$3,'Link test',$4,'active',$5,$6,'open','{"advertiser":{"model":"percent","rate_bps":200},"publisher":{"model":"percent","rate_bps":100}}')`,
+			id, tenant, project, id.String(), url, hashToken(id.String()))
+	}
+	deep := "https://go.isclix.com/deep_link/v6/111/222"
+	mk(camp, deep+"?sub4=oneatweb&aff_sub={click_id}")
+	mk(old, deep+"?sub4=oneatweb&Subid={sub1}")
+	mk(otherLink, "https://go.isclix.com/deep_link/v6/111/333?sub4=oneatweb")
+	mk(scaleoA, "https://go.dinos.click/click?a=1&o=1&aff_click_id={click_id}")
+	mk(scaleoB, "https://go.dinos.click/click?a=1&o=2&aff_click_id={click_id}")
+	click := func(c uuid.UUID, at time.Time) uuid.UUID {
+		id := uuid.New()
+		exec(`INSERT INTO clicks (id, public_id, tenant_id, tracking_link_id, publisher_id, campaign_id, project_id, occurred_at, destination) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'https://example.test')`,
+			id, "clk_l"+uuid.NewString()[:12], tenant, uuid.New(), pub, c, project, at)
+		return id
+	}
+	if got := s.sameLinkCampaigns(ctx, tenant, camp); len(got) != 2 {
+		t.Fatalf("same deep link: %v, want camp + old only", got)
+	}
+	if got := s.sameLinkCampaigns(ctx, tenant, scaleoA); len(got) != 1 {
+		t.Fatalf("Scaleo offers share /click but not a campaign: %v", got)
+	}
+	t1 := time.Date(2026, 12, 13, 18, 6, 11, 0, vnLocation())
+	mine := click(old, t1)                  // the click, on the old campaign
+	click(otherLink, t1.Add(2*time.Second)) // another deep link: ignored
+	if got := s.memberByClickTime(ctx, tenant, camp, "2026-12-13T18:06:14"); got != pub {
+		t.Fatalf("member by click on the same deep link: %v", got)
+	}
+	if got := s.clickNear(ctx, tenant, camp, pub, "2026-12-13T18:06:14"); got != mine {
+		t.Fatalf("click on the old campaign: %v, want %v", got, mine)
+	}
+	// A click only on another deep link, or on another Scaleo offer, names nobody.
+	only := time.Date(2026, 12, 13, 20, 0, 0, 0, vnLocation())
+	click(otherLink, only)
+	click(scaleoB, only)
+	if got := s.memberByClickTime(ctx, tenant, camp, "2026-12-13T20:00:01"); got != uuid.Nil {
+		t.Fatalf("other deep link: %v", got)
+	}
+	if got := s.memberByClickTime(ctx, tenant, scaleoA, "2026-12-13T20:00:01"); got != uuid.Nil {
+		t.Fatalf("other Scaleo offer: %v", got)
+	}
+}

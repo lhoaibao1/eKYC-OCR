@@ -692,6 +692,29 @@ func (s *Server) clickIDIn(ctx context.Context, tenant, campaign uuid.UUID, para
 
 var clickIDPattern = regexp.MustCompile(`clk_[0-9a-f]{32}`)
 
+// sameLinkCampaigns: the campaign and every other campaign of the unit that sends people to the same AccessTrade
+// deep link (owner, 2026-12-13: Tinvay order 501621459 came back with no member and no click — the member had clicked
+// the old TINVAY link, the order returned under TINVAY-CPS2, and both are the same AccessTrade campaign, so the click
+// time was only looked up in CPS2). Only deep links: the path names the partner campaign, whereas Scaleo's /click
+// is shared by every offer.
+func (s *Server) sameLinkCampaigns(ctx context.Context, tenant, campaign uuid.UUID) []uuid.UUID {
+	ids := []uuid.UUID{campaign}
+	rows, err := s.pool.Query(ctx, `SELECT c2.id FROM campaigns c1 JOIN campaigns c2 ON c2.tenant_id = c1.tenant_id
+		AND split_part(c2.destination_url, '?', 1) = split_part(c1.destination_url, '?', 1)
+		WHERE c1.id = $1 AND c1.tenant_id = $2 AND c2.id <> c1.id AND c1.destination_url LIKE '%/deep_link/%'`, campaign, tenant)
+	if err != nil {
+		return ids
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id uuid.UUID
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 // memberByClickTime: an order that came back without its member code (owner, 2026-10-08: links copied without
 // their tail; ACCESSTRADE does not return our aff_sub) belongs to the one member whose HUB click on this campaign is
 // within a minute of the partner's click time (Vietnam time). Two or more members in that minute: nobody.
@@ -700,8 +723,8 @@ func (s *Server) memberByClickTime(ctx context.Context, tenant, campaign uuid.UU
 	if err != nil {
 		return uuid.Nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT DISTINCT publisher_id FROM clicks WHERE tenant_id = $1 AND campaign_id = $2 AND occurred_at BETWEEN $3 AND $4 AND publisher_id IS NOT NULL`,
-		tenant, campaign, t.Add(-time.Minute), t.Add(time.Minute))
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT publisher_id FROM clicks WHERE tenant_id = $1 AND campaign_id = ANY($2) AND occurred_at BETWEEN $3 AND $4 AND publisher_id IS NOT NULL`,
+		tenant, s.sameLinkCampaigns(ctx, tenant, campaign), t.Add(-time.Minute), t.Add(time.Minute))
 	if err != nil {
 		return uuid.Nil
 	}
@@ -733,8 +756,8 @@ func (s *Server) clickNear(ctx context.Context, tenant, campaign, pub uuid.UUID,
 		return uuid.Nil
 	}
 	var id uuid.UUID
-	_ = s.pool.QueryRow(ctx, `SELECT id FROM clicks WHERE tenant_id = $1 AND campaign_id = $2 AND publisher_id = $3 AND occurred_at BETWEEN $4 AND $5
-ORDER BY abs(extract(epoch FROM occurred_at - $6::timestamptz)) LIMIT 1`, tenant, campaign, pub, t.Add(-time.Minute), t.Add(time.Minute), t).Scan(&id)
+	_ = s.pool.QueryRow(ctx, `SELECT id FROM clicks WHERE tenant_id = $1 AND campaign_id = ANY($2) AND publisher_id = $3 AND occurred_at BETWEEN $4 AND $5
+ORDER BY abs(extract(epoch FROM occurred_at - $6::timestamptz)) LIMIT 1`, tenant, s.sameLinkCampaigns(ctx, tenant, campaign), pub, t.Add(-time.Minute), t.Add(time.Minute), t).Scan(&id)
 	return id
 }
 
