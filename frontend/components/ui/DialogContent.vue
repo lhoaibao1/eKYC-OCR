@@ -12,7 +12,7 @@ withDefaults(defineProps<{ title: string; description?: string; size?: "md" | "l
       <div class="nova-modal__header">
         <div class="nova-modal__header-copy">
           <DialogTitle class="nova-modal__title">{{ title }}</DialogTitle>
-          <p v-if="description" class="nova-modal__desc">{{ description }}</p>
+          <p v-if="description" class="nova-modal__desc sr-only">{{ description }}</p> <!-- owner, 2026-12-13: no visible descriptions; kept for screen readers -->
         </div>
         <DialogClose class="nova-modal__close" aria-label="Đóng">
           <X :size="16" />
