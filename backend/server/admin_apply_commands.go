@@ -41,7 +41,7 @@ import (
 // on/off switch and an address; Bên A is the company's tax code, account and bank. The company-signed file of an
 // approval is carried in the bundle (base64) and never logged, audited or written to admin_applied_ops.
 
-var adminCommandKinds = []string{"contract", "ekyc_settings", "mail_templates", "pricing", "avatar", "membership", "payout"} // pricing: admin_apply_pricing.go
+var adminCommandKinds = []string{"contract", "ekyc_settings", "mail_templates", "pricing", "avatar", "membership", "payout", "withdrawal"} // pricing: admin_apply_pricing.go
 
 // Ảnh đại diện đổi trên Admin (owner, 2026-12-12: "đổi avta mà k đồng bộ?"): op "avatar", key = the person (only their
 // own photo), after = {action "avatar", avatar: the square JPEG Admin stored; empty = back to the mascot}. Not
@@ -84,17 +84,18 @@ type ekycSettingsState struct {
 
 // adminCommand: `after` of a command op.
 type adminCommand struct {
-	Action   string              `json:"action"`
-	Reason   string              `json:"reason,omitempty"`
-	FileName string              `json:"file_name,omitempty"`
-	File     []byte              `json:"file,omitempty"`
-	PartyA   *contractPartyA     `json:"party_a,omitempty"`
-	EKYC     *ekycSettingsState  `json:"ekyc,omitempty"`
-	Mail     *mailTemplatesState `json:"mail,omitempty"`
-	Pricing  *pricingCommand     `json:"pricing,omitempty"` // op "pricing" (admin_apply_pricing.go)
-	Avatar   []byte              `json:"avatar,omitempty"`  // op "avatar": the photo (JPEG), empty = mascot
-	Member   *membershipCommand  `json:"member,omitempty"`  // op "membership" (admin_apply_membership.go)
-	Payout   *payoutCommand      `json:"payout,omitempty"`  // op "payout" (admin_apply_payout.go)
+	Action     string              `json:"action"`
+	Reason     string              `json:"reason,omitempty"`
+	FileName   string              `json:"file_name,omitempty"`
+	File       []byte              `json:"file,omitempty"`
+	PartyA     *contractPartyA     `json:"party_a,omitempty"`
+	EKYC       *ekycSettingsState  `json:"ekyc,omitempty"`
+	Mail       *mailTemplatesState `json:"mail,omitempty"`
+	Pricing    *pricingCommand     `json:"pricing,omitempty"`    // op "pricing" (admin_apply_pricing.go)
+	Avatar     []byte              `json:"avatar,omitempty"`     // op "avatar": the photo (JPEG), empty = mascot
+	Member     *membershipCommand  `json:"member,omitempty"`     // op "membership" (admin_apply_membership.go)
+	Payout     *payoutCommand      `json:"payout,omitempty"`     // op "payout" (admin_apply_payout.go)
+	Withdrawal *withdrawalCommand  `json:"withdrawal,omitempty"` // op "withdrawal" (admin_apply_withdrawal.go)
 }
 
 func isAdminCommand(op string) bool { return slices.Contains(adminCommandKinds, op) }
@@ -109,7 +110,7 @@ func (s *Server) commandState(ctx context.Context, tenant uuid.UUID, op string, 
 	if op == "pricing" {
 		return s.pricingState(ctx, tenant, cmd)
 	}
-	if op == "avatar" || op == "payout" {
+	if op == "avatar" || op == "payout" || op == "withdrawal" {
 		return json.RawMessage(`{}`), nil
 	}
 	if op == "membership" {
@@ -178,6 +179,9 @@ func validAdminCommand(op string, cmd adminCommand) bool {
 	if op == "payout" {
 		return validPayoutCommand(cmd)
 	}
+	if op == "withdrawal" {
+		return validWithdrawalCommand(cmd)
+	}
 	if op == "ekyc_settings" {
 		return cmd.Action == "ekyc_settings" && cmd.EKYC != nil
 	}
@@ -216,7 +220,7 @@ func commandWant(op string, cmd adminCommand) json.RawMessage {
 
 // commandVerdict: run HUB's handler, or "applied" (HUB already shows the result) / "conflict" with a note.
 func (s *Server) commandVerdict(ctx context.Context, tenant, key uuid.UUID, op string, cmd adminCommand, before, cur json.RawMessage) (run bool, result, note string, err error) {
-	if cmd.Action == "request_all" || op == "avatar" || op == "payout" {
+	if cmd.Action == "request_all" || op == "avatar" || op == "payout" || op == "withdrawal" {
 		return true, "", "", nil
 	}
 	if want := commandWant(op, cmd); want != nil {
@@ -290,6 +294,10 @@ func (s *Server) applyAdminCommand(ctx context.Context, tenant, key, actor uuid.
 		}
 		if !s.featureOn(ctx, membershipCommandFeature) {
 			return "conflict", "HUB chưa bật nhận duyệt Publisher tham gia từ Admin", nil
+		}
+	} else if op.Op == "withdrawal" {
+		if !s.featureOn(ctx, withdrawalCommandFeature) {
+			return "conflict", "HUB chưa bật nhận duyệt rút tiền từ Admin", nil
 		}
 	} else if op.Op == "payout" {
 		if payoutKey(tenant, *cmd.Payout) != key {
@@ -391,6 +399,8 @@ func (s *Server) runAdminCommand(r *http.Request, tenant, key uuid.UUID, op stri
 		return s.runMembershipCommand(r, cmd)
 	case op == "payout":
 		return s.runPayoutCommand(r, cmd)
+	case op == "withdrawal":
+		return s.runWithdrawalCommand(r, key, cmd)
 	case op == "avatar":
 		if len(cmd.Avatar) == 0 {
 			s.deleteFile(r.Context(), areaAvatars, key.String()+".jpg")

@@ -1,5 +1,11 @@
 [
   {
+    "key": "duyet_rut_tien_admin",
+    "title": "Duyệt rút tiền từ Admin",
+    "desktop": "Đã chuyển hoặc từ chối yêu cầu rút tiền làm trên Admin được áp dụng cho HUB.",
+    "mobile": ""
+  },
+  {
     "key": "nap_hoa_hong_admin",
     "title": "Nạp hoa hồng từ Admin",
     "desktop": "Nạp hoa hồng trên web làm trên Admin được HUB nạp vào số dư thành viên.",

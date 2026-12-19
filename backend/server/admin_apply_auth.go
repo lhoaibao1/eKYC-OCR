@@ -45,6 +45,8 @@ func (s *Server) peopleRequest(ctx context.Context, tenant, actor, key uuid.UUID
 			return nil, refusePeopleChange("cần quyền quản lý cài đặt trên HUB")
 		}
 		return r, nil
+	case "withdrawal": // payments.manage is checked by the HUB route's own handler (admin_apply_withdrawal.go)
+		return r, nil
 	case "payout": // payments.manage is checked by importPayoutRows itself (admin_apply_payout.go)
 		return r, nil
 	case "membership": // the HUB route's own right (campaigns.manage) is checked by its handler (admin_apply_membership.go)

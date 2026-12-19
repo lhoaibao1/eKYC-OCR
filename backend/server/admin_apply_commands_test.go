@@ -649,3 +649,100 @@ func TestAdminApplyPayout(t *testing.T) {
 		t.Fatalf("second run credited %d / %d", cnt, total)
 	}
 }
+
+// Duyệt rút tiền từ Admin (owner, 2026-12-19): HUB runs its own markWithdrawalPaid / rejectWithdrawal for the actor —
+// a refusal needs its reason, a member without payments.manage is refused, a request already settled keeps HUB's
+// answer, nothing twice; behind its own release item.
+func TestAdminApplyWithdrawal(t *testing.T) {
+	s, _, _ := bootSignupServer(t)
+	ctx := context.Background()
+	tenant, slug := aaTenant(t, s)
+	s.ensureWallet(ctx)
+	admin, _ := aaMember(t, s, tenant, slug, "Admin", "admin")
+	plain, _ := aaMember(t, s, tenant, slug, "Plain", "publisher")
+	n, _ := rand.Int(rand.Reader, big.NewInt(900000))
+	email := "wd-" + uuid.NewString()[:8] + "@example.test"
+	id, err := s.CreateMember(ctx, MemberInput{Tenant: slug, Name: "Chi Rút", Email: email, Phone: "0912345678", Role: "publisher", Code: fmt.Sprintf("RD96%06d", n.Int64()+100000)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := uuid.MustParse(id)
+	mk := func() uuid.UUID {
+		var wid uuid.UUID
+		if err := s.pool.QueryRow(ctx, `INSERT INTO withdrawals (tenant_id, publisher_id, amount, status, bank_name, bank_account_number, bank_account_name) VALUES ($1,$2,100000,'pending','TCB','1900','CHI RUT') RETURNING id`, tenant, pub).Scan(&wid); err != nil {
+			t.Fatal(err)
+		}
+		return wid
+	}
+	paidID, rejID := mk(), mk()
+	t.Cleanup(func() {
+		_, _ = s.pool.Exec(ctx, `DELETE FROM withdrawals WHERE publisher_id = $1`, pub)
+		_, _ = s.pool.Exec(ctx, `DELETE FROM wallet_credits WHERE publisher_id = $1`, pub)
+		_, _ = s.pool.Exec(ctx, `DELETE FROM member_profiles WHERE publisher_id = $1`, pub)
+		_, _ = s.pool.Exec(ctx, `DELETE FROM publishers WHERE id = $1`, pub)
+		_, _ = s.pool.Exec(ctx, `DELETE FROM audit_logs WHERE actor_user_id IN (SELECT id FROM users WHERE email = $1)`, email)
+		_, _ = s.pool.Exec(ctx, `DELETE FROM tenant_users WHERE user_id IN (SELECT id FROM users WHERE email = $1)`, email)
+		_, _ = s.pool.Exec(ctx, `DELETE FROM users WHERE email = $1`, email)
+	})
+	status := func(id uuid.UUID) (st string) {
+		_ = s.pool.QueryRow(ctx, `SELECT status FROM withdrawals WHERE id = $1`, id).Scan(&st)
+		return
+	}
+	cmd := func(st, note string) adminCommand {
+		return adminCommand{Action: "withdrawal", Withdrawal: &withdrawalCommand{Status: st, Note: note}}
+	}
+
+	off := aaCommand(t, s, tenant, "withdrawal", paidID, nil, cmd("paid", ""))
+	off.Actor = admin.User.String()
+	if _, err := s.AdminApply(ctx, aaBundle(t, time.Now(), off)); err != nil {
+		t.Fatal(err)
+	}
+	if got, note := aaResult(t, s, off.ID); got != "conflict" || !strings.Contains(note, "chưa bật") || status(paidID) != "pending" {
+		t.Fatalf("switch off: %s (%s) status %s", got, note, status(paidID))
+	}
+
+	featureCache.Lock()
+	featureCache.on, featureCache.at = []string{withdrawalCommandFeature}, time.Now().Add(time.Hour)
+	featureCache.Unlock()
+	t.Cleanup(func() {
+		featureCache.Lock()
+		featureCache.at = time.Time{}
+		featureCache.Unlock()
+	})
+	byPlain := aaCommand(t, s, tenant, "withdrawal", paidID, nil, cmd("paid", ""))
+	byPlain.Actor = plain.User.String()
+	noReason := aaCommand(t, s, tenant, "withdrawal", rejID, nil, cmd("rejected", ""))
+	noReason.Actor = admin.User.String()
+	if _, err := s.AdminApply(ctx, aaBundle(t, time.Now(), byPlain, noReason)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := aaResult(t, s, byPlain.ID); got != "conflict" || status(paidID) != "pending" {
+		t.Fatalf("member without payments.manage: %s, status %s", got, status(paidID))
+	}
+	if got, _ := aaResult(t, s, noReason.ID); got != "conflict" || status(rejID) != "pending" {
+		t.Fatalf("refusal without reason: %s, status %s", got, status(rejID))
+	}
+
+	pay := aaCommand(t, s, tenant, "withdrawal", paidID, nil, cmd("paid", ""))
+	pay.Actor = admin.User.String()
+	rej := aaCommand(t, s, tenant, "withdrawal", rejID, nil, cmd("rejected", "Sai số tài khoản"))
+	rej.Actor = admin.User.String()
+	if _, err := s.AdminApply(ctx, aaBundle(t, time.Now(), pay, rej)); err != nil {
+		t.Fatal(err)
+	}
+	if got, note := aaResult(t, s, pay.ID); got != "applied" || status(paidID) != "paid" {
+		t.Fatalf("paid: %s (%s) status %s", got, note, status(paidID))
+	}
+	if got, note := aaResult(t, s, rej.ID); got != "applied" || status(rejID) != "rejected" {
+		t.Fatalf("rejected: %s (%s) status %s", got, note, status(rejID))
+	}
+	// HUB already settled it: HUB's answer stays.
+	again := aaCommand(t, s, tenant, "withdrawal", paidID, nil, cmd("rejected", "Nhầm"))
+	again.Actor = admin.User.String()
+	if _, err := s.AdminApply(ctx, aaBundle(t, time.Now(), again)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := aaResult(t, s, again.ID); got != "conflict" || status(paidID) != "paid" {
+		t.Fatalf("settled already: %s, status %s", got, status(paidID))
+	}
+}
