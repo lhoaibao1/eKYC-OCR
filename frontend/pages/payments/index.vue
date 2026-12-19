@@ -8,6 +8,7 @@ import { formatMinor } from "~/lib/format/money"
 import { formatStamp } from "~/lib/format/date"
 import { toneVar } from "~/lib/mx"
 import { toast } from "~/stores/toast"
+import { errorMessage } from "~/lib/feedback"
 import type { PayWithdrawal } from "~/composables/usePayoutAdmin"
 import "~/assets/payments.css"
 
@@ -17,7 +18,7 @@ import "~/assets/payments.css"
 definePageMeta({ layout: "tenant", middleware: ["tenant"] })
 
 type OldSlip = { id: string; name: string; email: string; amount: number; status: string; created_at: string; paid_at: string | null }
-const { admin, data, total, busy, run } = usePayoutAdmin()
+const { admin, data, total, busy, run, refresh } = usePayoutAdmin()
 const oldSlips = useQuery({ queryKey: ["/api/v1/payouts"], queryFn: () => api<{ data: OldSlip[] }>("/api/v1/payouts") })
 const outs = computed(() => data.value?.withdrawals ?? [])
 
@@ -123,6 +124,32 @@ watch(() => data.value?.min_amount, (v) => { minAmount.value = v ?? 0 }, { immed
 // runs it, each request is still marked Đã chuyển.
 const { feature } = useFeatures()
 const fileRows = computed(() => shownRows.value.filter((r) => r.status === "pending" && r.gateway_state !== "processing"))
+// Đã chuyển tất cả (owner, 2026-12-19: "Thêm nút duyệt rút tiền tất cả coi, bắt bấm duyệt từng cái vậy"): marks every pending
+// request in this list (the search narrows it; not those the gateway is still sending) as Đã chuyển, one by one through the
+// same route as the single button, so each member is told as usual. It stops at the first one HUB refuses and says how many went.
+const payAllTotal = computed(() => fileRows.value.reduce((n, r) => n + Number(r.net ?? r.amount), 0))
+async function payAll() {
+  const list = fileRows.value.slice()
+  if (!list.length || busy.value) return
+  if (!(await askConfirm({ kind: "money", title: `Đánh dấu Đã chuyển cho ${list.length} yêu cầu, tổng thực nhận ${formatMinor(payAllTotal.value)}?`, body: "Chỉ bấm khi đã chuyển khoản xong cho tất cả. Mỗi thành viên được báo là đã chuyển tiền.", ok: "Đã chuyển tất cả" }))) return
+  busy.value = true
+  let done = 0
+  try {
+    for (const r of list) {
+      try {
+        await api(`/api/v1/withdrawals/${r.id}/paid`, { method: "POST", body: { note: "" } })
+        done++
+      } catch (err) {
+        toast({ tone: "error", title: `Đã ghi ${done}/${list.length}, dừng ở ${r.name}`, description: errorMessage(err, "Không ghi nhận được") })
+        return
+      }
+    }
+    toast({ tone: "success", title: `Đã ghi nhận đã chuyển ${done} yêu cầu` })
+  } finally {
+    busy.value = false
+    await refresh()
+  }
+}
 async function bankFile() {
   const ids = fileRows.value.map((r) => String(r.id))
   if (!ids.length) return
@@ -164,6 +191,7 @@ watch(tab, () => { shownN.value = 30 })
         <button v-for="t in tabs" :key="t[0]" type="button" class="mx-chip" :aria-pressed="tab === t[0]" @click="tab = t[0]">{{ t[1] }} <b>{{ t[2] }}</b></button>
       </div>
       <template v-if="tab === 'pending'">
+        <button v-if="fileRows.length > 1" type="button" class="mx-btn" :disabled="busy" @click="payAll"><CheckCheck :size="18" /> Đã chuyển tất cả · {{ fileRows.length }}</button>
         <section v-for="r in rows.slice(0, shownN).map(wd)" :key="r.id" class="mx-card payp-req">
           <div class="payp-req__head"><span class="mx-row__main"><b>{{ r.name }}</b><small>{{ r.code || "—" }} · {{ formatStamp(r.requested_at) }}</small></span><span class="mx-money">{{ formatMinor(r.net ?? r.amount) }}</span></div>
           <dl class="mx-dl">
@@ -216,6 +244,7 @@ watch(tab, () => { shownN.value = 30 })
         <button v-for="t in tabs" :key="t[0]" type="button" :aria-pressed="tab === t[0]" @click="tab = t[0]">{{ t[1] }} · {{ t[2] }}</button>
       </nav>
       <label class="fin-search"><Search :size="15" /><input v-model="q" placeholder="Tìm tên, mã NV, tài khoản, ghi chú" /></label>
+      <button v-if="tab === 'pending' && fileRows.length > 1" type="button" class="btn btn--primary" :disabled="busy" title="Ghi nhận Đã chuyển cho tất cả yêu cầu đang hiện" @click="payAll"><CheckCheck :size="15" /> Đã chuyển tất cả · {{ fileRows.length }}</button>
       <button v-if="tab === 'pending' && feature('rut_tien_file_ck') && fileRows.length" type="button" class="btn btn--primary pay-bankfile" :disabled="busy" title="File chuyển tiền theo lô Techcombank, số tiền thực nhận sau thuế" @click="bankFile"><FileSpreadsheet :size="15" /> File chuyển khoản TCB · {{ fileRows.length }}</button>
     </div>
     <DataTable :export-name="`Rút tiền - ${tabs.find((t) => t[0] === tab)?.[1] ?? ''}`" :rows="shownRows" :columns="columns as unknown as ColumnDef<Record<string, unknown>, unknown>[]" :loading="admin.isPending.value" empty-title="Chưa có gì ở đây" :empty-body="q ? 'Không có mục khớp tìm kiếm.' : tab === 'pending' ? 'Chưa có ai yêu cầu rút tiền.' : 'Không có mục nào.'" />
