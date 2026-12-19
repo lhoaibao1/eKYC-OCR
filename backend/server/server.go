@@ -196,6 +196,9 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/verify/{code}/file", s.verifyDocumentFile)
 		// The eKYC site: a one-time link opens an eKYC-only session (see ekyc_http.go).
 		r.Post("/ekyc/open", s.ekycOpen)
+		r.Post("/ekyc/test/link", s.ekycTest(s.ekycTestLink))
+		r.Get("/ekyc/test/results", s.ekycTest(s.ekycTestResults))
+		r.Post("/ekyc/test/reset", s.ekycTest(s.ekycTestReset))
 		// The contract site: a one-time link opens a signing session for one member (econtract_http.go).
 		r.Post("/econtract/open", s.econtractOpen)
 		r.Get("/econtract/me", s.econtractMe)
@@ -678,6 +681,9 @@ func (s *Server) Handler() http.Handler {
 			})
 		})
 	})
+	if EKYCApp {
+		return ekycOnly(r)
+	}
 	return r
 }
 

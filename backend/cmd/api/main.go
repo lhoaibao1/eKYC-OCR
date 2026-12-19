@@ -423,7 +423,9 @@ func main() {
 	defer stopWorkers()
 	// UAT (backend/server/uat.go): only the live page updates run; every job that talks to partners, Zalo, banks or
 	// backups stays on Prod.
-	if server.DoisoatApp {
+	if server.EKYCApp {
+		logg.Info("ekyc app: background jobs off")
+	} else if server.DoisoatApp {
 		// The Đối soát app's API (scripts/deploy-doisoat-uat): it only answers requests; HUB's API runs every job.
 		logg.Info("doisoat app: background jobs off")
 	} else if server.UATMode {
