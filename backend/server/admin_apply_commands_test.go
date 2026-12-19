@@ -3,9 +3,12 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
+	"math/big"
 	"strings"
 	"testing"
 	"time"
@@ -550,5 +553,99 @@ func TestAdminApplyMembership(t *testing.T) {
 	}
 	if got, note := aaResult(t, s, again.ID); got != "applied" || !strings.Contains(note, "HUB đã giống") {
 		t.Fatalf("already there: %s (%s)", got, note)
+	}
+}
+
+// Nạp hoa hồng từ Admin (owner, 2026-12-19): HUB runs its own importPayoutRows for the actor — the amounts go to the
+// members' balances once (the same batch again credits nothing more), a member without payments.manage is refused,
+// a bad row records nothing; behind its own release item.
+func TestAdminApplyPayout(t *testing.T) {
+	s, _, _ := bootSignupServer(t)
+	ctx := context.Background()
+	tenant, slug := aaTenant(t, s)
+	s.ensureWallet(ctx)
+	admin, _ := aaMember(t, s, tenant, slug, "Admin", "admin")
+	plain, _ := aaMember(t, s, tenant, slug, "Plain", "publisher")
+	n, _ := rand.Int(rand.Reader, big.NewInt(900000))
+	code := fmt.Sprintf("RD97%06d", n.Int64()+100000)
+	email := "payout-" + uuid.NewString()[:8] + "@example.test"
+	id, err := s.CreateMember(ctx, MemberInput{Tenant: slug, Name: "Chi Nạp", Email: email, Phone: "0912345678", Role: "publisher", Code: code})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := uuid.MustParse(id)
+	t.Cleanup(func() {
+		_, _ = s.pool.Exec(ctx, `DELETE FROM wallet_credits WHERE publisher_id = $1`, pub)
+		_, _ = s.pool.Exec(ctx, `DELETE FROM member_profiles WHERE publisher_id = $1`, pub)
+		_, _ = s.pool.Exec(ctx, `DELETE FROM publishers WHERE id = $1`, pub)
+		_, _ = s.pool.Exec(ctx, `DELETE FROM audit_logs WHERE actor_user_id IN (SELECT id FROM users WHERE email = $1)`, email)
+		_, _ = s.pool.Exec(ctx, `DELETE FROM tenant_users WHERE user_id IN (SELECT id FROM users WHERE email = $1)`, email)
+		_, _ = s.pool.Exec(ctx, `DELETE FROM users WHERE email = $1`, email)
+	})
+	credited := func() (cnt int, total int64) {
+		_ = s.pool.QueryRow(ctx, `SELECT count(*), COALESCE(sum(amount),0) FROM wallet_credits WHERE publisher_id = $1`, pub).Scan(&cnt, &total)
+		return
+	}
+	mk := func(rows ...payoutRow) adminCommand {
+		p := &payoutCommand{Rows: rows}
+		return adminCommand{Action: "payout", Payout: p}
+	}
+	good := mk(payoutRow{Code: code, Period: "PDV Test T11.2026", Gross: "1050000", Tax: "10", Note: "PDV Test"})
+	key := payoutKey(tenant, *good.Payout)
+
+	off := aaCommand(t, s, tenant, "payout", key, nil, good)
+	off.Actor = admin.User.String()
+	if _, err := s.AdminApply(ctx, aaBundle(t, time.Now(), off)); err != nil {
+		t.Fatal(err)
+	}
+	if got, note := aaResult(t, s, off.ID); got != "conflict" || !strings.Contains(note, "chưa bật") {
+		t.Fatalf("switch off: %s (%s)", got, note)
+	}
+
+	featureCache.Lock()
+	featureCache.on, featureCache.at = []string{payoutCommandFeature}, time.Now().Add(time.Hour)
+	featureCache.Unlock()
+	t.Cleanup(func() {
+		featureCache.Lock()
+		featureCache.at = time.Time{}
+		featureCache.Unlock()
+	})
+	byPlain := aaCommand(t, s, tenant, "payout", key, nil, good)
+	byPlain.Actor = plain.User.String()
+	bad := mk(payoutRow{Code: "KHONGCO", Period: "PDV Test T11.2026", Gross: "1000", Tax: "0"})
+	badOp := aaCommand(t, s, tenant, "payout", payoutKey(tenant, *bad.Payout), nil, bad)
+	badOp.Actor = admin.User.String()
+	if _, err := s.AdminApply(ctx, aaBundle(t, time.Now(), byPlain, badOp)); err != nil {
+		t.Fatal(err)
+	}
+	if got, note := aaResult(t, s, byPlain.ID); got != "conflict" {
+		t.Fatalf("member without payments.manage: %s (%s)", got, note)
+	}
+	if got, note := aaResult(t, s, badOp.ID); got != "conflict" || !strings.Contains(note, "không nạp") {
+		t.Fatalf("a bad row: %s (%s)", got, note)
+	}
+	if cnt, _ := credited(); cnt != 0 {
+		t.Fatalf("nothing may be credited yet: %d", cnt)
+	}
+
+	run := aaCommand(t, s, tenant, "payout", key, nil, good)
+	run.Actor = admin.User.String()
+	if _, err := s.AdminApply(ctx, aaBundle(t, time.Now(), run)); err != nil {
+		t.Fatal(err)
+	}
+	if got, note := aaResult(t, s, run.ID); got != "applied" {
+		t.Fatalf("payout: %s (%s)", got, note)
+	}
+	if cnt, total := credited(); cnt != 1 || total != 1050000 {
+		t.Fatalf("credited %d / %d, want 1 / 1050000 (the whole Hoa hồng; thuế is kept back at withdrawal)", cnt, total)
+	}
+	// The same batch again (a retry): nothing more.
+	again := aaCommand(t, s, tenant, "payout", key, nil, good)
+	again.Actor = admin.User.String()
+	if _, err := s.AdminApply(ctx, aaBundle(t, time.Now(), again)); err != nil {
+		t.Fatal(err)
+	}
+	if cnt, total := credited(); cnt != 1 || total != 1050000 {
+		t.Fatalf("second run credited %d / %d", cnt, total)
 	}
 }

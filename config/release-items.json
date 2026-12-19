@@ -1,5 +1,11 @@
 [
   {
+    "key": "nap_hoa_hong_admin",
+    "title": "Nạp hoa hồng từ Admin",
+    "desktop": "Nạp hoa hồng trên web làm trên Admin được HUB nạp vào số dư thành viên.",
+    "mobile": ""
+  },
+  {
     "key": "tham_gia_admin",
     "title": "Duyệt Publisher tham gia từ Admin",
     "desktop": "Duyệt, từ chối, tạm khóa hoặc thêm Publisher vào chiến dịch làm trên Admin được áp dụng cho HUB.",
